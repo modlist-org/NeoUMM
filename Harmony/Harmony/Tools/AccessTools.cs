@@ -65,15 +65,9 @@ namespace HarmonyLib
 					return specificType;
 			}
 
-			var allTypes = AllTypes().ToArray();
-
-			var fullType = allTypes.FirstOrDefault(t => t.FullName == name);
-			if (fullType is not null)
-				return fullType;
-
-			var partialType = allTypes.FirstOrDefault(t => t.Name == name);
-			if (partialType is not null)
-				return partialType;
+			var type = TypeNameIndex.Find(name);
+			if (type is not null)
+				return type;
 
 			FileLog.Debug($"AccessTools.TypeByName: Could not find type named {name}");
 			return null;
