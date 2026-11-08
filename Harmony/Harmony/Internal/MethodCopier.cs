@@ -163,7 +163,7 @@ namespace HarmonyLib
 #if !NETSTANDARD2_0
 			var dynamicModule = dynamicAssembly.DefineDynamicModule(assemblyName.Name);
 			var typeBuilder = dynamicModule.DefineType("NativeMethodHolder", TypeAttributes.Public | TypeAttributes.UnicodeClass);
-			var methodBuilder = typeBuilder.DefinePInvokeMethod(methodInfo.Name, dllAttribute.Value,
+			var methodBuilder = typeBuilder.DefinePInvokeMethod(methodInfo.Name, dllAttribute.Value, dllAttribute.EntryPoint ?? methodInfo.Name,
 				MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.PinvokeImpl,
 				CallingConventions.Standard, methodInfo.ReturnType, [.. methodInfo.GetParameters().Select(x => x.ParameterType)],
 				dllAttribute.CallingConvention, dllAttribute.CharSet
