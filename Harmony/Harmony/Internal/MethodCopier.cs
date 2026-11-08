@@ -145,6 +145,8 @@ namespace HarmonyLib
 		internal void HandleNativeMethod()
 		{
 			if (method is not MethodInfo methodInfo) return;
+			// DllImport is the PinvokeImpl flag; skip instantiating every attribute of every other method.
+			if ((methodInfo.Attributes & MethodAttributes.PinvokeImpl) == 0) return;
 			var dllAttribute = methodInfo.GetCustomAttributes(false).OfType<DllImportAttribute>().FirstOrDefault();
 			if (dllAttribute == null) return;
 
@@ -395,6 +397,7 @@ namespace HarmonyLib
 
 			// pass6 - mark labels and exceptions and emit codes
 			//
+			var direct = generator.GetProxiedShim() is null;
 			codeInstructions.Do(codeInstruction =>
 			{
 				// mark all labels
@@ -449,7 +452,10 @@ namespace HarmonyLib
 						if (operand is null) throw new Exception($"Wrong null argument: {codeInstruction}");
 						emitter.AddInstruction(code, operand);
 						emitter.LogIL(code, operand);
-						_ = generator.DynEmit(code, operand);
+						if (direct)
+							Emit(generator, code, operand);
+						else
+							_ = generator.DynEmit(code, operand);
 						break;
 				}
 
@@ -780,6 +786,32 @@ namespace HarmonyLib
 				ClassImpl = method.DeclaringType;
 				NameImpl = "this";
 				PositionImpl = -1;
+			}
+		}
+
+		// Picks the same ILGenerator.Emit overload as MonoMod's DynEmit, which finds it through reflection,
+		// a LINQ scan for runtime subtypes like MonoMethod, and MethodInfo.Invoke on every instruction.
+		static void Emit(ILGenerator il, OpCode code, object operand)
+		{
+			switch (operand)
+			{
+				case MethodInfo x: il.Emit(code, x); break;
+				case FieldInfo x: il.Emit(code, x); break;
+				case Type x: il.Emit(code, x); break;
+				case ConstructorInfo x: il.Emit(code, x); break;
+				case LocalBuilder x: il.Emit(code, x); break;
+				case Label x: il.Emit(code, x); break;
+				case Label[] x: il.Emit(code, x); break;
+				case string x: il.Emit(code, x); break;
+				case int x: il.Emit(code, x); break;
+				case sbyte x: il.Emit(code, x); break;
+				case byte x: il.Emit(code, x); break;
+				case short x: il.Emit(code, x); break;
+				case long x: il.Emit(code, x); break;
+				case float x: il.Emit(code, x); break;
+				case double x: il.Emit(code, x); break;
+				case SignatureHelper x: il.Emit(code, x); break;
+				default: _ = il.DynEmit(code, operand); break;
 			}
 		}
 	}

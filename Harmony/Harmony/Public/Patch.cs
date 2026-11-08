@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
@@ -322,13 +323,7 @@ namespace HarmonyLib
 			get
 			{
 				if (patchMethod is null)
-				{
-					var mdl = AppDomain.CurrentDomain.GetAssemblies()
-						.Where(a => !a.FullName.StartsWith("Microsoft.VisualStudio"))
-						.SelectMany(a => a.GetLoadedModules())
-						.First(m => m.ModuleVersionId.ToString() == moduleGUID);
-					patchMethod = (MethodInfo)mdl.ResolveMethod(methodToken);
-				}
+					patchMethod = (MethodInfo)FindModule(moduleGUID).ResolveMethod(methodToken);
 				return patchMethod;
 			}
 			set
@@ -413,5 +408,30 @@ namespace HarmonyLib
 		/// <returns>A hash code</returns>
 		///
 		public override int GetHashCode() => PatchMethod.GetHashCode();
+
+		// Patches read back from the shared state have no method yet, and each one used to scan every loaded module.
+		static readonly Dictionary<string, Module> modules = [];
+
+		static Module FindModule(string guid)
+		{
+			lock (modules)
+			{
+				if (modules.TryGetValue(guid, out var module))
+					return module;
+				foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+				{
+					if (assembly.FullName.StartsWith("Microsoft.VisualStudio")) continue;
+					foreach (var m in assembly.GetLoadedModules())
+					{
+						var id = m.ModuleVersionId.ToString();
+						if (modules.ContainsKey(id) is false)
+							modules[id] = m;
+					}
+				}
+				if (modules.TryGetValue(guid, out module))
+					return module;
+				throw new InvalidOperationException($"No loaded module {guid}");
+			}
+		}
 	}
 }
