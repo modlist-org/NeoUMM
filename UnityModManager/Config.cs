@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
+using System.Xml;
 using System.Xml.Serialization;
 using UnityEngine;
 
@@ -74,7 +76,7 @@ namespace UnityModManagerNet
                     catch (Exception e)
                     {
                         Logger.Error($"Can't read file '{filepath}'.");
-                        Debug.LogException(e);
+                        Logger.LogException(e);
                     }
                 }
                 return new Param();
@@ -117,7 +119,7 @@ namespace UnityModManagerNet
                     catch (Exception e)
                     {
                         Logger.Error($"Can't read file '{filepath}'.");
-                        Debug.LogException(e);
+                        Logger.LogException(e);
                     }
                 }
                 return new InstallerParam();
@@ -144,33 +146,51 @@ namespace UnityModManagerNet
 
             static readonly string filepath = Path.Combine(Path.GetDirectoryName(typeof(GameInfo).Assembly.Location), "Config.xml");
 
+            /// <summary>
+            /// Config.xml is optional; without it the starting point is detected automatically.
+            /// </summary>
             public static GameInfo Load()
             {
+                var obj = new GameInfo { ModsDirectory = "Mods", ModInfo = "Info.json" };
+                if (!File.Exists(filepath))
+                    return obj;
+
                 try
                 {
-                    using (var stream = File.OpenRead(filepath))
+                    // XmlReader instead of XmlSerializer: the serializer's first use costs ~200 ms at startup.
+                    using (var reader = XmlReader.Create(filepath))
                     {
-                        var obj = new XmlSerializer(typeof(GameInfo)).Deserialize(stream) as GameInfo;
-                        if (!string.IsNullOrEmpty(obj.Name)) 
+                        reader.MoveToContent();
+                        obj.Name = reader.GetAttribute(nameof(Name));
+                        reader.Read();
+                        while (!reader.EOF)
                         {
-                            obj.Name = obj.Name.Replace("&amp;", "&");
+                            if (reader.NodeType == XmlNodeType.Element && typeof(GameInfo).GetField(reader.Name) is FieldInfo field)
+                                field.SetValue(obj, reader.ReadElementContentAsString());
+                            else
+                                reader.Read();
                         }
-                        if (!string.IsNullOrEmpty(obj.Folder))
-                        {
-                            obj.Folder = obj.Folder.Replace("&amp;", "&");
-                        }
-                        if (!string.IsNullOrEmpty(obj.GameExe))
-                        {
-                            obj.GameExe = obj.GameExe.Replace("&amp;", "&");
-                        }
-
-                        return obj;
                     }
+
+                    if (!string.IsNullOrEmpty(obj.Name))
+                    {
+                        obj.Name = obj.Name.Replace("&amp;", "&");
+                    }
+                    if (!string.IsNullOrEmpty(obj.Folder))
+                    {
+                        obj.Folder = obj.Folder.Replace("&amp;", "&");
+                    }
+                    if (!string.IsNullOrEmpty(obj.GameExe))
+                    {
+                        obj.GameExe = obj.GameExe.Replace("&amp;", "&");
+                    }
+
+                    return obj;
                 }
                 catch (Exception e)
                 {
                     Logger.Error($"Can't read file '{filepath}'.");
-                    Debug.LogException(e);
+                    Logger.LogException(e);
                     return null;
                 }
             }

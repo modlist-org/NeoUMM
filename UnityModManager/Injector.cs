@@ -1,4 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -93,15 +96,14 @@ namespace UnityModManagerNet
                     }
                 }
             }
+            else if (doorstop)
+            {
+                // No starting point found: the first loaded scene is the earliest point where the engine is surely ready.
+                StartOnFirstScene();
+            }
             else
             {
-                if (startUiWithManager)
-                {
-                    UnityModManager.Logger.Error($"Can't start UI. UIStartingPoint is not defined.");
-                    UnityModManager.OpenUnityFileLog();
-                    return;
-                }
-                UnityModManager.Start();
+                Prefix_Start();
             }
 
             if (!string.IsNullOrEmpty(UnityModManager.Config.TextureReplacingPoint))
@@ -153,6 +155,88 @@ namespace UnityModManagerNet
                     UnityModManager.OpenUnityFileLog();
                 }
             }
+        }
+
+        static void StartOnFirstScene()
+        {
+            try
+            {
+                UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnFirstSceneLoaded;
+                UnityModManager.Logger.Log("Starting point not found. Mods will start with the first scene.");
+            }
+            catch (Exception e)
+            {
+                UnityModManager.Logger.Error("Starting point not found and this Unity version has no SceneManager.sceneLoaded. Define StartingPoint in Config.xml.");
+                UnityModManager.Logger.LogException(e);
+            }
+        }
+
+        static void OnFirstSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
+        {
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnFirstSceneLoaded;
+            Prefix_Start();
+        }
+
+        class RuntimeInitializeOnLoads
+        {
+            public List<Method> root;
+
+            public class Method
+            {
+                public string assemblyName;
+                public string nameSpace;
+                public string className;
+                public string methodName;
+                public int loadTypes;
+                public bool isUnityClass;
+            }
+        }
+
+        /// <summary>
+        /// Without a configured StartingPoint, mods start right before the game's first
+        /// [RuntimeInitializeOnLoadMethod(BeforeSceneLoad)] method: the engine is ready, game code hasn't run.
+        /// Returns the file name of the assembly whose loading triggers the injection.
+        /// </summary>
+        internal static string ResolveStartingPoint()
+        {
+            var config = UnityModManager.Config;
+            var managedDir = Environment.GetEnvironmentVariable("DOORSTOP_MANAGED_FOLDER_DIR") ?? Path.GetDirectoryName(typeof(object).Assembly.Location);
+
+            if (string.IsNullOrEmpty(config.StartingPoint))
+            {
+                try
+                {
+                    var file = Path.Combine(Path.GetDirectoryName(managedDir), "RuntimeInitializeOnLoads.json");
+                    if (File.Exists(file))
+                    {
+                        const int BeforeSceneLoad = 1;
+                        // Names TryParseEntryPoint can round-trip; skips compiler-generated ones like $BurstDirectCallInitializer.
+                        var name = new Regex(@"^\w+(\.\w+)*$");
+                        var assemblyName = new Regex(@"^[\w.-]+$");
+                        var candidates = TinyJson.JSONParser.FromJson<RuntimeInitializeOnLoads>(File.ReadAllText(file)).root
+                            .Where(m => m.loadTypes == BeforeSceneLoad && assemblyName.IsMatch(m.assemblyName) && name.IsMatch(m.className) && name.IsMatch(m.methodName) && (string.IsNullOrEmpty(m.nameSpace) || name.IsMatch(m.nameSpace)))
+                            .ToList();
+                        var method = candidates.FirstOrDefault(m => !m.isUnityClass) ?? candidates.FirstOrDefault();
+                        if (method != null)
+                        {
+                            config.StartingPoint = $"[{method.assemblyName}.dll]{(string.IsNullOrEmpty(method.nameSpace) ? "" : method.nameSpace + ".")}{method.className}.{method.methodName}:before";
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    UnityModManager.Logger.LogException("ResolveStartingPoint", e);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(config.StartingPoint) && TryParseEntryPoint(config.StartingPoint, out var assembly, out _, out _, out _))
+            {
+                UnityModManager.Logger.Log($"Starting point: {config.StartingPoint}.");
+                return assembly;
+            }
+
+            config.StartingPoint = null;
+            return File.Exists(Path.Combine(managedDir, "UnityEngine.CoreModule.dll")) ? "UnityEngine.CoreModule.dll" : "UnityEngine.dll";
         }
 
         static void RunUI()

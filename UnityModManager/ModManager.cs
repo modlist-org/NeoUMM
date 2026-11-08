@@ -6,7 +6,6 @@ using System.IO;
 using System.Text.RegularExpressions;
 using System.Xml.Serialization;
 using UnityEngine;
-using dnlib.DotNet;
 
 namespace UnityModManagerNet
 {
@@ -30,8 +29,6 @@ namespace UnityModManagerNet
         /// Contains version of UMM
         /// </summary>
         public static Version version { get; private set; } = typeof(UnityModManager).Assembly.GetName().Version;
-
-        private static ModuleDefMD thisModuleDef = ModuleDefMD.Load(typeof(UnityModManager).Module);
 
         private static bool forbidDisableMods;
         
@@ -80,21 +77,87 @@ namespace UnityModManagerNet
         internal static bool started;
         internal static bool initialized;
 
+        /// <summary>
+        /// Time since the Doorstop entry. Null when started by an injected game assembly.
+        /// </summary>
+        internal static System.Diagnostics.Stopwatch bootClock;
+        static System.Threading.Thread[] prepareThreads;
+        static string hookAssembly;
+        static int countMods;
+
         public static void Main()
         {
+            // Doorstop entry: Mono is up, but Unity hasn't loaded game assemblies and its API is unusable.
+            if (bootClock != null)
+                return;
+
+            bootClock = System.Diagnostics.Stopwatch.StartNew();
+            Logger.Clear();
+            AppDomain.CurrentDomain.AssemblyResolve += CurrentDomain_AssemblyResolve;
+            Config = GameInfo.Load();
+            if (Config == null)
+                return;
+
+            hookAssembly = Injector.ResolveStartingPoint();
             AppDomain.CurrentDomain.AssemblyLoad += OnLoad;
+
+            // Unity spends about half a second initializing the engine before loading game assemblies; prepare in parallel.
+            prepareThreads = new[] { new System.Threading.Thread(Prepare), new System.Threading.Thread(ParseMods), new System.Threading.Thread(WarmUpHarmony) };
+            foreach (var thread in prepareThreads)
+            {
+                thread.IsBackground = true;
+                thread.Start();
+            }
         }
 
         static void OnLoad(object sender, AssemblyLoadEventArgs args)
         {
-            var name = args.LoadedAssembly.GetName().Name;
-            //Console.WriteLine(name);
-            if (name == "Assembly-CSharp" || name == "GH.Runtime" || name == "AtomGame" || name == "Game" /*Cloud Meadow*/)
+            if (args.LoadedAssembly.ManifestModule.Name != hookAssembly)
+                return;
+
+            AppDomain.CurrentDomain.AssemblyLoad -= OnLoad;
+            Injector.Run(true);
+        }
+
+        /// <summary>
+        /// Work that needs neither the Unity API nor the main thread.
+        /// </summary>
+        static void Prepare()
+        {
+            try
             {
-                AppDomain.CurrentDomain.AssemblyLoad -= OnLoad;
-                Injector.Run(true);
+                Logger.Log($"Initialize.");
+                Logger.Log($"Version: {version}.");
+                Logger.Log($"OS: {Environment.OSVersion} {Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE")}.");
+                Logger.Log($"Net Framework: {Environment.Version}.");
+
+                // Also warms up XmlSerializer for the mods' own ModSettings.
+                Params = Param.Load();
+                InstallerParams = InstallerParam.Load();
+            }
+            catch (Exception e)
+            {
+                Logger.LogException("Prepare", e);
             }
         }
+
+        /// <summary>
+        /// Pays Harmony's first-use cost (assembly load, MonoMod init, JIT of the patch pipeline) off the main thread.
+        /// </summary>
+        static void WarmUpHarmony()
+        {
+            try
+            {
+                new HarmonyLib.Harmony(nameof(UnityModManager)).Patch(typeof(UnityModManager).GetMethod(nameof(WarmUpTarget), BindingFlags.Static | BindingFlags.NonPublic), new HarmonyLib.HarmonyMethod(typeof(UnityModManager).GetMethod(nameof(WarmUpPrefix), BindingFlags.Static | BindingFlags.NonPublic)));
+            }
+            catch (Exception e)
+            {
+                Logger.LogException("WarmUpHarmony", e);
+            }
+        }
+
+        static void WarmUpTarget() { }
+        static void WarmUpPrefix() { }
 
         public static bool Initialize()
         {
@@ -103,62 +166,38 @@ namespace UnityModManagerNet
 
             initialized = true;
 
-            Logger.Clear();
+            if (prepareThreads != null)
+            {
+                var waited = System.Diagnostics.Stopwatch.StartNew();
+                foreach (var thread in prepareThreads)
+                    thread.Join();
+                Logger.NativeLog($"Waited {waited.ElapsedMilliseconds} ms for preparation.");
+            }
+            else
+            {
+                // Started by an injected game assembly instead of Doorstop.
+                Logger.Clear();
+                AppDomain.CurrentDomain.AssemblyResolve += CurrentDomain_AssemblyResolve;
+                Config = GameInfo.Load();
+                if (Config == null)
+                    return false;
+                Prepare();
+                ParseMods();
+            }
 
-            Logger.Log($"Initialize.");
-            Logger.Log($"Version: {version}.");
-            try
-            {
-                Logger.Log($"OS: {Environment.OSVersion} {Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE")}.");
-                Logger.Log($"Net Framework: {Environment.Version}.");
-            }
-            catch (Exception e)
-            {
-                Debug.LogException(e);
-            }
+            Params.ReadModParams();
 
             unityVersion = ParseVersion(Application.unityVersion);
             Logger.Log($"Unity Engine: {unityVersion}.");
 
-            if (!Assembly.GetExecutingAssembly().Location.Contains($"Managed{Path.DirectorySeparatorChar}UnityModManager"))
-            {
-                Logger.Error($"Duplicate files found {Assembly.GetExecutingAssembly().Location}. The UnityModManager folder must be located only in \\Game\\*Data\\Managed\\ directory. This folder is created automatically after installation via UnityModManager.exe.");
-            }
-
-            Config = GameInfo.Load();
-            if (Config == null)
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(Config.Name))
+                Config.Name = Application.productName;
 
             Logger.Log($"Game: {Config.Name}.");
             Logger.NativeLog($"IsSupportOnSessionStart: {IsSupportOnSessionStart}.");
             Logger.NativeLog($"IsSupportOnSessionStop: {IsSupportOnSessionStop}.");
 
-            Params = Param.Load();
-            InstallerParams = InstallerParam.Load();
-
-            modsPath = Path.Combine(Environment.CurrentDirectory, Config.ModsDirectory);
-            if (!Directory.Exists(modsPath))
-            {
-                var modsPath2 = Path.Combine(Path.GetDirectoryName(Environment.CurrentDirectory), Config.ModsDirectory);
-
-                if (Directory.Exists(modsPath2))
-                {
-                    modsPath = modsPath2;
-                }
-                else
-                {
-                    Directory.CreateDirectory(modsPath);
-                }
-            }
-
-            Logger.Log($"Mods path: {modsPath}.");
-            OldModsPath = modsPath;
-
             KeyBinding.Initialize();
-
-            AppDomain.CurrentDomain.AssemblyResolve += CurrentDomain_AssemblyResolve;
 
             return true;
         }
@@ -239,13 +278,84 @@ namespace UnityModManagerNet
 
             GameScripts.OnBeforeLoadMods();
 
+            if (modEntries.Count > 0)
+            {
+                Logger.Log($"Loading mods.");
+                foreach (var mod in modEntries)
+                {
+                    if (!mod.Enabled)
+                    {
+                        mod.Logger.Log("To skip (disabled).");
+                    }
+                    else
+                    {
+                        mod.Active = true;
+                    }
+                }
+            }
+
+            //ApplySkins();
+
+            Logger.Log($"Finish. Successful loaded {modEntries.Count(x => !x.ErrorOnLoading)}/{countMods} mods.".ToUpper());
+            if (bootClock != null)
+                Logger.Log($"Ready in {bootClock.ElapsedMilliseconds} ms since Doorstop entry.");
+            Console.WriteLine();
+
+            var assemblies = AppDomain.CurrentDomain.GetAssemblies().Where(x => x.ManifestModule.Name == "UnityModManager.dll");
+            if (assemblies.Count() > 1)
+            {
+                Logger.Error($"Detected extra copies of UMM.");
+                foreach (var ass in assemblies)
+                {
+                    Logger.Log($"- {ass.CodeBase}");
+                }
+                Console.WriteLine();
+            }
+            Console.WriteLine();
+
+            GameScripts.OnAfterLoadMods();
+        }
+
+        /// <summary>
+        /// Reads Info.json of every mod and sorts them. Runs off the main thread.
+        /// </summary>
+        static void ParseMods()
+        {
+            try
+            {
+                modsPath = Path.Combine(Environment.CurrentDirectory, Config.ModsDirectory);
+                if (!Directory.Exists(modsPath))
+                {
+                    var modsPath2 = Path.Combine(Path.GetDirectoryName(Environment.CurrentDirectory), Config.ModsDirectory);
+
+                    if (Directory.Exists(modsPath2))
+                    {
+                        modsPath = modsPath2;
+                    }
+                    else
+                    {
+                        Directory.CreateDirectory(modsPath);
+                    }
+                }
+
+                Logger.Log($"Mods path: {modsPath}.");
+                OldModsPath = modsPath;
+
+                ReadModsFolder();
+            }
+            catch (Exception e)
+            {
+                Logger.LogException("ParseMods", e);
+            }
+        }
+
+        static void ReadModsFolder()
+        {
             if (Directory.Exists(modsPath))
             {
                 Logger.Log($"Parsing mods.");
 
                 Dictionary<string, ModEntry> mods = new Dictionary<string, ModEntry>();
-
-                int countMods = 0;
 
                 foreach (string dir in Directory.GetDirectories(modsPath))
                 {
@@ -287,7 +397,7 @@ namespace UnityModManagerNet
                         catch (Exception exception)
                         {
                             Logger.Error($"Error parsing file '{jsonPath}'.");
-                            Debug.LogException(exception);
+                            Logger.LogException(exception);
                             continue;
                         }
 
@@ -330,7 +440,7 @@ namespace UnityModManagerNet
                                 catch (Exception exception)
                                 {
                                     Logger.Error($"Error");
-                                    Debug.LogException(exception);
+                                    Logger.LogException(exception);
                                 }
                             }
                         }
@@ -345,51 +455,12 @@ namespace UnityModManagerNet
                 {
                     Logger.Log($"Sorting mods.");
                     TopoSort(mods);
-
-                    Params.ReadModParams();
-
-                    Logger.Log($"Loading mods.");
-                    foreach (var mod in modEntries)
-                    {
-                        if (!mod.Enabled)
-                        {
-                            mod.Logger.Log("To skip (disabled).");
-                        }
-                        else
-                        {
-                            mod.Active = true;
-                        }
-                    }
                 }
-
-                //ApplySkins();
-
-                Logger.Log($"Finish. Successful loaded {modEntries.Count(x => !x.ErrorOnLoading)}/{countMods} mods.".ToUpper());
-                Console.WriteLine();
-
-                var assemblies = AppDomain.CurrentDomain.GetAssemblies().Where(x => x.ManifestModule.Name == "UnityModManager.dll");
-                if (assemblies.Count() > 1)
-                {
-                    Logger.Error($"Detected extra copies of UMM.");
-                    foreach (var ass in assemblies)
-                    {
-                        Logger.Log($"- {ass.CodeBase}");
-                    }
-                    Console.WriteLine();
-                }
-                Console.WriteLine();
             }
             else
             {
                 Logger.Log($"Directory '{modsPath}' not exists.");
             }
-
-            GameScripts.OnAfterLoadMods();
-
-            //if (!UI.Load())
-            //{
-            //    Logger.Error($"Can't load UI.");
-            //}
         }
 
         static MethodInfo GetTexturePropertyNames = typeof(Material).GetMethod("GetTexturePropertyNames", new Type[] { typeof(List<string>) });

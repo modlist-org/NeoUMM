@@ -80,7 +80,27 @@ namespace UnityModManagerNet
             /// <summary>
             /// Show button to reload the mod [0.14.0]
             /// </summary>
-            public bool CanReload { get; private set; }
+            public bool CanReload
+            {
+                get
+                {
+                    // Scanning every type is slow for big mods, so it waits until the UI asks.
+                    if (mCanReload == null)
+                    {
+                        try
+                        {
+                            mCanReload = mAssembly != null && ManagerVersion >= VER_0_13 && mAssembly.GetTypes().Any(t => t.IsDefined(typeof(EnableReloadingAttribute), true));
+                        }
+                        catch (Exception)
+                        {
+                            mCanReload = false;
+                        }
+                    }
+                    return mCanReload.Value;
+                }
+            }
+
+            bool? mCanReload;
 
             /// <summary>
             /// Called to unload old data for reloading mod [0.14.0]
@@ -444,24 +464,7 @@ namespace UnityModManagerNet
                                 {
                                     if (!cacheExists)
                                     {
-                                        bool hasChanges = false;
-                                        var modDef = ModuleDefMD.Load(File.ReadAllBytes(assemblyPath));
-                                        foreach (var item in modDef.GetAssemblyRefs())
-                                        {
-                                            if (item.FullName.StartsWith("0Harmony, Version=1."))
-                                            {
-                                                item.Name = "0Harmony-1.2";
-                                                hasChanges = true;
-                                            }
-                                        }
-                                        if (hasChanges)
-                                        {
-                                            modDef.Write(assemblyCachePath);
-                                        }
-                                        else
-                                        {
-                                            File.Copy(assemblyPath, assemblyCachePath, true);
-                                        }
+                                        WriteCache(assemblyPath, assemblyCachePath, false);
                                         if (File.Exists(pdbPath))
                                         {
                                             File.Copy(pdbPath, pdbCachePath, true);
@@ -469,32 +472,17 @@ namespace UnityModManagerNet
                                     }
 
                                     mAssembly = Assembly.LoadFrom(assemblyCachePath);
-
-                                    foreach (var type in mAssembly.GetTypes())
-                                    {
-                                        if (type.GetCustomAttributes(typeof(EnableReloadingAttribute), true).Any())
-                                        {
-                                            CanReload = true;
-                                            break;
-                                        }
-                                    }
                                 }
                                 else
                                 {
-                                    var modDef = ModuleDefMD.Load(File.ReadAllBytes(assemblyPath));
-                                    modDef.Assembly.Name += ++mReloaderCount;
-
-                                    using (var buf = new MemoryStream())
+                                    var bytes = RenameForReload(assemblyPath, ++mReloaderCount);
+                                    if (File.Exists(pdbPath))
                                     {
-                                        modDef.Write(buf);
-                                        if (File.Exists(pdbPath))
-                                        {
-                                            mAssembly = Assembly.Load(buf.ToArray(), File.ReadAllBytes(pdbPath));
-                                        }
-                                        else
-                                        {
-                                            mAssembly = Assembly.Load(buf.ToArray());
-                                        }
+                                        mAssembly = Assembly.Load(bytes, File.ReadAllBytes(pdbPath));
+                                    }
+                                    else
+                                    {
+                                        mAssembly = Assembly.Load(bytes);
                                     }
                                 }
                             }
@@ -514,40 +502,7 @@ namespace UnityModManagerNet
                                 //}
                                 if (!cacheExists)
                                 {
-                                    bool hasChanges = false;
-                                    var modDef = ModuleDefMD.Load(File.ReadAllBytes(assemblyPath));
-                                    foreach (var item in modDef.GetTypeRefs())
-                                    {
-                                        if (item.FullName == "UnityModManagerNet.UnityModManager")
-                                        {
-                                            item.ResolutionScope = new AssemblyRefUser(thisModuleDef.Assembly);
-                                            hasChanges = true;
-                                        }
-                                    }
-                                    foreach (var item in modDef.GetMemberRefs().Where(member => member.IsFieldRef))
-                                    {
-                                        if (item.Name == "modsPath" && item.Class.FullName == "UnityModManagerNet.UnityModManager")
-                                        {
-                                            item.Name = "OldModsPath";
-                                            hasChanges = true;
-                                        }
-                                    }
-                                    foreach (var item in modDef.GetAssemblyRefs())
-                                    {
-                                        if (item.FullName.StartsWith("0Harmony, Version=1."))
-                                        {
-                                            item.Name = "0Harmony-1.2";
-                                            hasChanges = true;
-                                        }
-                                    }
-                                    if (hasChanges)
-                                    {
-                                        modDef.Write(assemblyCachePath);
-                                    }
-                                    else
-                                    {
-                                        File.Copy(assemblyPath, assemblyCachePath, true);
-                                    }
+                                    WriteCache(assemblyPath, assemblyCachePath, true);
                                 }
                                 mAssembly = Assembly.LoadFile(assemblyCachePath);
                             }
@@ -601,6 +556,60 @@ namespace UnityModManagerNet
                 }
 
                 return false;
+            }
+
+            // dnlib lives in these separate methods so Mono only loads it when a cache must be (re)built.
+            static void WriteCache(string assemblyPath, string assemblyCachePath, bool beforeVer013)
+            {
+                bool hasChanges = false;
+                var modDef = ModuleDefMD.Load(File.ReadAllBytes(assemblyPath));
+                if (beforeVer013)
+                {
+                    foreach (var item in modDef.GetTypeRefs())
+                    {
+                        if (item.FullName == "UnityModManagerNet.UnityModManager")
+                        {
+                            item.ResolutionScope = new AssemblyRefUser(ModuleDefMD.Load(typeof(UnityModManager).Module).Assembly);
+                            hasChanges = true;
+                        }
+                    }
+                    // A plain loop: a lambda here would put a dnlib type into the closure class every ModEntry lambda shares.
+                    foreach (var item in modDef.GetMemberRefs())
+                    {
+                        if (item.IsFieldRef && item.Name == "modsPath" && item.Class.FullName == "UnityModManagerNet.UnityModManager")
+                        {
+                            item.Name = "OldModsPath";
+                            hasChanges = true;
+                        }
+                    }
+                }
+                foreach (var item in modDef.GetAssemblyRefs())
+                {
+                    if (item.FullName.StartsWith("0Harmony, Version=1."))
+                    {
+                        item.Name = "0Harmony-1.2";
+                        hasChanges = true;
+                    }
+                }
+                if (hasChanges)
+                {
+                    modDef.Write(assemblyCachePath);
+                }
+                else
+                {
+                    File.Copy(assemblyPath, assemblyCachePath, true);
+                }
+            }
+
+            static byte[] RenameForReload(string assemblyPath, int reloaderCount)
+            {
+                var modDef = ModuleDefMD.Load(File.ReadAllBytes(assemblyPath));
+                modDef.Assembly.Name += reloaderCount;
+                using (var buf = new MemoryStream())
+                {
+                    modDef.Write(buf);
+                    return buf.ToArray();
+                }
             }
 
             internal void LoadSkins()

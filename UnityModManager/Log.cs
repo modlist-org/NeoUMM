@@ -152,14 +152,18 @@ namespace UnityModManagerNet
                 if (onlyNative)
                     return;
 
-                buffer.Add(str);
-                history.Add(str);
-
-                if (history.Count >= historyCapacity * 2)
+                // Boot logs from a background thread while the main thread may log too.
+                lock (buffer)
                 {
-                    var result = history.Skip(historyCapacity).ToArray();
-                    history.Clear();
-                    history.AddRange(result);
+                    buffer.Add(str);
+                    history.Add(str);
+
+                    if (history.Count >= historyCapacity * 2)
+                    {
+                        var result = history.Skip(historyCapacity).ToArray();
+                        history.Clear();
+                        history.AddRange(result);
+                    }
                 }
             }
 
@@ -178,6 +182,12 @@ namespace UnityModManagerNet
             }
 
             internal static void WriteBuffers()
+            {
+                lock (buffer)
+                    WriteBuffersLocked();
+            }
+
+            static void WriteBuffersLocked()
             {
                 try
                 {

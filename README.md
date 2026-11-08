@@ -1,15 +1,21 @@
-# unity-mod-manager
-This mod adds modding support for games created on Unity engine.
+# NeoUMM
+A faster, drop-in replacement for [Unity Mod Manager](https://github.com/newman55/unity-mod-manager). Existing UMM mods (`Info.json` + `UnityModManagerNet` API) work unchanged.
 
-[**Home page**](https://www.nexusmods.com/site/mods/21)
+No per-game configuration: mods start right before the game's first `[RuntimeInitializeOnLoadMethod(BeforeSceneLoad)]` method, or with the first scene if the game has none.
 
-[**Dropbox**](https://www.dropbox.com/s/wz8x8e4onjdfdbm/UnityModManager.zip?dl=1)
+### Install
+Extract the release into the game folder (next to the game executable). Mods go into `Mods/<ModName>/`.
+
+- **Windows**: nothing else to do. 32-bit games need the x86 `winhttp.dll` from [UnityDoorstop](https://github.com/NeighTools/UnityDoorstop).
+- **Linux / macOS**: launch through `run.sh`. On Steam set the launch options to `./run.sh %command%`.
+
+An optional `UnityModManager/Config.xml` can still override `ModsDirectory`, `StartingPoint`, `UIStartingPoint`, `SessionStartPoint`, `SessionStopPoint` and `GameVersionPoint`.
+
+### Build
+`dotnet build UnityModManager -c Release` writes the release layout to `dist/`.
 
 ### Libraries used in the project.
-- [Harmony](https://github.com/pardeike/Harmony/wiki/Utilities)
-- [HarmonyProxy](https://github.com/spacehamster/HarmonyProxy)
+- [Harmony](https://github.com/pardeike/Harmony)
 - [UnityDoorstop](https://github.com/NeighTools/UnityDoorstop)
 - [dnlib](https://github.com/0xd4d/dnlib)
-- [Json.NET](https://www.newtonsoft.com/json)
 - [TinyJson](https://github.com/zanders3/json)
-- [Ionic.Zip](https://archive.codeplex.com/?p=dotnetzip)
