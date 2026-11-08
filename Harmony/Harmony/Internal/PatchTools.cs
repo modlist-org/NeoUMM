@@ -72,10 +72,10 @@ namespace HarmonyLib
 				return createdType.GetMethod(name, BindingFlags.Public | BindingFlags.Static);
 			}
 
-			var dynamicMethod = new DynamicMethodDefinition(name, returnType, parameterTypes);
+			var dynamicMethod = new DirectMethod(name, returnType, parameterTypes);
 
 			for (var i = 0; i < parameters.Count; i++)
-				dynamicMethod.Definition.Parameters[i].Name = parameters[i].Key;
+				dynamicMethod.DefineParameter(i + 1, ParameterAttributes.None, parameters[i].Key);
 
 			generator(dynamicMethod.GetILGenerator());
 			return dynamicMethod.Generate();

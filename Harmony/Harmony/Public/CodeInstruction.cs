@@ -158,7 +158,7 @@ namespace HarmonyLib
 				return new CodeInstruction(OpCodes.Call, closure.Method);
 
 			var parameters = closure.Method.GetParameters().Select(x => x.ParameterType).ToArray();
-			var closureMethod = new DynamicMethodDefinition(closure.Method.Name, closure.Method.ReturnType, parameters);
+			var closureMethod = new DirectMethod(closure.Method.Name, closure.Method.ReturnType, parameters);
 
 			var il = closureMethod.GetILGenerator();
 			var targetType = closure.Target.GetType();

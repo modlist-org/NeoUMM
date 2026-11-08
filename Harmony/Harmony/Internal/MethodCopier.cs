@@ -285,7 +285,7 @@ namespace HarmonyLib
 		}
 
 		// used in FinalizeILCodes to convert short jumps to long ones
-		static readonly Dictionary<OpCode, OpCode> shortJumps = new()
+		internal static readonly Dictionary<OpCode, OpCode> shortJumps = new()
 		{
 			{ OpCodes.Leave_S, OpCodes.Leave },
 			{ OpCodes.Brfalse_S, OpCodes.Brfalse },
@@ -434,9 +434,9 @@ namespace HarmonyLib
 						var cecilGenerator = generator.GetProxiedShim<CecilILGenerator>();
 						if (cecilGenerator is null)
 						{
-							// Right now InlineSignatures can only be emitted using MonoMod and its CecilILGenerator.
-							// That is because DynamicMethod's original ILGenerator is very restrictive about the calli opcode.
-							throw new NotSupportedException();
+							if (operand is not InlineSignature signature) throw new Exception($"Wrong Emit argument type {operand?.GetType()} in {codeInstruction}");
+							emitter.EmitCalli(code, signature);
+							break;
 						}
 						if (operand is null) throw new Exception($"Wrong null argument: {codeInstruction}");
 						if ((operand is ICallSiteGenerator) is false) throw new Exception($"Wrong Emit argument type {operand.GetType()} in {codeInstruction}");

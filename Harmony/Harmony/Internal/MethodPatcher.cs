@@ -31,7 +31,7 @@ namespace HarmonyLib
 		readonly List<MethodInfo> finalizers;
 		readonly int idx;
 		readonly Type returnType;
-		readonly DynamicMethodDefinition patch;
+		readonly DirectMethod patch;
 		readonly ILGenerator il;
 		readonly Emitter emitter;
 
@@ -250,7 +250,7 @@ namespace HarmonyLib
 			return patch.Generate();
 		}
 
-		internal static DynamicMethodDefinition CreateDynamicMethod(MethodBase original, string suffix, bool debug)
+		internal static DirectMethod CreateDynamicMethod(MethodBase original, string suffix, bool debug)
 		{
 			if (original is null) throw new ArgumentNullException(nameof(original));
 
@@ -271,31 +271,25 @@ namespace HarmonyLib
 
 			var returnType = AccessTools.GetReturnedType(original);
 
-			var method = new DynamicMethodDefinition(
+			var method = new DirectMethod(
 				patchName,
 				returnType,
 				[.. parameterTypes]
-			)
-			{
-				// OwnerType = original.DeclaringType
-			};
+			);
 
 			var offset = original.IsStatic ? 0 : 1;
 			if (!original.IsStatic)
-				method.Definition.Parameters[0].Name = "this";
+				method.DefineParameter(1, ParameterAttributes.None, "this");
 			for (var i = 0; i < parameters.Length; i++)
-			{
-				var param = method.Definition.Parameters[i + offset];
-				param.Attributes = (Mono.Cecil.ParameterAttributes)parameters[i].Attributes;
-				param.Name = parameters[i].Name;
-			}
+				method.DefineParameter(i + offset + 1, parameters[i].Attributes, parameters[i].Name);
 
 			if (debug)
 			{
 				var parameterStrings = parameterTypes.Select(p => p.FullDescription()).ToList();
-				if (parameterTypes.Count == method.Definition.Parameters.Count)
-					for (var i = 0; i < parameterTypes.Count; i++)
-						parameterStrings[i] += $" {method.Definition.Parameters[i].Name}";
+				if (!original.IsStatic)
+					parameterStrings[0] += " this";
+				for (var i = 0; i < parameters.Length; i++)
+					parameterStrings[i + offset] += $" {parameters[i].Name}";
 				FileLog.Log($"### Replacement: static {returnType.FullDescription()} {original.DeclaringType?.FullName ?? "GLOBALTYPE"}::{patchName}({parameterStrings.Join()})");
 			}
 

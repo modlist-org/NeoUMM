@@ -57,7 +57,7 @@ namespace HarmonyLib
 			var delegateInstanceType = typeof(T);
 			var declaringType = fieldInfo.DeclaringType;
 
-			var dm = new DynamicMethodDefinition($"__refget_{delegateInstanceType.Name}_fi_{fieldInfo.Name}",
+			var dm = new DirectMethod($"__refget_{delegateInstanceType.Name}_fi_{fieldInfo.Name}",
 				typeof(F).MakeByRefType(), [delegateInstanceType]);
 
 			var il = dm.GetILGenerator();
@@ -87,7 +87,7 @@ namespace HarmonyLib
 		{
 			ValidateFieldType<F>(fieldInfo);
 
-			var dm = new DynamicMethodDefinition($"__refget_{typeof(T).Name}_struct_fi_{fieldInfo.Name}",
+			var dm = new DirectMethod($"__refget_{typeof(T).Name}_struct_fi_{fieldInfo.Name}",
 				typeof(F).MakeByRefType(), [typeof(T).MakeByRefType()]);
 
 			var il = dm.GetILGenerator();
@@ -104,7 +104,7 @@ namespace HarmonyLib
 				throw new ArgumentException("Field must be static");
 			ValidateFieldType<F>(fieldInfo);
 
-			var dm = new DynamicMethodDefinition($"__refget_{fieldInfo.DeclaringType?.Name ?? "null"}_static_fi_{fieldInfo.Name}",
+			var dm = new DirectMethod($"__refget_{fieldInfo.DeclaringType?.Name ?? "null"}_static_fi_{fieldInfo.Name}",
 				typeof(F).MakeByRefType(), []);
 
 			var il = dm.GetILGenerator();

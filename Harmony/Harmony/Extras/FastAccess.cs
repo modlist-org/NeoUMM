@@ -54,7 +54,7 @@ namespace HarmonyLib
 					typeof(T)));
 			}
 
-			var dynamicMethod = new DynamicMethodDefinition($"InstantiateObject_{typeof(T).Name}", typeof(T), null);
+			var dynamicMethod = new DirectMethod($"InstantiateObject_{typeof(T).Name}", typeof(T), null);
 			var generator = dynamicMethod.GetILGenerator();
 			generator.Emit(OpCodes.Newobj, constructorInfo);
 			generator.Emit(OpCodes.Ret);
@@ -170,8 +170,8 @@ namespace HarmonyLib
 			return dynamicSet.Generate().CreateDelegate<SetterHandler<T, S>>();
 		}
 
-		static DynamicMethodDefinition CreateGetDynamicMethod<T, S>(Type type) => new($"DynamicGet_{type.Name}", typeof(S), [typeof(T)]);
+		static DirectMethod CreateGetDynamicMethod<T, S>(Type type) => new($"DynamicGet_{type.Name}", typeof(S), [typeof(T)]);
 
-		static DynamicMethodDefinition CreateSetDynamicMethod<T, S>(Type type) => new($"DynamicSet_{type.Name}", typeof(void), [typeof(T), typeof(S)]);
+		static DirectMethod CreateSetDynamicMethod<T, S>(Type type) => new($"DynamicSet_{type.Name}", typeof(void), [typeof(T), typeof(S)]);
 	}
 }

@@ -1672,7 +1672,7 @@ namespace HarmonyLib
 				var dynMethodReturn = delegateArgsResolved.Length < parameterTypes.Length
 					? parameterTypes
 					: delegateArgsResolved;
-				var dmd = new DynamicMethodDefinition(
+				var dmd = new DirectMethod(
 					"OpenInstanceDelegate_" + method.Name,
 					method.ReturnType,
 					dynMethodReturn)
@@ -1724,7 +1724,7 @@ namespace HarmonyLib
 			// See https://github.com/mono/mono/issues/19964
 			if (IsMonoRuntime)
 			{
-				var dmd = new DynamicMethodDefinition(
+				var dmd = new DirectMethod(
 					"LdftnDelegate_" + method.Name,
 					delegateType,
 					[typeof(object)])

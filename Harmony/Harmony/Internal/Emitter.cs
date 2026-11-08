@@ -15,13 +15,13 @@ namespace HarmonyLib
 
 	internal class Emitter
 	{
-		readonly CecilILGenerator il;
+		readonly ILGenerator il;
 		readonly Dictionary<int, CodeInstruction> instructions = [];
 		readonly bool debug;
 
 		internal Emitter(ILGenerator il, bool debug)
 		{
-			this.il = il.GetProxiedShim<CecilILGenerator>();
+			this.il = il;
 			this.debug = debug;
 		}
 
@@ -29,7 +29,7 @@ namespace HarmonyLib
 
 		internal void AddInstruction(OpCode opcode, object operand) => instructions.Add(CurrentPos(), new CodeInstruction(opcode, operand));
 
-		internal int CurrentPos() => il.ILOffset;
+		internal int CurrentPos() => ilOffset(il);
 
 		internal static string CodePos(int offset) => string.Format("IL_{0:X4}: ", offset);
 
@@ -68,9 +68,21 @@ namespace HarmonyLib
 			if (debug is false)
 				return;
 
-			il.IL.Body.Variables.Do(v =>
+			var cecil = il.GetProxiedShim<CecilILGenerator>();
+			if (cecil is not null)
 			{
-				var str = string.Format("{0}Local var {1}: {2}{3}", CodePos(0), v.Index, v.VariableType.FullName, v.IsPinned ? "(pinned)" : "");
+				cecil.IL.Body.Variables.Do(v =>
+				{
+					var str = string.Format("{0}Local var {1}: {2}{3}", CodePos(0), v.Index, v.VariableType.FullName, v.IsPinned ? "(pinned)" : "");
+					FileLog.LogBuffered(str);
+				});
+				return;
+			}
+			// Mono's ILGenerator keeps its locals in a private array.
+			var locals = typeof(ILGenerator).GetField("locals", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(il) as LocalBuilder[];
+			locals?.Where(v => v is not null).Do(v =>
+			{
+				var str = string.Format("{0}Local var {1}: {2}{3}", CodePos(0), v.LocalIndex, v.LocalType.FullName, v.IsPinned ? "(pinned)" : "");
 				FileLog.LogBuffered(str);
 			});
 		}
@@ -239,6 +251,9 @@ namespace HarmonyLib
 
 		internal void Emit(OpCode opcode, Label label)
 		{
+			// ILGenerator doesn't widen short branches that end up out of range; MonoMod's DMD widened all of them.
+			if (MethodBodyReader.shortJumps.TryGetValue(opcode, out var longJump))
+				opcode = longJump;
 			instructions.Add(CurrentPos(), new CodeInstruction(opcode, label));
 			LogIL(opcode, label);
 			il.Emit(opcode, label);
@@ -357,6 +372,47 @@ namespace HarmonyLib
 			var extra = returnType.FullName + " " + parameterTypes.Description() + " " + optionalParameterTypes.Description();
 			LogIL(opcode, callingConvention, extra);
 			il.EmitCalli(opcode, callingConvention, returnType, parameterTypes, optionalParameterTypes);
+		}
+
+		/// Emits a calli read from a method body (InlineSignatureParser stores the ECMA calling convention + 1).
+		internal void EmitCalli(OpCode opcode, InlineSignature signature)
+		{
+			static Type ToType(object type) => type switch
+			{
+				Type t => t,
+				// The runtime treats function pointer types as native ints.
+				InlineSignature => typeof(IntPtr),
+				_ => null,
+			};
+			var returnType = ToType(signature.ReturnType);
+			var parameterTypes = signature.Parameters.Select(ToType).ToArray();
+			var convention = (int)signature.CallingConvention;
+			if (returnType is null || parameterTypes.Contains(null) || convention is < 1 or > 5)
+				throw new NotSupportedException($"calli with signature {signature} (calling convention {convention - 1}) is not supported");
+
+			if (convention == 1)
+			{
+				var conventions = CallingConventions.Standard;
+				if (signature.HasThis) conventions |= CallingConventions.HasThis;
+				if (signature.ExplicitThis) conventions |= CallingConventions.ExplicitThis;
+				EmitCalli(opcode, conventions, returnType, parameterTypes, null);
+			}
+			else
+				EmitCalli(opcode, (CallingConvention)convention, returnType, parameterTypes);
+		}
+
+		// ILGenerator.ILOffset is missing from the net35 reference assemblies, not from the runtimes.
+		static readonly Func<ILGenerator, int> ilOffset = GetILOffset();
+
+		static Func<ILGenerator, int> GetILOffset()
+		{
+			var getter = typeof(ILGenerator).GetProperty("ILOffset")?.GetGetMethod();
+			if (getter is not null)
+				return (Func<ILGenerator, int>)Delegate.CreateDelegate(typeof(Func<ILGenerator, int>), getter);
+			// Runtimes older than .NET 4: Mono's and .NET Framework's private length fields.
+			var field = typeof(ILGenerator).GetField("code_len", BindingFlags.Instance | BindingFlags.NonPublic)
+				?? typeof(ILGenerator).GetField("m_length", BindingFlags.Instance | BindingFlags.NonPublic);
+			return il => (int)field.GetValue(il);
 		}
 	}
 }
