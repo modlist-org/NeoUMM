@@ -19,6 +19,7 @@ An optional `UnityModManager/Config.xml` can still override `ModsDirectory`, `St
 - [UnityDoorstop](https://github.com/NeighTools/UnityDoorstop)
 - [dnlib](https://github.com/0xd4d/dnlib)
 - [TinyJson](https://github.com/zanders3/json)
+- [Pretendard](https://github.com/orioncactus/pretendard) (the window's font)
 
 ### License
-NeoUMM is licensed under the [GNU AGPL v3](LICENSE). It is based on Unity Mod Manager by newman55, used under the MIT license ([LICENSE-UMM](LICENSE-UMM)).
+NeoUMM is licensed under the [GNU AGPL v3](LICENSE). It is based on Unity Mod Manager by newman55, used under the MIT license ([LICENSE-UMM](LICENSE-UMM)). The bundled Pretendard fonts are under the SIL Open Font License 1.1 (`Pretendard-OFL.txt`).

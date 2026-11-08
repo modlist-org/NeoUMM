@@ -74,7 +74,9 @@ namespace UnityModManagerNet
                         mWindowRect = GUILayout.Window(mId, mWindowRect, WindowFunction, "", window);
                         if (mWindowRect.width > 0)
                         {
-                            mWidth = (int)(Math.Min(Params.Width ?? mWindowRect.width, Screen.width - MARGIN * 2));
+                            // Measured without the scroll view, so leave room for its vertical scrollbar.
+                            var bar = GUI.skin.verticalScrollbar;
+                            mWidth = (int)(Math.Min(Params.Width ?? mWindowRect.width + bar.fixedWidth + bar.margin.left, Screen.width - MARGIN * 2));
                             mHeight = (int)(Math.Min(Params.Height ?? mWindowRect.height, Screen.height - MARGIN * 2));
                             mWindowRect.x = (int)(Math.Max(Screen.width - mWidth, 0) / 2);
                             mWindowRect.y = (int)(Math.Max(Screen.height - mHeight, 0) / 2);
@@ -82,6 +84,14 @@ namespace UnityModManagerNet
                     }
                     else
                     {
+                        // A click outside closes it, like a dropdown, without reaching what is underneath.
+                        var e = Event.current;
+                        if (e.type == EventType.MouseDown && !mWindowRect.Contains(e.mousePosition))
+                        {
+                            e.Use();
+                            Close();
+                            return;
+                        }
                         mWindowRect = GUILayout.Window(mId, mWindowRect, WindowFunction, "", window, GUILayout.Width(mWidth), GUILayout.Height(mHeight + 10));
                         GUI.BringWindowToFront(mId);
                     }

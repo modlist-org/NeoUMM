@@ -1143,7 +1143,7 @@ namespace UnityModManagerNet
             {
                 if (!string.IsNullOrEmpty(tooltip))
                 {
-                    GUILayout.Box(Textures.Question, style ?? question, options);
+                    GUILayout.Box("?", style ?? question, options);
                     if (Event.current.type == EventType.Repaint && GUILayoutUtility.GetLastRect().Contains(Event.current.mousePosition))
                     {
                         ShowTooltip(tooltip);
@@ -1165,7 +1165,7 @@ namespace UnityModManagerNet
             {
                 if (!string.IsNullOrEmpty(a.Tooltip))
                 {
-                    GUILayout.Box(Textures.Question, question);
+                    GUILayout.Box("?", question);
                     if (Event.current.type == EventType.Repaint && GUILayoutUtility.GetLastRect().Contains(Event.current.mousePosition))
                     {
                         ShowTooltip(a.Tooltip);

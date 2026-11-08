@@ -30,6 +30,8 @@ namespace UnityModManagerNet
             public float WindowWidth;
             public float WindowHeight;
             public float UIScale = 1f;
+            /// <summary>An OS font name; null uses the bundled Pretendard. Stored as Font so stock UMM's automatic UIFont choice is not carried over.</summary>
+            [XmlElement("Font")]
             public string UIFont = null;
             public DateTime LastUpdateCheck;
 
