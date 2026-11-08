@@ -140,11 +140,36 @@ namespace HarmonyLib
 			ParseExceptions();
 		}
 
-		// if we have no instructions we probably deal with a native dllimport method
+		// if we have no instructions we probably deal with a native dllimport or internalcall method
 		//
 		internal void HandleNativeMethod()
 		{
 			if (method is not MethodInfo methodInfo) return;
+			if (NativeMethods.IsNative(methodInfo) && ilInstructions.Count == 0)
+			{
+				// Call the runtime's code through the method's slot, which bypasses the detour once it is patched.
+				var offset = 0;
+				void Add(OpCode opcode, object operand)
+				{
+					var instruction = new ILInstruction(opcode, operand) { offset = offset };
+					ilInstructions.Add(instruction);
+					offset += instruction.GetSize();
+				}
+				var args = parameters.Length + (methodInfo.IsStatic ? 0 : 1);
+				for (var i = 0; i < args; i++)
+					Add(OpCodes.Ldarg, (short)i);
+				Add(OpCodes.Ldsfld, AccessTools.Field(typeof(NativeMethods), nameof(NativeMethods.entries)));
+				Add(OpCodes.Ldc_I4, NativeMethods.Slot(methodInfo));
+				Add(OpCodes.Ldelem_I, null);
+				Add(OpCodes.Calli, new InlineSignature
+				{
+					HasThis = !methodInfo.IsStatic,
+					ReturnType = methodInfo.ReturnType,
+					Parameters = [.. parameters.Select(p => (object)p.ParameterType)],
+				});
+				Add(OpCodes.Ret, null);
+				return;
+			}
 			// DllImport is the PinvokeImpl flag; skip instantiating every attribute of every other method.
 			if ((methodInfo.Attributes & MethodAttributes.PinvokeImpl) == 0) return;
 			var dllAttribute = methodInfo.GetCustomAttributes(false).OfType<DllImportAttribute>().FirstOrDefault();
@@ -192,7 +217,7 @@ namespace HarmonyLib
 
 			var argCount = method.GetParameters().Length;
 			for (var i = 0; i < argCount; i++)
-				ilInstructions.Add(new ILInstruction(OpCodes.Ldarg, i) { offset = 0 });
+				ilInstructions.Add(new ILInstruction(OpCodes.Ldarg, (short)i) { offset = 0 });
 			ilInstructions.Add(new ILInstruction(OpCodes.Call, proxyMethod) { offset = argCount });
 			ilInstructions.Add(new ILInstruction(OpCodes.Ret, null) { offset = argCount + 5 });
 		}

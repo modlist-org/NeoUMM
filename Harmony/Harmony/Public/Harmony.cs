@@ -185,7 +185,7 @@ namespace HarmonyLib
 			var originals = GetAllPatchedMethods().ToList(); // keep as is to avoid "Collection was modified"
 			foreach (var original in originals)
 			{
-				var hasBody = original.HasMethodBody();
+				var hasBody = original.HasMethodBody() || NativeMethods.IsNative(original);
 				var info = GetPatchInfo(original);
 				if (hasBody)
 				{

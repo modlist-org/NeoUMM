@@ -18,6 +18,11 @@ namespace HarmonyLib
 
 		internal static void DetourMethod(MethodBase method, MethodBase replacement)
 		{
+			if (NativeMethods.IsNative(method))
+			{
+				NativeMethods.Detour(method, replacement);
+				return;
+			}
 			lock (detours)
 			{
 				if (detours.TryGetValue(method, out var detour))

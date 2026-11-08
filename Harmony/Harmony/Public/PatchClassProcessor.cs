@@ -232,7 +232,7 @@ namespace HarmonyLib
 		{
 			var patchInfo = HarmonySharedState.GetPatchInfo(job.original) ?? new PatchInfo();
 
-			var hasBody = job.original.HasMethodBody();
+			var hasBody = job.original.HasMethodBody() || NativeMethods.IsNative(job.original);
 			if (hasBody)
 			{
 				job.postfixes.Do(patch => patchInfo.RemovePatch(patch.method));
