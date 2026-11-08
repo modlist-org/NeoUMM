@@ -292,5 +292,10 @@ namespace HarmonyLib
 				result += "predicate=yes ";
 			return $"{result.TrimEnd()}]";
 		}
+
+		/// <summary>A code match for an opcode (HarmonyX)</summary>
+		/// <param name="opcode">The opcode</param>
+		///
+		public static implicit operator CodeMatch(OpCode opcode) => new(opcode);
 	}
 }

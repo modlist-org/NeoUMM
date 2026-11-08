@@ -33,7 +33,14 @@ namespace HarmonyLib
 		/// <param name="instance">The Harmony instance</param>
 		/// <param name="type">The class to process (need to have at least a [HarmonyPatch] attribute)</param>
 		///
-		public PatchClassProcessor(Harmony instance, Type type)
+		public PatchClassProcessor(Harmony instance, Type type) : this(instance, type, false) { }
+
+		/// <summary>Creates a patch class processor by pointing out a class. Similar to PatchAll() but without searching through all classes.</summary>
+		/// <param name="instance">The Harmony instance</param>
+		/// <param name="type">The class to process</param>
+		/// <param name="allowUnannotatedType">Whether a class without [HarmonyPatch] is processed, its methods naming their own targets (HarmonyX)</param>
+		///
+		public PatchClassProcessor(Harmony instance, Type type, bool allowUnannotatedType)
 		{
 			if (instance is null)
 				throw new ArgumentNullException(nameof(instance));
@@ -44,7 +51,7 @@ namespace HarmonyLib
 			containerType = type;
 
 			var harmonyAttributes = HarmonyMethodExtensions.GetFromType(type);
-			if (harmonyAttributes is null || harmonyAttributes.Count == 0)
+			if (!allowUnannotatedType && (harmonyAttributes is null || harmonyAttributes.Count == 0))
 				return;
 
 			containerAttributes = HarmonyMethod.Merge(harmonyAttributes);
@@ -59,7 +66,7 @@ namespace HarmonyLib
 				if (method is not null) auxilaryMethods[auxType] = method;
 			}
 
-			patchMethods = PatchTools.GetPatchMethods(containerType);
+			patchMethods = PatchTools.GetPatchMethods(containerType, containerAttributes.declaringType is not null);
 			foreach (var patchMethod in patchMethods)
 			{
 				var method = patchMethod.info.method;

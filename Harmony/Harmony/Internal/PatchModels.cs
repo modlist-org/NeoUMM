@@ -127,5 +127,38 @@ namespace HarmonyLib
 			}
 			return type;
 		}
+
+		// HarmonyX semantics: several complete [HarmonyPatch] targets on one method patch each target, sharing the
+		// method's other Harmony attributes. Harmony 2 merged them, so only the last target counted.
+		internal static List<AttributePatch> CreateAll(MethodInfo patch, bool collectIncomplete)
+		{
+			var single = Create(patch);
+			if (single is null)
+			{
+				if (patch.Name == "ILManipulator" || patch.GetCustomAttributes(true).Any(attr => attr is HarmonyILManipulator))
+					HarmonyLib.Tools.Logger.LogText(HarmonyLib.Tools.Logger.LogChannel.Error, $"IL manipulator {patch.FullDescription()} is ignored: it needs HarmonyX");
+				return [];
+			}
+
+			var infos = patch.GetCustomAttributes(true)
+				.Where(attr => attr.GetType().BaseType.FullName == PatchTools.harmonyAttributeFullName)
+				.Select(attr => AccessTools.MakeDeepCopy<HarmonyMethod>(AccessTools.Field(attr.GetType(), nameof(HarmonyAttribute.info)).GetValue(attr)))
+				.ToList();
+			bool Complete(HarmonyMethod m) => (collectIncomplete || m.declaringType is not null) && m.methodName is not null;
+			static bool Same(HarmonyMethod a, HarmonyMethod b) => a.declaringType == b.declaringType && a.methodName == b.methodName
+				&& (a.argumentTypes ?? []).SequenceEqual(b.argumentTypes ?? []);
+
+			var incomplete = infos.Where(m => !Complete(m)).ToList();
+			var shared = HarmonyMethod.Merge(incomplete);
+			var targets = infos.Where(m => Complete(m) && !Same(m, shared)).ToList();
+			if (targets.Count <= 1)
+				return [single];
+			return [.. targets.Select(target =>
+			{
+				var info = HarmonyMethod.Merge([.. incomplete, target]);
+				info.method = patch;
+				return new AttributePatch { info = info, type = single.type };
+			})];
+		}
 	}
 }

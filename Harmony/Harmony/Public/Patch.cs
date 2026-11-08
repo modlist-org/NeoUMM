@@ -158,6 +158,10 @@ namespace HarmonyLib
 #endif
 		public Patch[] finalizers = [];
 
+		/// <summary>HarmonyX IL manipulators; always empty</summary>
+		///
+		public Patch[] ilmanipulators = [];
+
 		/// <summary>Returns if any of the patches wants debugging turned on</summary>
 		///
 #if NET5_0_OR_GREATER
@@ -308,6 +312,23 @@ namespace HarmonyLib
 		///
 		public readonly bool debug;
 
+		/// <summary>Whether the patch runs inside a try/catch that logs instead of throwing (HarmonyX)</summary>
+		///
+		public readonly bool wrapTryCatch;
+
+		/// <summary>Where HarmonyX would dump the replacement's IL; ignored</summary>
+		///
+		public readonly string debugEmitPath;
+
+		// Patch methods marked [HarmonyWrapSafe]; the replacement is built from bare methods, so the flag lives here.
+		static readonly HashSet<MethodInfo> wrapSafeMethods = [];
+
+		internal static bool IsWrapSafe(MethodInfo patch)
+		{
+			lock (wrapSafeMethods)
+				return wrapSafeMethods.Contains(patch);
+		}
+
 		[NonSerialized]
 		private MethodInfo patchMethod;
 		private int methodToken;
@@ -361,7 +382,14 @@ namespace HarmonyLib
 		/// <param name="index">Zero-based index</param>
 		/// <param name="owner">An owner (Harmony ID)</param>
 		public Patch(HarmonyMethod method, int index, string owner)
-			: this(method.method, index, owner, method.priority, method.before, method.after, method.debug ?? false) { }
+			: this(method.method, index, owner, method.priority, method.before, method.after, method.debug ?? false)
+		{
+			wrapTryCatch = method.wrapTryCatch ?? false;
+			debugEmitPath = method.debugEmitPath;
+			if (wrapTryCatch)
+				lock (wrapSafeMethods)
+					_ = wrapSafeMethods.Add(method.method);
+		}
 
 		internal Patch(int index, string owner, int priority, string[] before, string[] after, bool debug, int methodToken, string moduleGUID)
 		{

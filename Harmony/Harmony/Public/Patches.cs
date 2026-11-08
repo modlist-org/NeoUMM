@@ -24,6 +24,10 @@ namespace HarmonyLib
 		/// 
 		public readonly ReadOnlyCollection<Patch> Finalizers;
 
+		/// <summary>HarmonyX IL manipulators; always empty</summary>
+		///
+		public readonly ReadOnlyCollection<Patch> ILManipulators = new List<Patch>().AsReadOnly();
+
 		/// <summary>Gets all owners (Harmony IDs) or all known patches</summary>
 		/// <value>The patch owners</value>
 		///

@@ -789,5 +789,25 @@ namespace HarmonyLib
 
 			return true;
 		}
+
+		/// <summary>Matches forward and advances position to the start or end of the match (HarmonyX, older Harmony)</summary>
+		/// <param name="useEnd">True to land on the end of the match</param>
+		/// <param name="matches">Some code matches</param>
+		/// <returns>The same code matcher</returns>
+		///
+		public CodeMatcher MatchForward(bool useEnd, params CodeMatch[] matches) => Match(matches, 1, useEnd, false);
+
+		/// <summary>Matches backwards and reverses position to the start or end of the match (HarmonyX, older Harmony)</summary>
+		/// <param name="useEnd">True to land on the end of the match</param>
+		/// <param name="matches">Some code matches</param>
+		/// <returns>The same code matcher</returns>
+		///
+		public CodeMatcher MatchBack(bool useEnd, params CodeMatch[] matches) => Match(matches, -1, useEnd, false);
+
+		/// <summary>Searches backwards with a predicate and reverses position (HarmonyX)</summary>
+		/// <param name="predicate">The predicate</param>
+		/// <returns>The same code matcher</returns>
+		///
+		public CodeMatcher SearchBack(Func<CodeInstruction, bool> predicate) => SearchBackwards(predicate);
 	}
 }

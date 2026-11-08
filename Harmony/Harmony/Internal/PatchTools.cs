@@ -47,7 +47,7 @@ namespace HarmonyLib
 		{
 			var parameterTypes = parameters.Select(p => p.Value).ToArray();
 
-			if (AccessTools.IsMonoRuntime && HarmonyLib.Tools.isWindows == false)
+			if (AccessTools.IsMonoRuntime && InternalTools.isWindows == false)
 			{
 				var assemblyName = new AssemblyName("TempAssembly");
 
@@ -114,6 +114,13 @@ namespace HarmonyLib
 			return [.. AccessTools.GetDeclaredMethods(type)
 				.Select(AttributePatch.Create)
 				.Where(attributePatch => attributePatch is not null)];
+		}
+
+		// HarmonyX: one method can patch several targets; incomplete targets only count in a class that names a type.
+		internal static List<AttributePatch> GetPatchMethods(Type type, bool collectIncomplete)
+		{
+			return [.. AccessTools.GetDeclaredMethods(type)
+				.SelectMany(method => AttributePatch.CreateAll(method, collectIncomplete))];
 		}
 
 		internal static MethodBase GetOriginalMethod(this HarmonyMethod attr)

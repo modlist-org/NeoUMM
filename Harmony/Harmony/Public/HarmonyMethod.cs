@@ -54,6 +54,14 @@ namespace HarmonyLib
 		/// 
 		public bool? debug;
 
+		/// <summary>Whether the patch runs inside a try/catch that logs instead of throwing (HarmonyX)</summary>
+		///
+		public bool? wrapTryCatch;
+
+		/// <summary>Where HarmonyX would dump the replacement's IL; ignored</summary>
+		///
+		public string debugEmitPath;
+
 		/// <summary>Whether to use <see cref="MethodDispatchType.Call"/> (<c>true</c>) or <see cref="MethodDispatchType.VirtualCall"/> (<c>false</c>) mechanics
 		/// for <see cref="HarmonyDelegate"/>-attributed delegate</summary>
 		/// 

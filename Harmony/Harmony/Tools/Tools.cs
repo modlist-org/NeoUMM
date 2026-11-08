@@ -6,7 +6,7 @@ using static HarmonyLib.AccessTools;
 
 namespace HarmonyLib
 {
-	internal class Tools
+	internal class InternalTools
 	{
 		internal static readonly bool isWindows = Environment.OSVersion.Platform.Equals(PlatformID.Win32NT);
 

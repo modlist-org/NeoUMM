@@ -54,7 +54,9 @@ namespace HarmonyLib
 		/// <summary>A finalizer</summary>
 		Finalizer,
 		/// <summary>A reverse patch</summary>
-		ReversePatch
+		ReversePatch,
+		/// <summary>An IL manipulator (HarmonyX; not supported)</summary>
+		ILManipulator
 	}
 
 	/// <summary>Specifies the type of reverse patch</summary>
@@ -312,6 +314,27 @@ namespace HarmonyLib
 			info.declaringType = AccessTools.TypeByName(typeName);
 			info.methodName = methodName;
 			info.methodType = methodType;
+		}
+
+		/// <summary>An annotation that specifies a method by type name (HarmonyX)</summary>
+		/// <param name="typeName">The full name of the declaring class/type</param>
+		/// <param name="methodName">The name of the method, property or constructor to patch</param>
+		///
+		public HarmonyPatch(string typeName, string methodName) : this(typeName, methodName, MethodType.Normal) { }
+
+		/// <summary>An annotation that specifies a method by type name, method type and arguments (HarmonyX)</summary>
+		/// <param name="typeName">The full name of the declaring class/type</param>
+		/// <param name="methodName">The name of the method, property or constructor to patch</param>
+		/// <param name="methodType">The <see cref="MethodType"/></param>
+		/// <param name="argumentTypes">An array of argument types to target overloads</param>
+		/// <param name="argumentVariations">An array of <see cref="ArgumentType"/></param>
+		///
+		public HarmonyPatch(string typeName, string methodName, MethodType methodType, Type[] argumentTypes, ArgumentType[] argumentVariations)
+		{
+			info.declaringType = AccessTools.TypeByName(typeName);
+			info.methodName = methodName;
+			info.methodType = methodType;
+			ParseSpecialArguments(argumentTypes, argumentVariations);
 		}
 
 		void ParseSpecialArguments(Type[] argumentTypes, ArgumentType[] argumentVariations)
@@ -649,5 +672,37 @@ namespace HarmonyLib
 			Index = index;
 			NewName = name;
 		}
+	}
+
+	/// <summary>Wraps the patch in a try/catch that logs exceptions to <see cref="HarmonyLib.Tools.Logger"/> instead of throwing (HarmonyX)</summary>
+	///
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+	public class HarmonyWrapSafe : HarmonyAttribute
+	{
+		/// <summary>Wraps the patch in a try/catch</summary>
+		///
+		public HarmonyWrapSafe() => info.wrapTryCatch = true;
+	}
+
+	/// <summary>Asks HarmonyX to dump the replacement's IL; accepted for compatibility and ignored</summary>
+	///
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+	public class HarmonyEmitIL : HarmonyAttribute
+	{
+		/// <summary>Dumps to the working directory</summary>
+		///
+		public HarmonyEmitIL() => info.debugEmitPath = "./";
+
+		/// <summary>Dumps to a directory</summary>
+		/// <param name="dir">The directory</param>
+		///
+		public HarmonyEmitIL(string dir) => info.debugEmitPath = dir;
+	}
+
+	/// <summary>Marks a HarmonyX IL manipulator, which this Harmony does not run</summary>
+	///
+	[AttributeUsage(AttributeTargets.Method)]
+	public class HarmonyILManipulator : Attribute
+	{
 	}
 }

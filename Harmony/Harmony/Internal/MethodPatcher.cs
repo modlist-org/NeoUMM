@@ -805,6 +805,11 @@ namespace HarmonyLib
 						emitter.Emit(OpCodes.Brfalse, skipLabel.Value);
 					}
 
+					// The try starts after the skip check and ends after runOriginal is stored, so the stack is empty at both ends.
+					var wrapSafe = Patch.IsWrapSafe(fix);
+					if (wrapSafe)
+						emitter.MarkBlockBefore(new ExceptionBlock(ExceptionBlockType.BeginExceptionBlock), out _);
+
 					var tmpBoxVars = new List<KeyValuePair<LocalBuilder, Type>>();
 					EmitCallParameter(fix, variables, runOriginalVariable, false, out var tmpInstanceBoxingVar, out var tmpObjectVar, out var refResultUsed, tmpBoxVars);
 					emitter.Emit(OpCodes.Call, fix);
@@ -854,6 +859,9 @@ namespace HarmonyLib
 						emitter.Emit(OpCodes.Stloc, runOriginalVariable);
 					}
 
+					if (wrapSafe)
+						EmitWrapSafeCatch(fix);
+
 					if (skipLabel.HasValue)
 					{
 						emitter.MarkLabel(skipLabel.Value);
@@ -871,6 +879,11 @@ namespace HarmonyLib
 				{
 					//if (original.HasMethodBody() is false)
 					//	throw new Exception("Methods without body cannot have postfixes. Use a transpiler instead.");
+
+					// A pass-through postfix takes the result from the stack, which a try block cannot.
+					var wrapSafe = fix.ReturnType == typeof(void) && Patch.IsWrapSafe(fix);
+					if (wrapSafe)
+						emitter.MarkBlockBefore(new ExceptionBlock(ExceptionBlockType.BeginExceptionBlock), out _);
 
 					var tmpBoxVars = new List<KeyValuePair<LocalBuilder, Type>>();
 					EmitCallParameter(fix, variables, runOriginalVariable, true, out var tmpInstanceBoxingVar, out var tmpObjectVar, out var refResultUsed, tmpBoxVars);
@@ -927,6 +940,9 @@ namespace HarmonyLib
 							throw new Exception($"Postfix patch {fix} must have a \"void\" return type");
 						}
 					}
+
+					if (wrapSafe)
+						EmitWrapSafeCatch(fix);
 				});
 			return result;
 		}
@@ -1083,5 +1099,18 @@ namespace HarmonyLib
 				arrayIdx++;
 			}
 		}
+
+		// [HarmonyWrapSafe] (HarmonyX): the exception on the stack is logged and the method continues.
+		void EmitWrapSafeCatch(MethodInfo fix)
+		{
+			emitter.MarkBlockBefore(new ExceptionBlock(ExceptionBlockType.BeginCatchBlock, typeof(Exception)), out _);
+			emitter.Emit(OpCodes.Ldstr, fix.FullDescription());
+			emitter.Emit(OpCodes.Call, AccessTools.Method(typeof(MethodPatcher), nameof(LogWrapSafe)));
+			emitter.MarkBlockAfter(new ExceptionBlock(ExceptionBlockType.EndExceptionBlock));
+		}
+
+		// Called from replacement methods.
+		internal static void LogWrapSafe(Exception exception, string patch)
+			=> HarmonyLib.Tools.Logger.LogText(HarmonyLib.Tools.Logger.LogChannel.Error, $"Exception in patch {patch}: {exception}", true);
 	}
 }

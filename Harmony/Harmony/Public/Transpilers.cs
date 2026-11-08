@@ -67,5 +67,44 @@ namespace HarmonyLib
 			yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(FileLog), nameof(FileLog.Debug)));
 			foreach (var instruction in instructions) yield return instruction;
 		}
+
+		// Delegates called by EmitDelegate stubs. Replaced, never mutated, so running game code reads it without a lock.
+		static Delegate[] emittedDelegates = [];
+		static readonly object emittedDelegatesLock = new();
+
+		/// <summary>An instruction that calls a delegate, closures included (HarmonyX)</summary>
+		/// <typeparam name="T">The delegate type</typeparam>
+		/// <param name="action">The delegate; it takes what is on the stack and leaves its result</param>
+		/// <returns>A call instruction</returns>
+		///
+		public static CodeInstruction EmitDelegate<T>(T action) where T : Delegate
+		{
+			if (action.Method.IsStatic && action.Target is null)
+				return new CodeInstruction(OpCodes.Call, action.Method);
+
+			int index;
+			lock (emittedDelegatesLock)
+			{
+				index = emittedDelegates.Length;
+				var delegates = new Delegate[index + 1];
+				Array.Copy(emittedDelegates, delegates, index);
+				delegates[index] = action;
+				emittedDelegates = delegates;
+			}
+
+			var invoke = typeof(T).GetMethod("Invoke");
+			var parameters = invoke.GetParameters().Select(p => p.ParameterType).ToArray();
+			var stub = new DynamicMethod(action.Method.Name, invoke.ReturnType, parameters, typeof(Transpilers), true);
+			var il = stub.GetILGenerator();
+			il.Emit(OpCodes.Ldsfld, AccessTools.Field(typeof(Transpilers), nameof(emittedDelegates)));
+			il.Emit(OpCodes.Ldc_I4, index);
+			il.Emit(OpCodes.Ldelem_Ref);
+			il.Emit(OpCodes.Castclass, typeof(T));
+			for (var i = 0; i < parameters.Length; i++)
+				il.Emit(OpCodes.Ldarg, (short)i);
+			il.Emit(OpCodes.Callvirt, invoke);
+			il.Emit(OpCodes.Ret);
+			return new CodeInstruction(OpCodes.Call, stub);
+		}
 	}
 }

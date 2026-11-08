@@ -8,7 +8,7 @@ namespace HarmonyLib
 {
 	/// <summary>The Harmony instance is the main entry to Harmony. After creating one with an unique identifier, it is used to patch and query the current application domain</summary>
 	/// 
-	public class Harmony
+	public class Harmony : IDisposable
 	{
 		/// <summary>The unique identifier</summary>
 		/// 
@@ -311,5 +311,97 @@ namespace HarmonyLib
 		///
 		public static Dictionary<string, Version> VersionInfo(out Version currentVersion)
 			=> PatchProcessor.VersionInfo(out currentVersion);
+
+		// HarmonyX API. Mods built for MelonLoader or BepInEx compile against HarmonyX and bind to these members.
+
+		/// <summary>Creates a patch class processor that, if allowed, also takes a class without [HarmonyPatch] whose methods name their own targets (HarmonyX)</summary>
+		/// <param name="type">The class to process</param>
+		/// <param name="allowUnannotatedType">Whether a class without its own [HarmonyPatch] is processed</param>
+		/// <returns>A new <see cref="PatchClassProcessor"/> instance</returns>
+		///
+		public PatchClassProcessor CreateClassProcessor(Type type, bool allowUnannotatedType) => new(this, type, allowUnannotatedType);
+
+		/// <summary>Applies the patches of one class, which may be unannotated with its methods naming their own targets (HarmonyX)</summary>
+		/// <param name="type">The class with the patches</param>
+		///
+		public void PatchAll(Type type) => CreateClassProcessor(type, true).Patch();
+
+		/// <summary>The HarmonyX overload of Patch with an IL manipulator, which is not supported</summary>
+		/// <param name="original">The original method/constructor</param>
+		/// <param name="prefix">An optional prefix method wrapped in a <see cref="HarmonyMethod"/> object</param>
+		/// <param name="postfix">An optional postfix method wrapped in a <see cref="HarmonyMethod"/> object</param>
+		/// <param name="transpiler">An optional transpiler method wrapped in a <see cref="HarmonyMethod"/> object</param>
+		/// <param name="finalizer">An optional finalizer method wrapped in a <see cref="HarmonyMethod"/> object</param>
+		/// <param name="ilmanipulator">Must be null: IL manipulators are not supported</param>
+		/// <returns>The replacement method that was created to patch the original method</returns>
+		///
+		public MethodInfo Patch(MethodBase original, HarmonyMethod prefix, HarmonyMethod postfix, HarmonyMethod transpiler, HarmonyMethod finalizer, HarmonyMethod ilmanipulator)
+		{
+			if (ilmanipulator?.method is not null)
+				throw new NotSupportedException($"IL manipulator {ilmanipulator.method.FullDescription()} needs HarmonyX; use a transpiler instead");
+			return Patch(original, prefix, postfix, transpiler, finalizer);
+		}
+
+		/// <summary>The HarmonyX overload of ReversePatch with an IL manipulator, which is not supported</summary>
+		/// <param name="original">The original method/constructor you want to duplicate</param>
+		/// <param name="standin">Your stub method as <see cref="HarmonyMethod"/> that will become the original</param>
+		/// <param name="transpiler">An optional transpiler that will be applied during the process</param>
+		/// <param name="ilmanipulator">Must be null: IL manipulators are not supported</param>
+		/// <returns>The replacement method that was created to patch the stub method</returns>
+		///
+		public static MethodInfo ReversePatch(MethodBase original, HarmonyMethod standin, MethodInfo transpiler, MethodInfo ilmanipulator)
+		{
+			if (ilmanipulator is not null)
+				throw new NotSupportedException($"IL manipulator {ilmanipulator.FullDescription()} needs HarmonyX; use a transpiler instead");
+			return ReversePatch(original, standin, transpiler);
+		}
+
+		/// <summary>Creates a Harmony instance and applies the patches of one class (HarmonyX)</summary>
+		/// <param name="type">The class with the patches</param>
+		/// <param name="harmonyInstanceId">The Harmony ID, or null for a generated one</param>
+		/// <returns>The new Harmony instance</returns>
+		///
+		public static Harmony CreateAndPatchAll(Type type, string harmonyInstanceId = null)
+		{
+			var harmony = new Harmony(harmonyInstanceId ?? $"harmony-auto-{Guid.NewGuid()}");
+			harmony.PatchAll(type);
+			return harmony;
+		}
+
+		/// <summary>Creates a Harmony instance and applies all patches of an assembly (HarmonyX)</summary>
+		/// <param name="assembly">The assembly with the patches</param>
+		/// <param name="harmonyInstanceId">The Harmony ID, or null for a generated one</param>
+		/// <returns>The new Harmony instance</returns>
+		///
+		public static Harmony CreateAndPatchAll(Assembly assembly, string harmonyInstanceId = null)
+		{
+			var harmony = new Harmony(harmonyInstanceId ?? $"harmony-auto-{Guid.NewGuid()}");
+			harmony.PatchAll(assembly);
+			return harmony;
+		}
+
+		/// <summary>Removes all patches of a Harmony ID (HarmonyX)</summary>
+		/// <param name="harmonyID">The Harmony ID</param>
+		///
+		public static void UnpatchID(string harmonyID)
+		{
+			if (string.IsNullOrEmpty(harmonyID))
+				throw new ArgumentNullException(nameof(harmonyID), "UnpatchID was called with a null or empty harmonyID.");
+			new Harmony(harmonyID).UnpatchAll(harmonyID);
+		}
+
+		/// <summary>Removes the patches of this instance (HarmonyX)</summary>
+		///
+		public void UnpatchSelf() => UnpatchID(Id);
+
+		/// <summary>Removes every patch of every Harmony ID (HarmonyX)</summary>
+		///
+		public static void UnpatchAll()
+		{
+			HarmonyLib.Tools.Logger.LogText(HarmonyLib.Tools.Logger.LogChannel.Warn, "UnpatchAll has been called - This will remove ALL HARMONY PATCHES.");
+			new Harmony("harmony-unpatch-all").UnpatchAll(harmonyID: null);
+		}
+
+		void IDisposable.Dispose() => UnpatchSelf();
 	}
 }
