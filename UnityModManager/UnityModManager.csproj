@@ -25,7 +25,7 @@
     <PackageProjectUrl>https://www.nexusmods.com/site/mods/21</PackageProjectUrl>
     <RepositoryUrl>https://github.com/newman55/unity-mod-manager/</RepositoryUrl>
     <PackageTags>unity3d mod manager</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
