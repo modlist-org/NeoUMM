@@ -1,5 +1,5 @@
-*/obj
-*/bin
+bin/
+obj/
 .vs
-*/*.csproj.user
+*.csproj.user
 dist/
