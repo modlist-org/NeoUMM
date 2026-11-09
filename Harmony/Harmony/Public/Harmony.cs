@@ -319,6 +319,7 @@ namespace HarmonyLib
 		/// <param name="allowUnannotatedType">Whether a class without its own [HarmonyPatch] is processed</param>
 		/// <returns>A new <see cref="PatchClassProcessor"/> instance</returns>
 		///
+		[HarmonyXOverload]
 		public PatchClassProcessor CreateClassProcessor(Type type, bool allowUnannotatedType) => new(this, type, allowUnannotatedType);
 
 		/// <summary>Applies the patches of one class, which may be unannotated with its methods naming their own targets (HarmonyX)</summary>
@@ -335,6 +336,7 @@ namespace HarmonyLib
 		/// <param name="ilmanipulator">Must be null: IL manipulators are not supported</param>
 		/// <returns>The replacement method that was created to patch the original method</returns>
 		///
+		[HarmonyXOverload]
 		public MethodInfo Patch(MethodBase original, HarmonyMethod prefix, HarmonyMethod postfix, HarmonyMethod transpiler, HarmonyMethod finalizer, HarmonyMethod ilmanipulator)
 		{
 			if (ilmanipulator?.method is not null)
@@ -349,6 +351,7 @@ namespace HarmonyLib
 		/// <param name="ilmanipulator">Must be null: IL manipulators are not supported</param>
 		/// <returns>The replacement method that was created to patch the stub method</returns>
 		///
+		[HarmonyXOverload]
 		public static MethodInfo ReversePatch(MethodBase original, HarmonyMethod standin, MethodInfo transpiler, MethodInfo ilmanipulator)
 		{
 			if (ilmanipulator is not null)
@@ -396,6 +399,7 @@ namespace HarmonyLib
 
 		/// <summary>Removes every patch of every Harmony ID (HarmonyX)</summary>
 		///
+		[HarmonyXOverload]
 		public static void UnpatchAll()
 		{
 			HarmonyLib.Tools.Logger.LogText(HarmonyLib.Tools.Logger.LogChannel.Warn, "UnpatchAll has been called - This will remove ALL HARMONY PATCHES.");
@@ -404,4 +408,9 @@ namespace HarmonyLib
 
 		void IDisposable.Dispose() => UnpatchSelf();
 	}
+
+	/// <summary>Marks a HarmonyX overload of a Harmony 2 method, so a lookup by name alone still finds the Harmony 2 method</summary>
+	///
+	[AttributeUsage(AttributeTargets.Method)]
+	internal sealed class HarmonyXOverloadAttribute : Attribute { }
 }

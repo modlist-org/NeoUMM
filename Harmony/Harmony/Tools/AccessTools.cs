@@ -496,7 +496,17 @@ namespace HarmonyLib
 			var modifiers = new ParameterModifier[] { };
 
 			if (parameters is null)
-				result = type.GetMethod(name, allDeclared);
+			{
+				try
+				{
+					result = type.GetMethod(name, allDeclared);
+				}
+				catch (AmbiguousMatchException)
+				{
+					result = WithoutHarmonyXOverloads(type, name, allDeclared);
+					if (result is null) throw;
+				}
+			}
 			else
 				result = type.GetMethod(name, allDeclared, null, parameters, modifiers);
 
@@ -551,7 +561,8 @@ namespace HarmonyLib
 				}
 				catch (AmbiguousMatchException ex)
 				{
-					result = FindIncludingBaseTypes(type, t => t.GetMethod(name, all, null, [], modifiers));
+					result = WithoutHarmonyXOverloads(type, name, all)
+						?? FindIncludingBaseTypes(type, t => t.GetMethod(name, all, null, [], modifiers));
 					if (result is null)
 					{
 						throw new AmbiguousMatchException($"Ambiguous match in Harmony patch for {type}:{name}", ex);
@@ -2216,6 +2227,14 @@ namespace HarmonyLib
 				++i;
 			}
 			return hash1 + (hash2 * 1566083941);
+		}
+
+		// Lookups by name alone found the Harmony 2 method before the HarmonyX overloads were added; they still do.
+		static MethodInfo WithoutHarmonyXOverloads(Type type, string name, BindingFlags flags)
+		{
+			var methods = type.GetMethods(flags).Where(m => m.Name == name).ToArray();
+			var kept = methods.Where(m => !m.IsDefined(typeof(HarmonyXOverloadAttribute), false)).ToArray();
+			return kept.Length == 1 && kept.Length < methods.Length ? kept[0] : null;
 		}
 	}
 }
