@@ -47,8 +47,8 @@ enum Wizard {
 enum Msg {
     Detected(Vec<GameInstall>),
     Scanned(Box<Scan>),
-    /// A page of mods, errors, the next page of each provider that has one (by id), and whether it adds to the list.
-    Remote(Vec<RemoteMod>, Vec<String>, Vec<(String, u64)>, bool),
+    /// A page of mods, errors, whether a next page exists, and how many pages there are (when known).
+    Remote(Vec<RemoteMod>, Vec<String>, bool, Option<u64>),
     Updates(Vec<(String, String, String)>),
     Modules(Vec<Module>, Vec<IndexEntry>),
     Running(bool),
@@ -84,8 +84,10 @@ struct App {
     migrated: Option<String>,
     remote: Vec<RemoteMod>,
     remote_errors: Vec<String>,
-    /// The next page of each provider with more mods to show.
-    remote_next: Vec<(String, u64)>,
+    /// Explore's page (from 1), whether there is a next one, and how many there are when the providers say.
+    remote_page: u64,
+    remote_more: bool,
+    remote_pages: Option<u64>,
     provider_tab: usize,
     updates: Vec<(String, String, String)>,
     installed_modules: Vec<Module>,
@@ -126,7 +128,9 @@ fn init() -> App {
         migrated: None,
         remote: Vec::new(),
         remote_errors: Vec::new(),
-        remote_next: Vec::new(),
+        remote_page: 1,
+        remote_more: false,
+        remote_pages: None,
         provider_tab: 0,
         updates: Vec::new(),
         installed_modules: Vec::new(),
@@ -195,35 +199,28 @@ impl App {
 
     /// The first page of the picked providers' mods.
     fn load_remote(&mut self) {
+        self.go_page(1);
+    }
+
+    /// Page `page` of the picked providers' mods: each provider's page `page`, together.
+    fn go_page(&mut self, page: u64) {
         let pick = self.provider_tab;
-        let pages = self.providers().into_iter().filter(|p| p.enabled).enumerate().filter(|(i, _)| pick == 0 || pick == i + 1).map(|(_, p)| (p.id, 1)).collect();
-        self.fetch_pages(pages, false);
-    }
-
-    /// The next page of each provider that has one, added to the list.
-    fn load_more(&mut self) {
-        let pages = std::mem::take(&mut self.remote_next);
-        self.fetch_pages(pages, true);
-    }
-
-    fn fetch_pages(&mut self, pages: Vec<(String, u64)>, append: bool) {
-        let ps: Vec<ProviderConfig> = self.providers().into_iter().filter(|p| p.enabled).collect();
+        let ps: Vec<ProviderConfig> = self.providers().into_iter().filter(|p| p.enabled).enumerate().filter(|(i, _)| pick == 0 || pick == i + 1).map(|(_, p)| p).collect();
         let q = self.explore.text.clone();
+        self.remote_page = page;
         self.job(t("모드 목록 받는 중", "Fetching mods"), move || {
-            let (mut all, mut errs, mut next) = (Vec::new(), Vec::new(), Vec::new());
-            for (id, page) in pages {
-                let Some(p) = ps.iter().find(|p| p.id == id) else { continue };
+            let (mut all, mut errs, mut more, mut pages) = (Vec::new(), Vec::new(), false, Some(0));
+            for p in &ps {
                 match provider::list_page(p, Adofai.id(), &q, page) {
                     Ok(v) => {
                         all.extend(v.mods);
-                        if v.more {
-                            next.push((id, page + 1));
-                        }
+                        more |= v.more;
+                        pages = pages.zip(v.pages).map(|(a, b)| a.max(b));
                     }
                     Err(e) => errs.push(format!("{}: {e:#}", p.name)),
                 }
             }
-            Msg::Remote(all, errs, next, append)
+            Msg::Remote(all, errs, more, pages.filter(|n| *n > 0))
         });
     }
 
@@ -333,15 +330,9 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
                 s.scan = Some(*x);
             }
-            Msg::Remote(v, e, next, append) => {
+            Msg::Remote(v, e, more, pages) => {
                 s.busy.pop();
-                if append {
-                    s.remote.extend(v);
-                    s.remote_errors.extend(e);
-                } else {
-                    (s.remote, s.remote_errors) = (v, e);
-                }
-                s.remote_next = next;
+                (s.remote, s.remote_errors, s.remote_more, s.remote_pages) = (v, e, more, pages);
             }
             Msg::Updates(v) => {
                 s.busy.pop();
@@ -864,17 +855,46 @@ fn explore_screen(s: &App, k: &Kit) -> El {
     if s.remote.is_empty() && s.busy.is_empty() {
         out = out.child(muted(k, t("모드가 없습니다", "No mods")));
     }
-    if !s.remote_next.is_empty() {
-        out = out.child(
-            row().w_full().py(6.0).child(spacer()).child(
-                Button::new(t("더 보기", "Load more"))
-                    .disabled(!s.busy.is_empty())
-                    .on_press(|s: &mut App| s.load_more())
-                    .build(k),
-            ).child(spacer()),
-        );
+    if s.remote_page > 1 || s.remote_more {
+        out = out.child(pager(s, k));
     }
     out
+}
+
+/// Explore's page numbers: ‹ 1 … 4 5 [6] 7 8 … 12 ›. Without a page count, only the current page between the arrows.
+fn pager(s: &App, k: &Kit) -> El {
+    let (cur, idle) = (s.remote_page, s.busy.is_empty());
+    let last = s.remote_pages.unwrap_or(cur + s.remote_more as u64).max(cur);
+    // A new page starts at its top.
+    let go = |n: u64| {
+        move |s: &mut App, tx: &mut Tx| {
+            s.go_page(n);
+            tx.scroll_to_instant("screen-1", 0.0, 0.0);
+        }
+    };
+    let num = |n: u64| {
+        let b = Button::new(n.to_string()).control_size(ControlSize::Small);
+        if n == cur { b.variant(ButtonVariant::Contrast) } else { b.variant(ButtonVariant::GhostMuted).disabled(!idle).on_press_tx(go(n)) }.build(k)
+    };
+    let mut r = row().key("pager").w_full().py(6.0).gap(4.0).center_y().child(spacer());
+    r = r.child(Button::new("‹").control_size(ControlSize::Small).variant(ButtonVariant::GhostMuted).disabled(!idle || cur <= 1).on_press_tx(go(cur.saturating_sub(1).max(1))).build(k));
+    if s.remote_pages.is_some() {
+        let mut shown: Vec<u64> = [1, last].into_iter().chain(cur.saturating_sub(2).max(1)..=(cur + 2).min(last)).collect();
+        shown.sort();
+        shown.dedup();
+        let mut prev = 0;
+        for n in shown {
+            if n > prev + 1 {
+                r = r.child(muted(k, "…"));
+            }
+            r = r.child(num(n));
+            prev = n;
+        }
+    } else {
+        r = r.child(num(cur));
+    }
+    let next = cur < last || s.remote_more;
+    r.child(Button::new("›").control_size(ControlSize::Small).variant(ButtonVariant::GhostMuted).disabled(!idle || !next).on_press_tx(go(cur + 1)).build(k)).child(spacer())
 }
 
 fn profiles_screen(s: &App, k: &Kit) -> El {
@@ -1290,7 +1310,7 @@ fn scene(s: &mut App, screen: Screen) {
     s.screen = screen;
     // Long enough to scroll.
     s.remote = (0..4).flat_map(|i| demo_remote().into_iter().map(move |mut m| { m.slug = format!("{}-{i}", m.slug); m })).collect();
-    s.remote_next = vec![("tuf".into(), 2)];
+    (s.remote_page, s.remote_more, s.remote_pages) = (6, true, Some(12));
     s.updates = vec![("quartz".into(), "2.1.1".into(), "2.2.0".into())];
     s.installed_modules = modules::installed();
 }

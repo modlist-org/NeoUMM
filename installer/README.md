@@ -42,7 +42,7 @@ NeoUMM loads a MelonLoader mod (its plugins, mods and libraries) only from its o
 ### Providers and modules
 Providers are data: a format and an address. The base module is built in and holds modlist.org. Other modules come from `modules/index.json`; each names the games it is for and is downloaded only when one of them is installed. TUF (`modules/tuf.json`) is for ADOFAI.
 
-A module can't run code. A new format is a JSON mapping of the site's API; see the TUF module. Lists come a page at a time (the app's Explore shows one page, then "더 보기" adds the next); `{query}` in a format's list URL makes the site search, otherwise each page is filtered here. modlist.org searches on its side. Mods from a provider that isn't verified are marked "Unverified source" ("검증되지 않은 출처" in Korean). Downloads must be HTTPS, redirects included.
+A module can't run code. A new format is a JSON mapping of the site's API; see the TUF module. Lists come a page at a time (the app's Explore shows them as numbered pages; a module's `total` field numbers them); `{query}` in a format's list URL makes the site search, otherwise each page is filtered here. modlist.org searches on its side. Mods from a provider that isn't verified are marked "Unverified source" ("검증되지 않은 출처" in Korean). Downloads must be HTTPS, redirects included.
 
 When the index can't be reached (offline, or before it is published), the copy built into the installer is used; modules are still checked against its sha256. `NEOUMM_MODULE_INDEX` overrides the index address (`file://…` works for a local copy), and `NEOUMM_INSTALLER_HOME` moves the app data folder.
 

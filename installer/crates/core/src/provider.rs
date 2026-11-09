@@ -50,6 +50,9 @@ pub struct JsonApi {
     /// A boolean saying there is another page; without it, paging stops at a short page.
     #[serde(default)]
     pub has_more: Option<String>,
+    /// The number of mods the whole list holds, so the pages can be numbered.
+    #[serde(default)]
+    pub total: Option<String>,
     pub fields: Fields,
 }
 
@@ -212,6 +215,8 @@ pub struct Page {
     pub mods: Vec<RemoteMod>,
     /// Whether there is a next page.
     pub more: bool,
+    /// How many pages there are, when the provider says.
+    pub pages: Option<u64>,
 }
 
 /// Mods a page of modlist.org's list holds.
@@ -230,7 +235,8 @@ pub fn list_page(cfg: &ProviderConfig, game: &str, query: &str, page: u64) -> Re
             }
             let v = get_json(&url)?;
             let mods = v["mods"].as_array().into_iter().flatten().map(|m| modlist_mod(cfg, m, &m["latestVersion"], None)).collect();
-            return Ok(Page { mods, more: page < v["pagination"]["totalPages"].as_u64().unwrap_or(1) });
+            let pages = v["pagination"]["totalPages"].as_u64();
+            return Ok(Page { mods, more: page < pages.unwrap_or(1), pages });
         }
         Some(api) => mapped_page(cfg, api, q, page)?,
         None => bail!("{}: format {} needs a module that isn't installed", cfg.name, cfg.format),
@@ -366,7 +372,8 @@ fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> R
         Some(p) => at(&v, p).as_bool().unwrap_or(false),
         None => items.len() as u64 >= api.page_size,
     };
-    Ok(Page { mods: out, more: api.paging != "none" && more && !items.is_empty() })
+    let pages = if api.paging == "none" { Some(1) } else { api.total.as_ref().and_then(|p| at(&v, p).as_u64()).map(|n| n.div_ceil(api.page_size.max(1)).max(1)) };
+    Ok(Page { mods: out, more: api.paging != "none" && more && !items.is_empty(), pages })
 }
 
 /// The mod and the file to download for this game.

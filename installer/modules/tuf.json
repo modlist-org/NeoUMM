@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "tuf",
   "name": "TUF",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Mods listed on The Universal Forums (tuforums.com), and the TUF API format for sites that use it.",
   "games": ["adofai"],
   "formats": {
@@ -12,6 +12,7 @@
       "paging": "offset",
       "page_size": 30,
       "has_more": "hasMore",
+      "total": "total",
       "fields": {
         "slug": "slug",
         "name": "name",
