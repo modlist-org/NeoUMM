@@ -771,7 +771,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
             if let Some(i) = managed {
                 r = r.child(Badge::new(i.provider.clone()).build(k));
                 if i.unverified {
-                    r = r.child(tag(k, "검증되지 않은 출처", "warning"));
+                    r = r.child(tag(k, t("검증되지 않은 출처", "Unverified source"), "warning"));
                 }
                 if let Some((_, _, to)) = s.updates.iter().find(|u| u.0 == i.slug) {
                     let slug = i.slug.clone();
@@ -834,7 +834,7 @@ fn explore_screen(s: &App, k: &Kit) -> El {
         let installed = st.and_then(|st| st.find(&m.slug)).filter(|i| i.provider == m.provider);
         let mut badges = row().gap(6.0).center_y().child(Badge::new(format!("from {}", ps.iter().find(|p| p.id == m.provider).map_or(m.provider.as_str(), |p| p.name.as_str()))).build(k));
         if !m.verified {
-            badges = badges.child(tag(k, "검증되지 않은 출처", "warning"));
+            badges = badges.child(tag(k, t("검증되지 않은 출처", "Unverified source"), "warning"));
         }
         if !m.compatible(&gv) {
             badges = badges.child(tag(k, t("이 게임 버전용 아님", "Not for this game version"), "danger"));
@@ -958,7 +958,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
             s.remote.clear();
         })).child(label(k, p.name.clone())).child(muted(k, format!("{} · {} · {from}", p.format, p.url)));
         if !p.verified {
-            r = r.child(tag(k, "검증되지 않은 출처", "warning"));
+            r = r.child(tag(k, t("검증되지 않은 출처", "Unverified source"), "warning"));
         }
         if p.module.is_empty() {
             let id = p.id.clone();

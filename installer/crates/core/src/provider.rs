@@ -22,7 +22,7 @@ pub struct ProviderConfig {
     /// `modlist`, or a format a module defines (`tuf`).
     pub format: String,
     pub url: String,
-    /// Mods from an unverified provider are marked "검증되지 않은 출처".
+    /// Mods from an unverified provider are marked "검증되지 않은 출처" / "Unverified source".
     #[serde(default)]
     pub verified: bool,
     #[serde(default = "yes")]
