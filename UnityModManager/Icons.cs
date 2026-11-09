@@ -9,8 +9,8 @@ namespace UnityModManagerNet
         public partial class UI
         {
             // Lucide icons (lib/Lucide, ISC), one family for the whole window. Every tab, action button, status badge and the
-            // search field has one left of its text, in the text's colour; headings and value pickers have none. One meaning,
-            // one icon. lib/Lucide/subset.py keeps only the glyphs listed here in Lucide.ttf.
+            // search field has one left of its text, in the text's colour; a dropdown has a chevron right of it; headings and
+            // value pickers have none. One meaning, one icon. lib/Lucide/subset.py keeps only the glyphs listed here in Lucide.ttf.
             static class Icon
             {
                 public const string Mods = "\ue29c";      // puzzle
@@ -28,6 +28,7 @@ namespace UnityModManagerNet
                 public const string Update = "\ue07b";    // circle-arrow-up
                 public const string Error = "\ue077";     // circle-alert
                 public const string Warning = "\ue193";   // triangle-alert
+                public const string Dropdown = "\ue06d";  // chevron-down: opens a list below
             }
 
             static string TabIcon(string tab) => tab == "Mods" ? Icon.Mods : tab == "Logs" ? Icon.Logs : tab == "Settings" ? Icon.Settings : null;
@@ -37,11 +38,13 @@ namespace UnityModManagerNet
             static GUIStyle iconStyle;
             // Each style with room for an icon before its text; styles are rebuilt on a scale change.
             static readonly Dictionary<GUIStyle, GUIStyle> iconRoom = new Dictionary<GUIStyle, GUIStyle>();
+            static readonly Dictionary<GUIStyle, GUIStyle> chevronRoom = new Dictionary<GUIStyle, GUIStyle>();
 
             // Whatever the text font; Unity versions that can't load font files show no icons.
             static void LoadIconFont()
             {
                 iconRoom.Clear();
+                chevronRoom.Clear();
                 if (iconFontTried || !canLoadFontFiles)
                     return;
                 iconFontTried = true;
@@ -96,6 +99,26 @@ namespace UnityModManagerNet
                 var result = GUI.Toggle(rect, value, content, room);
                 DrawIcon(icon, rect, content, style, room, value);
                 return result;
+            }
+
+            // The current choice with a chevron after it; the caller opens the list.
+            static bool DropdownButton(string text, GUIStyle style, params GUILayoutOption[] options)
+            {
+                if (iconFont == null)
+                    return GUILayout.Button(text, style, options);
+                if (!chevronRoom.TryGetValue(style, out var room))
+                {
+                    room = new GUIStyle(style);
+                    var p = style.padding;
+                    room.padding = new RectOffset(p.left, p.right + IconSize(style) + IconGap, p.top, p.bottom);
+                    chevronRoom[style] = room;
+                }
+                var content = new GUIContent(text);
+                var rect = GUILayoutUtility.GetRect(content, room, options);
+                var clicked = GUI.Button(rect, content, room);
+                var hover = GUI.enabled && rect.Contains(Event.current.mousePosition);
+                DrawIcon(Icon.Dropdown, rect.xMax - style.padding.right + IconGap, rect.center.y, style, (hover ? style.hover : style.normal).textColor);
+                return clicked;
             }
 
             static void IconLabel(string icon, string text, GUIStyle style, params GUILayoutOption[] options)

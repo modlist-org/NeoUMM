@@ -38,7 +38,7 @@ namespace UnityModManagerNet
 
             static GUIStyle title, versionLabel, tab, divider, hint, detail, muted, inlineMuted, inlineWarn, inlineDanger, inlineAccent,
                 modName, modNameOff, link, chip, primary, option, search, placeholder, toggleSwitch, row, panel, logLine, logError,
-                section, settingLabel, valueLabel, sliderRow;
+                section, settingLabel, valueLabel, sliderRow, dropdownList;
 
             static Color32 Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
             static string Html(Color32 c) => $"#{c.r:X2}{c.g:X2}{c.b:X2}";
@@ -188,6 +188,7 @@ namespace UnityModManagerNet
                 tooltipBox.border = Slice(r6);
                 tooltipBox.padding = Pad(10, 10, 6, 6);
                 tooltipBox.alignment = TextAnchor.MiddleLeft;
+                dropdownList = new GUIStyle(tooltipBox) { padding = Pad(4, 4, 4, 4) };
 
                 var mark = Scale(16);
                 Text(question, 11, cText2, true);

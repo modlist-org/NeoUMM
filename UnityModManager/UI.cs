@@ -142,7 +142,8 @@ namespace UnityModManagerNet
                     }
                 }
 
-                if (Params.Hotkey.Up() || Param.DefaultHotkey.Up())
+                // A hotkey of the user's replaces Ctrl + F10 rather than adding to it.
+                if ((Params.Hotkey.keyCode == KeyCode.None ? Param.DefaultHotkey : Params.Hotkey).Up())
                 {
                     ToggleWindow();
                 }
@@ -281,6 +282,8 @@ namespace UnityModManagerNet
                     mWindowRect = GUILayout.Window(0, mWindowRect, WindowFunction, "", window, GUILayout.Width(mWindowSize.x), GUILayout.Height(mWindowSize.y));
                     mWindowRect.x = (int)mWindowRect.x;
                     mWindowRect.y = (int)mWindowRect.y;
+                    if (mLanguageListOpen)
+                        DrawLanguageList();
                     GUI.backgroundColor = backgroundColor;
                     GUI.color = color;
                 }
@@ -748,14 +751,21 @@ namespace UnityModManagerNet
 
                 GUILayout.Label(T("General"), section);
                 Setting(T("Language"));
-                var languages = (string[])languageNames.Clone();
-                languages[0] = T(languages[0]);
-                ToggleGroup(Mathf.Max(0, Array.IndexOf(languageCodes, Params.Language)), languages, i => { Params.Language = languageCodes[i]; }, GUI.skin.button, GUILayout.ExpandWidth(false));
+                if (DropdownButton(LanguageName(Array.IndexOf(languageCodes, Params.Language)), button, GUILayout.ExpandWidth(false)))
+                    mLanguageListOpen = !mLanguageListOpen;
+                if (Event.current.type == EventType.Repaint)
+                {
+                    var r = GUILayoutUtility.GetLastRect();
+                    mLanguageButton = new Rect(GUIUtility.GUIToScreenPoint(r.position), r.size);
+                }
                 GUILayout.EndHorizontal();
 
                 Setting(T("Hotkey"));
                 DrawKeybindingSmart(Params.Hotkey, T("UMM Hotkey"), null, GUILayout.ExpandWidth(false));
-                GUILayout.Label(T("Ctrl + F10 also works"), valueLabel);
+                if (Params.Hotkey.keyCode == KeyCode.None)
+                    GUILayout.Label(T("None means Ctrl + F10"), valueLabel);
+                else if (IconButton(Icon.Close, T("Clear"), button, GUILayout.ExpandWidth(false)))
+                    Params.Hotkey.Change(KeyCode.None);
                 GUILayout.EndHorizontal();
 
                 Setting(T("Check for mod updates"));
@@ -816,6 +826,38 @@ namespace UnityModManagerNet
                 }
 
                 GUILayout.EndScrollView();
+            }
+
+            // Settings > Language: the list opens below its button as a window of its own, so it lies over the settings after
+            // it and takes their clicks; a choice or a click anywhere else closes it.
+            private bool mLanguageListOpen;
+            private Rect mLanguageButton, mLanguageList;
+            private readonly int mLanguageListId = GetNextWindowId();
+
+            private static string LanguageName(int i) => i <= 0 ? T(languageNames[0]) : languageNames[i];
+
+            private void DrawLanguageList()
+            {
+                var mouse = Event.current.mousePosition;
+                if (tabs[tabId] != "Settings" || Event.current.type == EventType.MouseDown && !mLanguageButton.Contains(mouse) && !mLanguageList.Contains(mouse))
+                {
+                    mLanguageListOpen = false;
+                    return;
+                }
+                var b = mLanguageButton;
+                mLanguageList = GUILayout.Window(mLanguageListId, new Rect(b.x, b.yMax + Scale(4), 0, 0), id =>
+                {
+                    var current = Mathf.Max(0, Array.IndexOf(languageCodes, Params.Language));
+                    for (var i = 0; i < languageCodes.Length; i++)
+                    {
+                        if (GUILayout.Toggle(i == current, LanguageName(i), option) && i != current)
+                        {
+                            Params.Language = languageCodes[i];
+                            mLanguageListOpen = false;
+                        }
+                    }
+                }, "", dropdownList, GUILayout.MinWidth(Mathf.Max(b.width, Scale(160))));
+                GUI.BringWindowToFront(mLanguageListId);
             }
 
             // Starts a settings row; the caller adds its controls and ends the row.

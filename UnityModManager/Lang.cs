@@ -8,7 +8,7 @@ namespace UnityModManagerNet
         public partial class UI
         {
             // The window's text in other languages, keyed by its English text; anything missing shows in English. Logs stay
-            // English. A language here also needs its glyphs in Pretendard (Latin and Hangul) or the chosen UI font.
+            // English. Pretendard has Latin and Hangul; Unity draws other scripts, like Chinese, from an OS font that has them.
             static readonly Dictionary<string, Dictionary<string, string>> translations = new Dictionary<string, Dictionary<string, string>>
             {
                 ["ko"] = new Dictionary<string, string>
@@ -52,7 +52,7 @@ namespace UnityModManagerNet
                     ["Auto"] = "자동",
                     ["Hotkey"] = "단축키",
                     ["UMM Hotkey"] = "UMM 단축키",
-                    ["Ctrl + F10 also works"] = "Ctrl + F10도 됩니다",
+                    ["None means Ctrl + F10"] = "없으면 Ctrl + F10",
                     ["Check for mod updates"] = "모드 업데이트 확인",
                     ["Never"] = "안 함",
                     ["Once a day"] = "하루 한 번",
@@ -74,11 +74,74 @@ namespace UnityModManagerNet
                     ["Assign"] = "지정",
                     ["None"] = "없음",
                 },
+                ["zh-CN"] = new Dictionary<string, string>
+                {
+                    ["Mods"] = "模组",
+                    ["Logs"] = "日志",
+                    ["Settings"] = "设置",
+                    ["Save"] = "保存",
+                    ["Close"] = "关闭",
+                    ["Hold Ctrl to drag from anywhere"] = "按住 Ctrl 可从任意位置拖动",
+                    ["Clear"] = "清除",
+                    ["Open detailed log"] = "打开详细日志",
+                    ["Search mods"] = "搜索模组",
+                    ["1 mod"] = "1 个模组",
+                    ["{0} mods"] = "{0} 个模组",
+                    ["{0} failed to load"] = "{0} 个加载失败",
+                    ["No mods yet. Mods go in {0}"] = "还没有模组。请将模组放入：{0}",
+                    ["No mods match “{0}”"] = "没有与“{0}”匹配的模组",
+                    ["Update {0}"] = "更新 {0}",
+                    ["Failed to load"] = "加载失败",
+                    ["Incompatible with {0}"] = "与 {0} 不兼容",
+                    ["Missing {0}"] = "缺少 {0}",
+                    ["A dependency did not load"] = "有依赖项未能加载",
+                    ["Off after restart"] = "重启后关闭",
+                    ["Not loaded"] = "未加载",
+                    ["Home page"] = "主页",
+                    ["Options"] = "选项",
+                    ["Reload"] = "重新加载",
+                    ["Turn the mod on to see its options."] = "启用模组后即可查看其选项。",
+                    ["Needs mod manager {0}"] = "需要模组管理器 {0} 或更高版本",
+                    ["Needs game version {0}"] = "需要游戏版本 {0} 或更高版本",
+                    ["Requires {0}"] = "需要模组：{0}",
+                    ["missing"] = "缺失",
+                    ["inactive"] = "未启用",
+                    ["outdated"] = "版本过旧",
+                    ["Plugin"] = "插件",
+                    ["Mod"] = "模组",
+                    ["{0} by {1}"] = "{1} 制作的{0}",
+                    ["General"] = "常规",
+                    ["Language"] = "语言",
+                    ["Auto"] = "自动",
+                    ["Hotkey"] = "快捷键",
+                    ["UMM Hotkey"] = "UMM 快捷键",
+                    ["None means Ctrl + F10"] = "未设置时为 Ctrl + F10",
+                    ["Check for mod updates"] = "检查模组更新",
+                    ["Never"] = "从不",
+                    ["Once a day"] = "每天一次",
+                    ["Every launch"] = "每次启动",
+                    ["Open on startup"] = "启动时打开",
+                    ["No"] = "否",
+                    ["Yes"] = "是",
+                    ["Window"] = "窗口",
+                    ["Width"] = "宽度",
+                    ["Height"] = "高度",
+                    ["Apply size"] = "应用尺寸",
+                    ["Appearance"] = "外观",
+                    ["Font"] = "字体",
+                    ["Pretendard (built-in)"] = "Pretendard（内置）",
+                    ["Scale"] = "缩放",
+                    ["Apply scale"] = "应用缩放",
+                    ["Mod hotkeys"] = "模组快捷键",
+                    ["Press key..."] = "请按下按键...",
+                    ["Assign"] = "指定",
+                    ["None"] = "无",
+                },
             };
 
             // Settings > Language: null follows the system language. Each language is named in itself.
-            static readonly string[] languageCodes = { null, "en", "ko" };
-            static readonly string[] languageNames = { "Auto", "English", "한국어" };
+            static readonly string[] languageCodes = { null, "en", "ko", "zh-CN" };
+            static readonly string[] languageNames = { "Auto", "English", "한국어", "简体中文" };
 
             static string systemLanguage;
             static string languageCode = "";
@@ -87,7 +150,9 @@ namespace UnityModManagerNet
             internal static string T(string text)
             {
                 // Read on first use: OnGUI runs on the main thread, where Unity answers.
-                systemLanguage = systemLanguage ?? (Application.systemLanguage == SystemLanguage.Korean ? "ko" : "en");
+                var system = Application.systemLanguage;
+                systemLanguage = systemLanguage ?? (system == SystemLanguage.Korean ? "ko"
+                    : system == SystemLanguage.ChineseSimplified || system == SystemLanguage.Chinese ? "zh-CN" : "en");
                 var code = Params.Language ?? systemLanguage;
                 if (code != languageCode)
                 {
