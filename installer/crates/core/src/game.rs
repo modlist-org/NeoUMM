@@ -66,7 +66,8 @@ impl GameInstall {
 pub fn process_names() -> Vec<String> {
     use sysinfo::{ProcessRefreshKind, RefreshKind, System};
     let sys = System::new_with_specifics(RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()));
-    sys.processes().values().map(|p| p.name().to_string_lossy().into_owned()).collect()
+    // A zombie has exited; only its parent hasn't collected it yet.
+    sys.processes().values().filter(|p| p.status() != sysinfo::ProcessStatus::Zombie).map(|p| p.name().to_string_lossy().into_owned()).collect()
 }
 
 /// The names of the running processes (`A Dance of Fire and Ice.exe` on Windows). ToolHelp, not sysinfo: sysinfo

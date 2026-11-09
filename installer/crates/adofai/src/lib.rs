@@ -394,7 +394,9 @@ impl GameModule for Adofai {
             }
         };
         cmd.current_dir(r).env("SteamAppId", APPID).env("SteamGameId", APPID).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        cmd.spawn()?;
+        let mut child = cmd.spawn()?;
+        // Reap it when it exits: an unreaped game stays a zombie under its old name, and looks like it is running.
+        std::thread::spawn(move || child.wait());
         Ok(())
     }
 }
