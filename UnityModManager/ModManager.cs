@@ -266,10 +266,6 @@ namespace UnityModManagerNet
             {
                 filename = "0Harmony12.dll";
             }
-            else if (args.Name.StartsWith("0Harmony, Version=1.") || args.Name.StartsWith("0Harmony-1.2"))
-            {
-                filename = "0Harmony-1.2.dll";
-            }
             else if (args.Name.StartsWith("0Harmony, Version=2."))
             {
                 filename = "0Harmony.dll";
