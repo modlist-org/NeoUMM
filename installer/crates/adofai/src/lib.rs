@@ -130,7 +130,7 @@ impl GameModule for Adofai {
         Ok(GameInstall {
             module: self.id().into(),
             name: self.name().into(),
-            root,
+            root: root.clone(),
             store: store.into(),
             branch: None,
             platform,
@@ -138,7 +138,12 @@ impl GameModule for Adofai {
             runtime,
             processes: match platform {
                 Platform::Linux => vec!["ADanceOfFireAndIce".into()],
-                Platform::Mac => vec!["A Dance of Fire and Ice".into(), "ADanceOfFireAndIce".into()],
+                // The process is the bundle's executable, named in its Info.plist.
+                Platform::Mac => {
+                    let mut v: Vec<String> = fs_names(&root).iter().filter(|n| n.ends_with(".app")).filter_map(|a| bundle_executable(&read(&root, &format!("{a}/Contents/Info.plist")))).collect();
+                    v.extend(["A Dance of Fire and Ice".into(), "ADanceOfFireAndIce".into()]);
+                    v
+                }
                 _ => WIN_EXES.iter().map(|s| s.to_string()).collect(),
             },
         })
@@ -428,6 +433,14 @@ fn loose_melons(r: &Path, mut taken: Vec<String>) -> Vec<(String, Vec<String>)> 
     groups
 }
 
+/// `CFBundleExecutable` of an XML `Info.plist` (Unity writes XML ones).
+pub fn bundle_executable(plist: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(plist);
+    let after = text.split("<key>CFBundleExecutable</key>").nth(1)?;
+    let value = after.trim_start().strip_prefix("<string>")?.split("</string>").next()?;
+    Some(value.trim().to_string()).filter(|v| !v.is_empty())
+}
+
 /// The loader's summary line and the mods that didn't load.
 pub fn parse_log(text: &str) -> Option<LoadReport> {
     let line = text.lines().rev().find(|l| l.contains("FINISH. SUCCESSFUL LOADED "))?;
@@ -454,6 +467,13 @@ mod tests {
     fn reads_the_game_version() {
         assert_eq!(find_version(b"\0\0\x0b\0\0\x006000.3.25f1\0\x05\0\0\x003.4.0\0").as_deref(), Some("3.4.0"));
         assert_eq!(find_version(b"v10.2.3.4 2.9.8\0"), Some("2.9.8".into()));
+    }
+
+    #[test]
+    fn reads_the_mac_bundle_executable() {
+        let plist = b"<plist><dict>\n\t<key>CFBundleName</key>\n\t<string>x</string>\n\t<key>CFBundleExecutable</key>\n\t<string>A Dance of Fire and Ice</string>\n</dict></plist>";
+        assert_eq!(bundle_executable(plist).as_deref(), Some("A Dance of Fire and Ice"));
+        assert_eq!(bundle_executable(b"bplist00"), None);
     }
 
     #[test]

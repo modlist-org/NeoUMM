@@ -21,6 +21,8 @@ cargo zigbuild --release --target x86_64-pc-windows-gnu -p neoumm-cli -p neoumm-
 ```
 Under Wine, the app turns d3d12 off for itself (`HKCU\Software\Wine\AppDefaults\neoumm-installer.exe\DllOverrides`) and starts again: rune's DX12 swapchain needs DirectComposition, which Wine lacks, and Vulkan works. If the window can't open anyway, an error box says so. The Windows build doesn't use sysinfo (its winapi import libraries don't link with zig); it lists processes with ToolHelp.
 
+macOS from Linux: `cargo check --target aarch64-apple-darwin` (or `x86_64-apple-darwin`) works with zig as ring's C compiler (`CC_aarch64_apple_darwin` set to cargo-zigbuild's `zigcc-aarch64-apple-darwin-*.sh` wrapper). Linking needs the macOS SDK (`SDKROOT`, for IOKit and CoreFoundation), so Mac binaries are built on a Mac, where they also need signing and notarization.
+
 ### How changes are kept safe
 - Each change to a game folder is a transaction under `<game>/NeoUMM/journal/`. The installer writes each step down before it makes it.
 - A deleted or replaced file is moved into the journal, so nothing is lost.
