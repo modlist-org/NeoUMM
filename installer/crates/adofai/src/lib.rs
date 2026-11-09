@@ -1,0 +1,408 @@
+//! The A Dance of Fire and Ice module: finding the game, the NeoUMM files it needs, and moving an existing UMM,
+//! MelonLoader, UMMBridge or BepInEx setup over to NeoUMM.
+
+use anyhow::{Result, bail};
+use neoumm_core::fsx::{self, join};
+use neoumm_core::game::*;
+use neoumm_core::layout::{self, ModKind};
+use neoumm_core::{hash, steam, version};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub const APPID: &str = "977950";
+
+pub struct Adofai;
+
+/// Data folders Unity uses for this game, by platform.
+fn data_dir(root: &Path, platform: Platform) -> Option<String> {
+    let candidates: Vec<String> = match platform {
+        Platform::Mac => fs_names(root).into_iter().filter(|n| n.ends_with(".app")).map(|a| format!("{a}/Contents/Resources/Data")).chain(["Contents/Resources/Data".into()]).collect(),
+        Platform::Linux => vec!["ADanceOfFireAndIce_Data".into()],
+        _ => vec!["A Dance of Fire and Ice_Data".into(), "ADanceOfFireAndIce_Data".into()],
+    };
+    candidates.into_iter().find(|d| join(root, d).join("globalgamemanagers").is_file())
+}
+
+fn fs_names(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+}
+
+const WIN_EXES: [&str; 2] = ["A Dance of Fire and Ice.exe", "ADanceOfFireAndIce.exe"];
+
+fn platform_of(root: &Path) -> Option<Platform> {
+    if cfg!(target_os = "macos") && fs_names(root).iter().any(|n| n.ends_with(".app")) {
+        return Some(Platform::Mac);
+    }
+    if !cfg!(windows) && root.join("ADanceOfFireAndIce").is_file() {
+        return Some(Platform::Linux);
+    }
+    if WIN_EXES.iter().any(|e| root.join(e).is_file()) {
+        return Some(if cfg!(windows) { Platform::Windows } else { Platform::Proton });
+    }
+    None
+}
+
+/// The game's own version from `globalgamemanagers`: the first standalone `x.y.z` string (Unity's `6000.3.25f1`
+/// has a letter glued on, so it isn't one).
+pub fn find_version(bytes: &[u8]) -> Option<String> {
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'.') {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                i += 1;
+            }
+            let s = &bytes[start..i];
+            let next_ok = i >= bytes.len() || !bytes[i].is_ascii_alphanumeric();
+            let parts: Vec<&[u8]> = s.split(|b| *b == b'.').collect();
+            if next_ok && parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.len() <= 4) {
+                return Some(String::from_utf8_lossy(s).into_owned());
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+fn read(root: &Path, rel: &str) -> Vec<u8> {
+    std::fs::read(join(root, rel)).unwrap_or_default()
+}
+
+fn exists(root: &Path, rel: &str) -> bool {
+    std::fs::symlink_metadata(join(root, rel)).is_ok()
+}
+
+const ML_FILES: [&str; 11] = [
+    "MelonLoader",
+    "version.dll",
+    "setup_helper.sh",
+    "melonloader-launch.sh",
+    "MelonLoader.Bootstrap.dylib",
+    "MelonLoader.Bootstrap.so",
+    "MelonLoader.Bootstrap.dylib.dSYM",
+    "libMelonLoader.so",
+    "libMelonLoader.dylib",
+    "NOTICE.txt",
+    "dobby.dll",
+];
+const UMM_PATCHED: [&str; 2] = ["UnityEngine.CoreModule.dll", "UnityEngine.dll"];
+const BACKUP_SUFFIXES: [&str; 4] = [".original_", ".backup_", ".original", ".bak"];
+
+impl GameModule for Adofai {
+    fn id(&self) -> &str {
+        "adofai"
+    }
+
+    fn name(&self) -> &str {
+        "A Dance of Fire and Ice"
+    }
+
+    fn detect(&self) -> Vec<GameInstall> {
+        steam::find_app(APPID)
+            .into_iter()
+            .filter_map(|a| {
+                let mut g = self.open(a.dir).ok()?;
+                g.store = "steam".into();
+                g.branch = a.branch;
+                Some(g)
+            })
+            .collect()
+    }
+
+    fn open(&self, root: PathBuf) -> Result<GameInstall> {
+        let Some(platform) = platform_of(&root) else { bail!("{} is not an A Dance of Fire and Ice folder", root.display()) };
+        let Some(data) = data_dir(&root, platform) else { bail!("{}: the game's data folder is missing", root.display()) };
+        let version = find_version(&read(&root, &format!("{data}/globalgamemanagers"))).unwrap_or_default();
+        let runtime = if exists(&root, &format!("{data}/Managed/Assembly-CSharp.dll")) {
+            Runtime::Mono
+        } else if exists(&root, "GameAssembly.dll") || exists(&root, "GameAssembly.so") || exists(&root, &format!("{data}/il2cpp_data")) {
+            Runtime::Il2cpp
+        } else {
+            Runtime::Unknown
+        };
+        // A folder in a Steam library is a Steam install even when opened by path.
+        let store = if root.ancestors().any(|a| a.file_name().is_some_and(|n| n == "steamapps")) { "steam" } else { "manual" };
+        Ok(GameInstall {
+            module: self.id().into(),
+            name: self.name().into(),
+            root,
+            store: store.into(),
+            branch: None,
+            platform,
+            version,
+            runtime,
+            processes: match platform {
+                Platform::Linux => vec!["ADanceOfFireAndIce".into()],
+                Platform::Mac => vec!["A Dance of Fire and Ice".into(), "ADanceOfFireAndIce".into()],
+                _ => WIN_EXES.iter().map(|s| s.to_string()).collect(),
+            },
+        })
+    }
+
+    fn bootstrap(&self, g: &GameInstall) -> BootstrapPlan {
+        let extra: &[&str] = match g.platform {
+            Platform::Windows | Platform::Proton => &["winhttp.dll", "doorstop_config.ini"],
+            Platform::Linux => &["run.sh", "libdoorstop.so"],
+            Platform::Mac => &["run.sh", "libdoorstop.dylib"],
+        };
+        let files = neoumm_payload::FILES
+            .iter()
+            .filter(|(rel, _)| rel.starts_with("UnityModManager/") || extra.contains(rel))
+            .map(|(rel, bytes)| (rel.to_string(), *bytes, rel.ends_with(".sh")))
+            .collect();
+        BootstrapPlan {
+            version: neoumm_payload::VERSION.into(),
+            files,
+            launch_option: match g.platform {
+                Platform::Windows => None,
+                Platform::Proton => Some("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%".into()),
+                Platform::Linux | Platform::Mac => Some("./run.sh %command%".into()),
+            },
+        }
+    }
+
+    fn scan_existing(&self, g: &GameInstall) -> ExistingSetup {
+        let r = &g.root;
+        let data = data_dir(r, g.platform).unwrap_or_default();
+        let mut loaders = Vec::new();
+        let mut add = |kind: &str, detail: String| loaders.push(Loader { kind: kind.into(), detail });
+        let ours = neoumm_payload::file("UnityModManager/UnityModManager.dll").map(hash::sha256_bytes);
+        let neoumm_dll = join(r, "UnityModManager/UnityModManager.dll");
+        let neoumm_current = neoumm_dll.is_file() && hash::sha256_file(&neoumm_dll).ok() == ours;
+        if neoumm_dll.is_file() {
+            add("neoumm", if neoumm_current { format!("NeoUMM {}", neoumm_payload::VERSION) } else { "NeoUMM (another version)".into() });
+        }
+        let doorstop = [read(r, "doorstop_config.ini"), read(r, "DoorstopConfig.ini")].concat().to_ascii_lowercase();
+        if contains(&doorstop, b"managed") && contains(&doorstop, b"unitymodmanager") || exists(r, &format!("{data}/Managed/UnityModManager")) || exists(r, "Doorstop.dll") {
+            add("umm-doorstop", format!("{data}/Managed/UnityModManager"));
+        }
+        for dll in UMM_PATCHED {
+            if contains(&read(r, &format!("{data}/Managed/{dll}")), b"UnityModManager") {
+                add("umm-assembly", format!("{data}/Managed/{dll}"));
+            }
+        }
+        if exists(r, "MelonLoader") {
+            add("melonloader", String::from_utf8_lossy(&read(r, "MelonLoader/MelonLoader.version")).trim().to_string());
+        }
+        if ["Plugins/UMMBridge.dll", "Plugins/UMMBridge.dll.disabled", "UMMMods"].iter().any(|p| exists(r, p)) {
+            add("ummbridge", "Plugins/UMMBridge.dll, UMMMods/".into());
+        }
+        if exists(r, "BepInEx/core") {
+            add("bepinex", "BepInEx/core".into());
+        }
+        let mods = layout::scan(r);
+        ExistingSetup {
+            duplicates: layout::duplicates(&mods),
+            mods,
+            loaders,
+            neoumm_current,
+            launch_option: if g.store == "steam" { steam::launch_option(APPID) } else { None },
+        }
+    }
+
+    fn migrate(&self, g: &GameInstall, s: &ExistingSetup) -> MigrationPlan {
+        let r = &g.root;
+        let has = |k: &str| s.loaders.iter().any(|l| l.kind == k);
+        let data = data_dir(r, g.platform).unwrap_or_default();
+        let boot = self.bootstrap(g);
+        let mut steps = Vec::new();
+        let mut warnings = Vec::new();
+        let mut blocked = None;
+        let remove = |path: &str, why: &str, steps: &mut Vec<Step>| {
+            if exists(r, path) && !steps.iter().any(|s| matches!(s, Step::Remove { path: p, .. } if p == path)) {
+                steps.push(Step::Remove { path: path.into(), why: why.into() });
+            }
+        };
+
+        if g.runtime != Runtime::Mono {
+            blocked = Some("this build of the game is not Mono (IL2CPP is not supported)".into());
+        }
+        // Proxy files that aren't NeoUMM's: another loader's, or left over from one.
+        for f in ["winhttp.dll", "doorstop_config.ini", "DoorstopConfig.ini", "Doorstop.dll", "run.sh", "libdoorstop.so", "libdoorstop.dylib"] {
+            let ours = neoumm_payload::file(f).map(hash::sha256_bytes);
+            if exists(r, f) && hash::sha256_file(&join(r, f)).ok() != ours {
+                remove(f, "an older loader's start-up file; NeoUMM's own is put in its place", &mut steps);
+            }
+        }
+        if has("umm-doorstop") {
+            remove(&format!("{data}/Managed/UnityModManager"), "Unity Mod Manager, replaced by NeoUMM", &mut steps);
+        }
+        if exists(r, "UnityModManager") && !has("neoumm") {
+            remove("UnityModManager", "an old Unity Mod Manager folder", &mut steps);
+        }
+        for dll in UMM_PATCHED {
+            let target = format!("{data}/Managed/{dll}");
+            if !s.loaders.iter().any(|l| l.kind == "umm-assembly" && l.detail == target) {
+                continue;
+            }
+            let clean = BACKUP_SUFFIXES.iter().map(|x| format!("{target}{x}")).find(|b| exists(r, b) && !contains(&read(r, b), b"UnityModManager"));
+            match clean {
+                Some(from) => steps.push(Step::Restore { from, to: target, why: "Unity Mod Manager patched this game file; its clean copy goes back".into() }),
+                None => {
+                    blocked = Some(format!(
+                        "{target} was patched by Unity Mod Manager and no clean copy is left. Verify the game files in Steam (Properties → Installed Files → Verify integrity), then scan again."
+                    ))
+                }
+            }
+        }
+        if has("melonloader") {
+            for f in ML_FILES {
+                remove(f, "MelonLoader; NeoUMM runs MelonLoader mods itself", &mut steps);
+            }
+        }
+        // UMMBridge: NeoUMM runs UMM mods directly, and they live in Mods/.
+        let mut moved = std::collections::BTreeMap::new();
+        if has("ummbridge") {
+            for f in ["Plugins/UMMBridge.dll", "Plugins/UMMBridge.dll.disabled", "Plugins/UMMBridge.deps.json", "Plugins/UMMBridge.pdb"] {
+                remove(f, "UMMBridge; NeoUMM runs UMM mods itself", &mut steps);
+            }
+            for name in fs_names(&r.join("UMMMods")) {
+                let from = format!("UMMMods/{name}");
+                let mut to = format!("Mods/{name}");
+                if exists(r, &to) {
+                    to = format!("Mods/{name} (UMMMods)");
+                }
+                steps.push(Step::Move { from: from.clone(), to: to.clone(), why: "UMM mods live in Mods/ under NeoUMM".into() });
+                moved.insert(from, to);
+            }
+            remove("UMMMods", "empty once its mods are in Mods/", &mut steps);
+        }
+        if has("bepinex") {
+            for f in ["BepInEx/core", ".doorstop_version", "doorstop_libs", "run_bepinex.sh", "changelog.txt"] {
+                remove(f, "BepInEx; NeoUMM loads BepInEx plugins itself", &mut steps);
+            }
+        }
+
+        // Duplicates: keep one, turn the others off. The one kept: on, then newest, then the UMM build.
+        let after = |k: &str| moved.get(k).cloned().unwrap_or_else(|| k.to_string());
+        let mods = |k: &str| s.mods.iter().find(|m| m.key == k);
+        let mut groups = s.duplicates.clone();
+        // Folders that met in Mods/ are the same mod even if their ids differ.
+        for (from, to) in &moved {
+            if to.ends_with(" (UMMMods)") {
+                groups.push(vec![to.trim_end_matches(" (UMMMods)").to_string(), from.clone()]);
+            }
+        }
+        for group in groups {
+            let mut g: Vec<&layout::FoundMod> = group.iter().filter_map(|k| mods(k)).collect();
+            g.sort_by(|a, b| b.enabled.cmp(&a.enabled).then(version::compare(&b.version, &a.version)).then((b.kind == ModKind::Umm).cmp(&(a.kind == ModKind::Umm))));
+            let Some(keep) = g.first() else { continue };
+            for m in g.iter().skip(1).filter(|m| m.enabled) {
+                let key = after(&m.key);
+                if !steps.iter().any(|s| matches!(s, Step::Disable { key: k, .. } if *k == key)) {
+                    steps.push(Step::Disable { key, why: format!("the same mod as {}, which is kept", after(&keep.key)) });
+                }
+            }
+        }
+
+        if let Some(opt) = &boot.launch_option
+            && g.store == "steam"
+            && !boot.launch_option_ok(s.launch_option.as_deref())
+        {
+            warnings.push(format!("Set the Steam launch option of the game to: {opt}"));
+        }
+        let mut kept: Vec<String> = ["Mods", "Plugins", "UserLibs", "UserData", "BepInEx/plugins", "BepInEx/config", "UnityModManager/Params.xml"]
+            .iter()
+            .filter(|p| exists(r, p))
+            .map(|p| p.to_string())
+            .collect();
+        kept.extend(fsx::files_under(&r.join("Mods")).into_iter().filter(|f| f.ends_with("Settings.xml")).map(|f| format!("Mods/{f}")));
+        kept.extend(fsx::files_under(&r.join("UMMMods")).into_iter().filter(|f| f.ends_with("Settings.xml")).map(|f| format!("UMMMods/{f}")));
+        MigrationPlan { steps, kept, warnings, blocked, runtime_version: boot.version, launch_option: boot.launch_option }
+    }
+
+    fn log_paths(&self, g: &GameInstall) -> Vec<PathBuf> {
+        let tail = "7th Beat Games/A Dance of Fire and Ice/Player.log";
+        let mut v = vec![g.root.join("UnityModManager/Log.txt")];
+        let home = dirs::home_dir().unwrap_or_default();
+        v.push(match g.platform {
+            Platform::Linux => home.join(".config/unity3d").join(tail),
+            Platform::Mac => home.join("Library/Logs").join(tail),
+            Platform::Windows => home.join("AppData/LocalLow").join(tail),
+            Platform::Proton => g.root.join("../../compatdata").join(APPID).join("pfx/drive_c/users/steamuser/AppData/LocalLow").join(tail),
+        });
+        v
+    }
+
+    fn load_report(&self, g: &GameInstall) -> Option<LoadReport> {
+        parse_log(&std::fs::read_to_string(g.root.join("UnityModManager/Log.txt")).ok()?)
+    }
+
+    fn launch(&self, g: &GameInstall, vanilla: bool) -> Result<()> {
+        let r = &g.root;
+        let mut cmd = match g.platform {
+            Platform::Linux => {
+                let exe = r.join("ADanceOfFireAndIce");
+                if vanilla {
+                    Command::new(exe)
+                } else {
+                    if !r.join("run.sh").is_file() {
+                        bail!("NeoUMM is not installed (run.sh is missing)");
+                    }
+                    let mut c = Command::new(r.join("run.sh"));
+                    c.arg(exe);
+                    c
+                }
+            }
+            Platform::Windows => {
+                let exe = WIN_EXES.iter().map(|e| r.join(e)).find(|p| p.is_file()).unwrap();
+                let mut c = Command::new(exe);
+                if vanilla {
+                    c.args(["--doorstop-enabled", "false"]);
+                }
+                c
+            }
+            Platform::Proton | Platform::Mac => {
+                if vanilla {
+                    bail!("a vanilla start of this build goes through Steam: clear the launch option, then start it there");
+                }
+                let mut c = Command::new(if g.platform == Platform::Mac { "open" } else { "xdg-open" });
+                c.arg(format!("steam://rungameid/{APPID}"));
+                c
+            }
+        };
+        cmd.current_dir(r).env("SteamAppId", APPID).env("SteamGameId", APPID).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.spawn()?;
+        Ok(())
+    }
+}
+
+/// The loader's summary line and the mods that didn't load.
+pub fn parse_log(text: &str) -> Option<LoadReport> {
+    let line = text.lines().rev().find(|l| l.contains("FINISH. SUCCESSFUL LOADED "))?;
+    let nums = line.split("SUCCESSFUL LOADED ").nth(1)?.split_whitespace().next()?;
+    let (a, b) = nums.split_once('/')?;
+    let mut failed: Vec<String> = text
+        .lines()
+        .filter_map(|l| {
+            if l.trim_end().ends_with("] Not loaded.") {
+                return Some(l.trim().strip_prefix('[')?.split(']').next()?.to_string());
+            }
+            l.split("Failed to load Melon '").nth(1)?.split('\'').next().map(str::to_string)
+        })
+        .collect();
+    failed.dedup();
+    Some(LoadReport { loaded: a.parse().ok()?, total: b.parse().ok()?, failed })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_game_version() {
+        assert_eq!(find_version(b"\0\0\x0b\0\0\x006000.3.25f1\0\x05\0\0\x003.4.0\0").as_deref(), Some("3.4.0"));
+        assert_eq!(find_version(b"v10.2.3.4 2.9.8\0"), Some("2.9.8".into()));
+    }
+
+    #[test]
+    fn reads_the_load_summary() {
+        let log = "[Manager] Loading mods.\n[Broken] Not loaded.\n[MelonLoader] Failed to load Melon 'X' from 'Mods/X.dll'\n[Manager] FINISH. SUCCESSFUL LOADED 3/5 MODS.\n";
+        let r = parse_log(log).unwrap();
+        assert_eq!((r.loaded, r.total, r.failed), (3, 5, vec!["Broken".to_string(), "X".to_string()]));
+    }
+}

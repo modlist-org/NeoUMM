@@ -1,0 +1,15 @@
+[package]
+name = "neoumm-adofai"
+description = "The A Dance of Fire and Ice game module of the NeoUMM installer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neoumm-core.workspace = true
+neoumm-payload.workspace = true
+anyhow.workspace = true
+dirs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

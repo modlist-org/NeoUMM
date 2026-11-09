@@ -1,0 +1,204 @@
+//! What a game module provides. The core knows nothing about any one game: detection, the loader files, how an
+//! existing setup is read and migrated, and the default providers all come from the module.
+
+use crate::journal::{Transaction, Tx};
+use crate::layout::FoundMod;
+use anyhow::{Result, bail};
+use serde::Serialize;
+use std::path::PathBuf;
+
+/// How the game binary runs, which decides how the loader is injected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Windows,
+    Linux,
+    Mac,
+    /// The Windows build under Proton/Wine on Linux.
+    Proton,
+}
+
+impl Platform {
+    /// The name modlist.org uses for per-OS files (Proton runs the Windows build).
+    pub fn provider_os(self) -> &'static str {
+        match self {
+            Platform::Windows | Platform::Proton => "windows",
+            Platform::Linux => "linux",
+            Platform::Mac => "macos",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Runtime {
+    Mono,
+    Il2cpp,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GameInstall {
+    pub module: String,
+    pub name: String,
+    pub root: PathBuf,
+    /// `steam` or `manual`.
+    pub store: String,
+    /// Steam beta branch, when one is selected.
+    pub branch: Option<String>,
+    pub platform: Platform,
+    pub version: String,
+    pub runtime: Runtime,
+    /// Process names that mean the game is running.
+    pub processes: Vec<String>,
+}
+
+impl GameInstall {
+    pub fn running(&self) -> bool {
+        use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+        let sys = System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
+        // Linux cuts process names to 15 bytes (`ADanceOfFireAnd`).
+        let same = |p: &str, n: &str| p.eq_ignore_ascii_case(n) || (p.len() == 15 && n.len() > 15 && n.as_bytes()[..15].eq_ignore_ascii_case(p.as_bytes()));
+        sys.processes().values().any(|p| self.processes.iter().any(|n| same(p.name(), n)))
+    }
+}
+
+/// The loader files to place in the game folder, and the Steam launch option they need (if any).
+pub struct BootstrapPlan {
+    pub version: String,
+    /// Relative path, bytes, executable.
+    pub files: Vec<(String, &'static [u8], bool)>,
+    pub launch_option: Option<String>,
+}
+
+impl BootstrapPlan {
+    /// Whether the launch option set in Steam has what this one needs (other variables around it are fine).
+    pub fn launch_option_ok(&self, current: Option<&str>) -> bool {
+        let Some(need) = &self.launch_option else { return true };
+        let need = need.trim_end_matches("%command%").trim();
+        current.is_some_and(|c| c.contains(need))
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Loader {
+    /// `neoumm`, `umm-doorstop`, `umm-assembly`, `melonloader`, `ummbridge`, `bepinex`.
+    pub kind: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExistingSetup {
+    pub loaders: Vec<Loader>,
+    pub mods: Vec<FoundMod>,
+    /// Groups of keys that are the same mod installed more than once.
+    pub duplicates: Vec<Vec<String>>,
+    /// The NeoUMM runtime in the folder matches the one this installer carries.
+    pub neoumm_current: bool,
+    /// The Steam launch option currently set, when it can be read.
+    pub launch_option: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum Step {
+    Remove { path: String, why: String },
+    Move { from: String, to: String, why: String },
+    /// Put a clean copy of a game file back from the backup a loader left.
+    Restore { from: String, to: String, why: String },
+    /// Turn a mod off (rename to `.disabled`), for duplicates.
+    Disable { key: String, why: String },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MigrationPlan {
+    pub steps: Vec<Step>,
+    /// Files and folders left exactly as they are, shown so the user sees their settings are kept.
+    pub kept: Vec<String>,
+    pub warnings: Vec<String>,
+    /// Set when migrating would leave a broken game; the plan must not be applied.
+    pub blocked: Option<String>,
+    /// The NeoUMM runtime version that will be installed.
+    pub runtime_version: String,
+    pub launch_option: Option<String>,
+}
+
+pub trait GameModule: Send + Sync {
+    fn id(&self) -> &str;
+    fn name(&self) -> &str;
+    fn detect(&self) -> Vec<GameInstall>;
+    /// A game folder picked by hand.
+    fn open(&self, root: PathBuf) -> Result<GameInstall>;
+    fn bootstrap(&self, g: &GameInstall) -> BootstrapPlan;
+    fn scan_existing(&self, g: &GameInstall) -> ExistingSetup;
+    fn migrate(&self, g: &GameInstall, s: &ExistingSetup) -> MigrationPlan;
+    fn log_paths(&self, g: &GameInstall) -> Vec<PathBuf>;
+    /// Mods that failed to load in the last run, from the loader's log; `None` when there is no log.
+    fn load_report(&self, g: &GameInstall) -> Option<LoadReport>;
+    fn launch(&self, g: &GameInstall, vanilla: bool) -> Result<()>;
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LoadReport {
+    pub loaded: u32,
+    pub total: u32,
+    pub failed: Vec<String>,
+}
+
+/// Applies a migration plan and the loader files as one transaction. Every removed file goes to the journal, so
+/// [`crate::journal::revert`] puts the old setup back.
+pub fn apply_migration(g: &GameInstall, plan: &MigrationPlan, boot: &BootstrapPlan) -> Result<Transaction> {
+    if let Some(why) = &plan.blocked {
+        bail!("migration blocked: {why}");
+    }
+    if g.running() {
+        bail!("close the game before migrating");
+    }
+    let mut tx = Tx::begin(&g.root, "migrate", "Move the existing mod setup to NeoUMM")?;
+    let result = (|| -> Result<()> {
+        for step in &plan.steps {
+            match step {
+                Step::Remove { path, .. } => tx.remove(path)?,
+                Step::Move { from, to, .. } => tx.rename(from, to)?,
+                Step::Restore { from, to, .. } => {
+                    let bytes = std::fs::read(crate::fsx::join(&g.root, from))?;
+                    tx.write(to, &bytes)?
+                }
+                Step::Disable { key, .. } => crate::ops::toggle_in(&mut tx, key, false)?,
+            }
+        }
+        install_runtime_in(&mut tx, boot)?;
+        crate::ops::adopt_flutter(&mut tx)
+    })();
+    match result {
+        Ok(()) => tx.commit(),
+        Err(e) => {
+            tx.rollback()?;
+            Err(e)
+        }
+    }
+}
+
+pub fn install_runtime_in(tx: &mut Tx, boot: &BootstrapPlan) -> Result<()> {
+    for (rel, bytes, exec) in &boot.files {
+        tx.write(rel, bytes)?;
+        if *exec {
+            tx.set_executable(rel)?;
+        }
+    }
+    Ok(())
+}
+
+/// Installs or updates only the NeoUMM runtime (no migration). Goes to `pending.json` while the game runs.
+pub fn update_runtime(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate::ops::Outcome> {
+    if g.running() {
+        crate::pending::push(&g.root, crate::pending::Op::Runtime)?;
+        return Ok(crate::ops::Outcome::Pending);
+    }
+    let mut tx = Tx::begin(&g.root, "runtime", &format!("Install NeoUMM {}", boot.version))?;
+    if let Err(e) = install_runtime_in(&mut tx, boot) {
+        tx.rollback()?;
+        return Err(e);
+    }
+    Ok(crate::ops::Outcome::Done(tx.commit()?.id))
+}

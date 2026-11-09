@@ -1,0 +1,135 @@
+//! Finding Steam games: library folders, app manifests and the launch option, from Steam's VDF text files.
+
+use std::path::{Path, PathBuf};
+
+pub fn roots() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(h) = dirs::home_dir() {
+        if cfg!(target_os = "linux") {
+            v.push(h.join(".steam/steam"));
+            v.push(h.join(".local/share/Steam"));
+            v.push(h.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+        }
+        if cfg!(target_os = "macos") {
+            v.push(h.join("Library/Application Support/Steam"));
+        }
+    }
+    if cfg!(windows) {
+        for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+            if let Ok(p) = std::env::var(var) {
+                v.push(PathBuf::from(p).join("Steam"));
+            }
+        }
+    }
+    let mut out: Vec<PathBuf> = Vec::new();
+    for r in v {
+        if let Ok(c) = r.canonicalize()
+            && !out.contains(&c)
+        {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Every value of `"key" "value"` pairs with this key in a VDF text.
+pub fn values(text: &str, key: &str) -> Vec<String> {
+    let needle = format!("\"{key}\"");
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let rest = l.strip_prefix(&needle)?.trim();
+            let v = rest.strip_prefix('"')?.strip_suffix('"')?;
+            Some(v.replace("\\\\", "\\"))
+        })
+        .collect()
+}
+
+pub struct AppInstall {
+    pub dir: PathBuf,
+    pub branch: Option<String>,
+}
+
+/// Install folders of a Steam app in every library.
+pub fn find_app(appid: &str) -> Vec<AppInstall> {
+    let mut out: Vec<AppInstall> = Vec::new();
+    for root in roots() {
+        let mut libs = vec![root.clone()];
+        if let Ok(t) = std::fs::read_to_string(root.join("steamapps/libraryfolders.vdf")) {
+            libs.extend(values(&t, "path").into_iter().map(PathBuf::from));
+        }
+        for lib in libs {
+            let Ok(acf) = std::fs::read_to_string(lib.join(format!("steamapps/appmanifest_{appid}.acf"))) else { continue };
+            let Some(dir) = values(&acf, "installdir").into_iter().next() else { continue };
+            let Ok(dir) = lib.join("steamapps/common").join(dir).canonicalize() else { continue };
+            if out.iter().any(|a| a.dir == dir) {
+                continue;
+            }
+            let branch = values(&acf, "BetaKey").into_iter().next().filter(|b| !b.is_empty());
+            out.push(AppInstall { dir, branch });
+        }
+    }
+    out
+}
+
+/// The launch options set for an app, read from every Steam user's `localconfig.vdf` (first one found).
+pub fn launch_option(appid: &str) -> Option<String> {
+    for root in roots() {
+        for user in std::fs::read_dir(root.join("userdata")).into_iter().flatten().flatten() {
+            if let Ok(t) = std::fs::read_to_string(user.path().join("config/localconfig.vdf"))
+                && let Some(v) = app_launch_option(&t, appid)
+            {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn app_launch_option(text: &str, appid: &str) -> Option<String> {
+    // The app's block: `"977950"` on its own line, then `{`, until the matching `}`.
+    let lines: Vec<&str> = text.lines().collect();
+    let head = format!("\"{appid}\"");
+    for (i, l) in lines.iter().enumerate() {
+        if l.trim() != head || lines.get(i + 1).map(|n| n.trim()) != Some("{") {
+            continue;
+        }
+        let mut depth = 0;
+        for l in &lines[i + 1..] {
+            match l.trim() {
+                "{" => depth += 1,
+                "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                t if depth == 1 => {
+                    if let Some(v) = values(t, "LaunchOptions").into_iter().next() {
+                        return Some(v.replace("\\\"", "\""));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+pub fn has_compatdata(game_dir: &Path, appid: &str) -> bool {
+    // `<lib>/steamapps/common/<game>` → `<lib>/steamapps/compatdata/<appid>`
+    game_dir.parent().and_then(Path::parent).is_some_and(|s| s.join("compatdata").join(appid).is_dir())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_launch_option() {
+        let vdf = "\"apps\"\n{\n\t\"977950\"\n\t{\n\t\t\"cloud\"\n\t\t{\n\t\t\t\"last_sync_state\"\t\t\"synchronized\"\n\t\t}\n\t\t\"LaunchOptions\"\t\t\"./run.sh %command%\"\n\t}\n}\n";
+        assert_eq!(app_launch_option(vdf, "977950").as_deref(), Some("./run.sh %command%"));
+        assert_eq!(app_launch_option(vdf, "1"), None);
+        assert_eq!(values("\t\"path\"\t\t\"C:\\\\Steam\"", "path"), vec!["C:\\Steam".to_string()]);
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "neoumm-cli"
+description = "Command-line NeoUMM installer and mod manager."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "neoumm"
+path = "src/main.rs"
+
+[dependencies]
+neoumm-core.workspace = true
+neoumm-adofai.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,541 @@
+//! `neoumm`: the NeoUMM installer and mod manager on the command line. Every command goes through neoumm-core,
+//! the same as the app.
+
+use anyhow::{Context, Result, anyhow, bail};
+use clap::{Parser, Subcommand};
+use neoumm_core::game::{GameInstall, GameModule, Step};
+use neoumm_core::ops::Outcome;
+use neoumm_core::provider::ProviderConfig;
+use neoumm_core::{journal, layout, modules, ops, pending, provider, settings, state};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(name = "neoumm", version, about = "NeoUMM installer and mod manager")]
+struct Cli {
+    /// The game folder (default: the saved one, else the first one found in Steam).
+    #[arg(long, global = true)]
+    game: Option<PathBuf>,
+    /// Print JSON instead of text, where a command has data.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Find installed games, and download the modules they need.
+    Detect,
+    /// Show the loaders and mods in the game folder.
+    Scan,
+    /// Preview moving the current setup to NeoUMM; `--yes` does it.
+    Migrate {
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Install or update the NeoUMM runtime only.
+    Runtime,
+    /// Every change made to the game folder.
+    History,
+    /// Undo a change, and every change after it.
+    Revert { id: String },
+    /// Mods in the game folder.
+    List,
+    /// Mods on the providers.
+    Search {
+        query: Option<String>,
+        #[arg(long)]
+        provider: Option<String>,
+    },
+    Install {
+        slug: String,
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        beta: bool,
+    },
+    /// Remove a mod (installed slug, or a mod's key or name).
+    Uninstall { target: String },
+    Enable { target: String },
+    Disable { target: String },
+    /// Show available updates; with a slug or `--all`, install them.
+    Update {
+        slug: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    #[command(subcommand)]
+    Profile(ProfileCmd),
+    /// Apply changes queued while the game was running.
+    ApplyPending,
+    /// Did the mods load in the last run, is the launch option right, is anything pending.
+    Check,
+    Launch {
+        /// Without mods.
+        #[arg(long)]
+        vanilla: bool,
+    },
+    Logs,
+    /// Bring over the modlist.org app's settings.
+    ImportFlutter,
+    #[command(subcommand)]
+    Modules(ModulesCmd),
+    #[command(subcommand)]
+    Providers(ProvidersCmd),
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    List,
+    Save { name: String },
+    Use { name: String },
+    Delete { name: String },
+}
+
+#[derive(Subcommand)]
+enum ModulesCmd {
+    List,
+    /// Modules in the index for the detected games.
+    Available,
+    /// Install the modules the detected games need.
+    Sync,
+    Install { id: String },
+    Remove { id: String },
+}
+
+#[derive(Subcommand)]
+enum ProvidersCmd {
+    List,
+    Add {
+        id: String,
+        #[arg(long)]
+        format: String,
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    Enable { id: String },
+    Disable { id: String },
+    Remove { id: String },
+}
+
+fn module() -> neoumm_adofai::Adofai {
+    neoumm_adofai::Adofai
+}
+
+fn game(cli: &Cli, s: &settings::Settings) -> Result<GameInstall> {
+    let m = module();
+    let g = match (&cli.game, s.games.get(m.id())) {
+        (Some(p), _) => m.open(p.clone())?,
+        (None, Some(p)) => m.open(PathBuf::from(p))?,
+        (None, None) => m.detect().into_iter().next().ok_or_else(|| anyhow!("no game found; pass --game <folder>"))?,
+    };
+    // A transaction a crash left open is rolled back before anything else.
+    for id in journal::recover(&g.root)? {
+        eprintln!("rolled back an unfinished change: {id}");
+    }
+    Ok(g)
+}
+
+fn show(o: &Outcome) -> String {
+    match o {
+        Outcome::Done(id) => format!("done ({id})"),
+        Outcome::Pending => "queued until the game closes".into(),
+        Outcome::Nothing => "nothing to change".into(),
+    }
+}
+
+fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(v)?);
+    Ok(())
+}
+
+/// A mod by key, or by id or name.
+fn find_key(g: &GameInstall, target: &str) -> Result<String> {
+    let mods = layout::scan(&g.root);
+    let t = target.to_lowercase();
+    if let Some(m) = mods.iter().find(|m| m.key == target) {
+        return Ok(m.key.clone());
+    }
+    let st = state::load(&g.root)?;
+    if let Some(m) = st.find(target)
+        && let Some(k) = m.keys().into_iter().next()
+    {
+        return Ok(k);
+    }
+    let hits: Vec<_> = mods.iter().filter(|m| m.id.to_lowercase() == t || m.name.to_lowercase() == t).collect();
+    match hits.as_slice() {
+        [m] => Ok(m.key.clone()),
+        [] => bail!("no mod {target}"),
+        _ => bail!("{target} matches {}; use the key", hits.iter().map(|m| m.key.as_str()).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+fn provider_for(s: &settings::Settings, game_id: &str, id: Option<&str>, slug: &str) -> Result<ProviderConfig> {
+    let ps: Vec<ProviderConfig> = modules::providers(s, game_id).into_iter().filter(|p| p.enabled).collect();
+    if let Some(id) = id {
+        return ps.into_iter().find(|p| p.id == id).ok_or_else(|| anyhow!("no enabled provider {id}"));
+    }
+    // The first provider that lists the mod.
+    for p in &ps {
+        if provider::list(p, game_id, "").is_ok_and(|l| l.iter().any(|m| m.slug.eq_ignore_ascii_case(slug))) {
+            return Ok(p.clone());
+        }
+    }
+    bail!("no provider lists {slug}")
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let mut s = settings::load();
+    let m = module();
+    match &cli.cmd {
+        Cmd::Detect => {
+            let found = m.detect();
+            if cli.json {
+                return print_json(&found);
+            }
+            if found.is_empty() {
+                println!("no {} install found in Steam", m.name());
+            }
+            for g in &found {
+                println!("{} {} ({:?}, {:?}, {}{})", g.name, g.version, g.platform, g.runtime, g.store, g.branch.as_deref().map(|b| format!(", branch {b}")).unwrap_or_default());
+                println!("  {}", g.root.display());
+            }
+            if !found.is_empty() {
+                match modules::sync(&s, &[m.id().to_string()]) {
+                    Ok(v) => v.iter().for_each(|x| println!("module installed: {} {} (for {})", x.name, x.version, x.games.join(", "))),
+                    Err(e) => eprintln!("modules: {e:#}"),
+                }
+            }
+            if let (Some(g), None) = (found.first(), s.games.get(m.id())) {
+                s.games.insert(m.id().into(), g.root.display().to_string());
+                settings::save(&s)?;
+            }
+        }
+        Cmd::Scan => {
+            let g = game(&cli, &s)?;
+            let e = m.scan_existing(&g);
+            if cli.json {
+                return print_json(&e);
+            }
+            println!("{} {} at {}", g.name, g.version, g.root.display());
+            for l in &e.loaders {
+                println!("loader: {} ({})", l.kind, l.detail);
+            }
+            if e.loaders.is_empty() {
+                println!("loader: none");
+            }
+            println!("launch option: {}", e.launch_option.as_deref().unwrap_or("(none or unknown)"));
+            println!("{} mods", e.mods.len());
+            for d in &e.duplicates {
+                println!("duplicate: {}", d.join(" = "));
+            }
+        }
+        Cmd::Migrate { yes } => {
+            let g = game(&cli, &s)?;
+            let e = m.scan_existing(&g);
+            let plan = m.migrate(&g, &e);
+            if cli.json && !yes {
+                return print_json(&plan);
+            }
+            println!("Moving {} to NeoUMM {}:", g.root.display(), plan.runtime_version);
+            for st in &plan.steps {
+                match st {
+                    Step::Remove { path, why } => println!("  remove   {path}  — {why}"),
+                    Step::Move { from, to, why } => println!("  move     {from} → {to}  — {why}"),
+                    Step::Restore { from, to, why } => println!("  restore  {to} from {from}  — {why}"),
+                    Step::Disable { key, why } => println!("  turn off {key}  — {why}"),
+                }
+            }
+            println!("  install  NeoUMM {} ({} files)", plan.runtime_version, m.bootstrap(&g).files.len());
+            println!("Kept as they are: {}", plan.kept.join(", "));
+            println!("Everything removed is kept in the journal; `neoumm revert <id>` puts it back.");
+            for w in &plan.warnings {
+                println!("! {w}");
+            }
+            if let Some(b) = &plan.blocked {
+                bail!("can't migrate: {b}");
+            }
+            if !yes {
+                println!("\nRun again with --yes to do it.");
+                return Ok(());
+            }
+            let tx = neoumm_core::game::apply_migration(&g, &plan, &m.bootstrap(&g))?;
+            println!("migrated ({}); revert with: neoumm revert {}", tx.id, tx.id);
+            s.games.insert(m.id().into(), g.root.display().to_string());
+            settings::save(&s)?;
+        }
+        Cmd::Runtime => {
+            let g = game(&cli, &s)?;
+            println!("{}", show(&neoumm_core::game::update_runtime(&g, &m.bootstrap(&g))?));
+        }
+        Cmd::History => {
+            let g = game(&cli, &s)?;
+            let h = journal::history(&g.root);
+            if cli.json {
+                return print_json(&h);
+            }
+            for t in h {
+                println!("{}  {:<9}  {:<10} {} ({} changes)", t.id, format!("{:?}", t.status).to_lowercase(), t.kind, t.description, t.entries.len());
+            }
+        }
+        Cmd::Revert { id } => {
+            let g = game(&cli, &s)?;
+            if g.running() {
+                bail!("close the game first");
+            }
+            for t in journal::revert(&g.root, id)? {
+                println!("reverted {} {}", t.id, t.description);
+                for c in &t.conflicts {
+                    println!("  changed since, set aside in NeoUMM/journal/{}/conflicts/: {c}", t.id);
+                }
+            }
+        }
+        Cmd::List => {
+            let g = game(&cli, &s)?;
+            let st = state::load(&g.root)?;
+            let mods = layout::scan(&g.root);
+            if cli.json {
+                return print_json(&mods);
+            }
+            for x in mods {
+                let managed = st.slug_of_key(&x.key);
+                let version = managed.map(|i| i.version.clone()).unwrap_or(x.version.clone());
+                let src = managed.map(|i| format!(" [{}{}]", i.provider, if i.unverified { ", 검증되지 않은 출처" } else { "" })).unwrap_or_default();
+                println!("{} {:<11} {} {}{}  ({})", if x.enabled { "on " } else { "off" }, x.kind.label(), x.name, version, src, x.key);
+            }
+        }
+        Cmd::Search { query, provider: pid } => {
+            let gid = m.id();
+            let gv = s.games.get(gid).and_then(|p| m.open(PathBuf::from(p)).ok()).map(|g| g.version).unwrap_or_default();
+            let mut all = Vec::new();
+            for p in modules::providers(&s, gid).into_iter().filter(|p| p.enabled && pid.as_deref().is_none_or(|id| id == p.id)) {
+                match provider::list(&p, gid, query.as_deref().unwrap_or("")) {
+                    Ok(v) => all.extend(v),
+                    Err(e) => eprintln!("{}: {e:#}", p.name),
+                }
+            }
+            if cli.json {
+                return print_json(&all);
+            }
+            for r in all {
+                let flags = [(!r.verified).then_some("검증되지 않은 출처"), (!r.compatible(&gv)).then_some("not for this game version")].into_iter().flatten().collect::<Vec<_>>().join(", ");
+                println!("{:<28} {:<14} {:<10} {}{}", r.slug, r.version, r.provider, r.name, if flags.is_empty() { String::new() } else { format!("  ({flags})") });
+            }
+        }
+        Cmd::Install { slug, provider: pid, beta } => {
+            let g = game(&cli, &s)?;
+            let p = provider_for(&s, m.id(), pid.as_deref(), slug)?;
+            if !p.verified {
+                println!("{} is not verified (검증되지 않은 출처): the file is hash-recorded but nobody reviewed it.", p.name);
+            }
+            for (name, o) in ops::install(&g, &p, slug, *beta || s.beta)? {
+                println!("{name}: {}", show(&o));
+            }
+        }
+        Cmd::Uninstall { target } => {
+            let g = game(&cli, &s)?;
+            let t = if state::load(&g.root)?.find(target).is_some() { target.clone() } else { find_key(&g, target)? };
+            println!("{}", show(&ops::uninstall(&g, &t)?));
+        }
+        Cmd::Enable { target } | Cmd::Disable { target } => {
+            let g = game(&cli, &s)?;
+            let on = matches!(cli.cmd, Cmd::Enable { .. });
+            println!("{}", show(&ops::set_enabled(&g, &find_key(&g, target)?, on)?));
+        }
+        Cmd::Update { slug, all } => {
+            let g = game(&cli, &s)?;
+            let ups = ops::updates(&g, &modules::providers(&s, m.id()), m.id());
+            if ups.is_empty() {
+                println!("everything is up to date");
+            }
+            for (i, r) in &ups {
+                let go = *all || slug.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(&i.slug));
+                println!("{} {} → {}{}", i.slug, i.version, if i.beta { r.beta_version.as_deref().unwrap_or(&r.version) } else { &r.version }, if go { "" } else { "  (neoumm update <slug>)" });
+                if go {
+                    let p = modules::providers(&s, m.id()).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
+                    for (name, o) in ops::install(&g, &p, &i.slug, i.beta)? {
+                        println!("  {name}: {}", show(&o));
+                    }
+                }
+            }
+        }
+        Cmd::Profile(c) => {
+            let g = game(&cli, &s)?;
+            match c {
+                ProfileCmd::List => {
+                    let st = state::load(&g.root)?;
+                    for (name, off) in &st.profiles {
+                        println!("{}{name}: {} off", if st.active_profile.as_deref() == Some(name) { "* " } else { "  " }, off.len());
+                    }
+                }
+                ProfileCmd::Save { name } => println!("{}", show(&ops::profile_save(&g, name)?)),
+                ProfileCmd::Use { name } => println!("{}", show(&ops::profile_apply(&g, name)?)),
+                ProfileCmd::Delete { name } => println!("{}", show(&ops::profile_delete(&g, name)?)),
+            }
+        }
+        Cmd::ApplyPending => {
+            let g = game(&cli, &s)?;
+            let n = ops::apply_pending(&g, &|| m.bootstrap(&g))?;
+            println!("applied {n} pending change(s)");
+        }
+        Cmd::Check => {
+            let g = game(&cli, &s)?;
+            let e = m.scan_existing(&g);
+            let boot = m.bootstrap(&g);
+            match (e.neoumm_current, e.loaders.iter().any(|l| l.kind == "neoumm")) {
+                (true, _) => println!("NeoUMM {}: installed", boot.version),
+                (false, true) => println!("NeoUMM: another version is installed; `neoumm runtime` installs {}", boot.version),
+                _ => println!("NeoUMM: not installed; run `neoumm migrate`"),
+            }
+            if let Some(opt) = &boot.launch_option {
+                let set = boot.launch_option_ok(e.launch_option.as_deref());
+                println!("launch option: {}", if set { "ok".into() } else { format!("set it in Steam to `{opt}` (now: {})", e.launch_option.as_deref().unwrap_or("none")) });
+            }
+            match m.load_report(&g) {
+                Some(r) => {
+                    println!("last run: {}/{} mods loaded", r.loaded, r.total);
+                    for f in &r.failed {
+                        println!("  failed: {f}");
+                    }
+                    if !r.failed.is_empty()
+                        && let Some(t) = journal::history(&g.root).into_iter().rev().find(|t| t.kind == "migrate" && t.status == journal::TxStatus::Committed)
+                    {
+                        println!("  to go back to the setup before NeoUMM: neoumm revert {}", t.id);
+                    }
+                }
+                None => println!("last run: no NeoUMM log yet"),
+            }
+            let p = pending::load(&g.root);
+            if !p.ops.is_empty() {
+                println!("{} change(s) wait for the game to close{}", p.ops.len(), if g.running() { "" } else { "; run `neoumm apply-pending`" });
+            }
+        }
+        Cmd::Launch { vanilla } => {
+            let g = game(&cli, &s)?;
+            if !pending::load(&g.root).ops.is_empty() {
+                ops::apply_pending(&g, &|| m.bootstrap(&g))?;
+            }
+            m.launch(&g, *vanilla)?;
+            println!("started{}", if *vanilla { " without mods" } else { "" });
+        }
+        Cmd::Logs => {
+            let g = game(&cli, &s)?;
+            for p in m.log_paths(&g) {
+                println!("{}{}", p.display(), if p.exists() { "" } else { "  (not there yet)" });
+            }
+        }
+        Cmd::ImportFlutter => match settings::import_flutter() {
+            Some(x) => {
+                if cli.json {
+                    return print_json(&x);
+                }
+                println!("from {}", x.source);
+                if let Some(p) = &x.game_path {
+                    println!("game folder: {p}");
+                    if m.open(PathBuf::from(p)).is_ok() {
+                        s.games.entry(m.id().into()).or_insert(p.clone());
+                    }
+                }
+                if let Some(u) = x.api_base_url.as_deref().filter(|u| *u != "https://modlist.org") {
+                    // A self-hosted modlist.org: added as a provider of the same format.
+                    if !s.providers.iter().any(|p| p.url == u) {
+                        s.providers.push(ProviderConfig { id: "modlist-custom".into(), name: u.into(), format: provider::MODLIST.into(), url: u.into(), verified: false, enabled: true, api: None, module: String::new() });
+                    }
+                }
+                if let Some(l) = &x.locale {
+                    s.locale = l.clone();
+                }
+                settings::save(&s)?;
+                println!("saved to {}", settings::dir().join("migration.json").display());
+            }
+            None => println!("the modlist.org app's settings were not found"),
+        },
+        Cmd::Modules(c) => match c {
+            ModulesCmd::List => {
+                for x in modules::installed() {
+                    let games = if x.games.is_empty() { "every game".into() } else { x.games.join(", ") };
+                    println!("{:<8} {:<6} {} — {} [{}{}]", x.id, x.version, x.name, x.description, games, if x.builtin { ", built in" } else { "" });
+                }
+            }
+            ModulesCmd::Available => {
+                let url = modules::index_url(&s);
+                let idx = modules::fetch_index(&url)?;
+                let games: Vec<String> = m.detect().iter().map(|g| g.module.clone()).collect();
+                let wanted = modules::wanted(&idx, &games);
+                for e in &idx.modules {
+                    let w = wanted.iter().any(|x| x.id == e.id);
+                    println!("{:<8} {:<6} {} [{}]{}", e.id, e.version, e.description, e.games.join(", "), if w { "  ← for your games" } else { "" });
+                }
+            }
+            ModulesCmd::Sync => {
+                let games: Vec<String> = m.detect().iter().map(|g| g.module.clone()).chain(s.games.keys().cloned()).collect();
+                let got = modules::sync(&s, &games)?;
+                if got.is_empty() {
+                    println!("modules are up to date");
+                }
+                for x in got {
+                    println!("installed {} {}", x.name, x.version);
+                }
+            }
+            ModulesCmd::Install { id } => {
+                let url = modules::index_url(&s);
+                let idx = modules::fetch_index(&url)?;
+                let e = idx.modules.iter().find(|e| &e.id == id).ok_or_else(|| anyhow!("no module {id} in {url}"))?;
+                let x = modules::install(&url, e)?;
+                println!("installed {} {}", x.name, x.version);
+            }
+            ModulesCmd::Remove { id } => {
+                modules::remove(id)?;
+                println!("removed {id}");
+            }
+        },
+        Cmd::Providers(c) => {
+            let gid = m.id();
+            match c {
+                ProvidersCmd::List => {
+                    for p in modules::providers(&s, gid) {
+                        let from = if p.module.is_empty() { "added by you".to_string() } else { format!("module {}", p.module) };
+                        println!("{} {:<14} {:<8} {} ({from}{})", if p.enabled { "on " } else { "off" }, p.id, p.format, p.url, if p.verified { "" } else { ", 검증되지 않은 출처" });
+                    }
+                    println!("formats: {}", modules::formats(gid).join(", "));
+                }
+                ProvidersCmd::Add { id, format, url, name } => {
+                    if !modules::formats(gid).contains(format) {
+                        bail!("unknown format {format}; known: {}", modules::formats(gid).join(", "));
+                    }
+                    if !url.starts_with("https://") {
+                        bail!("providers must use https://");
+                    }
+                    if modules::providers(&s, gid).iter().any(|p| &p.id == id) {
+                        bail!("a provider {id} exists");
+                    }
+                    s.providers.push(ProviderConfig { id: id.clone(), name: name.clone().unwrap_or(id.clone()), format: format.clone(), url: url.clone(), verified: false, enabled: true, api: None, module: String::new() });
+                    settings::save(&s)?;
+                    println!("added {id} (marked 검증되지 않은 출처)");
+                }
+                ProvidersCmd::Enable { id } => {
+                    s.disabled_providers.retain(|x| x != id);
+                    settings::save(&s)?;
+                }
+                ProvidersCmd::Disable { id } => {
+                    if !s.disabled_providers.contains(id) {
+                        s.disabled_providers.push(id.clone());
+                    }
+                    settings::save(&s)?;
+                }
+                ProvidersCmd::Remove { id } => {
+                    let n = s.providers.len();
+                    s.providers.retain(|p| &p.id != id);
+                    if n == s.providers.len() {
+                        bail!("{id} is not a provider you added (turn module ones off with `providers disable`)");
+                    }
+                    settings::save(&s)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}

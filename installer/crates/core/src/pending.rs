@@ -1,0 +1,45 @@
+//! `NeoUMM/pending.json`: changes asked for while the game runs. Mono can't unload an assembly, so they wait for
+//! the game to close (the app watches for it; the CLI has `apply-pending`).
+
+use crate::fsx;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum Op {
+    /// Install files already downloaded and checked into `NeoUMM/staging/<staged>`.
+    Install { staged: String, record: crate::state::Installed },
+    Uninstall { key: String },
+    Toggle { key: String, enabled: bool },
+    Profile { name: String },
+    Runtime,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Pending {
+    pub schema: u32,
+    pub ops: Vec<Op>,
+}
+
+pub const FILE: &str = "NeoUMM/pending.json";
+
+pub fn load(root: &Path) -> Pending {
+    fsx::read_json(&fsx::join(root, FILE)).unwrap_or(Pending { schema: crate::SCHEMA, ops: Vec::new() })
+}
+
+pub fn push(root: &Path, op: Op) -> Result<()> {
+    let mut p = load(root);
+    p.schema = crate::SCHEMA;
+    p.ops.push(op);
+    fsx::write_json(&fsx::join(root, FILE), &p)
+}
+
+pub fn clear(root: &Path) -> Result<()> {
+    let p = fsx::join(root, FILE);
+    if p.exists() {
+        std::fs::remove_file(p)?;
+    }
+    Ok(())
+}

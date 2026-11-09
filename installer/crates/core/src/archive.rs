@@ -1,0 +1,140 @@
+//! Turns a downloaded mod into the files to write, with the same layout rules as the modlist.org app, except that
+//! UMM mods go to `Mods/` (NeoUMM loads them from there; there is no `UMMMods`).
+//! - An archive with `Info.json` is a UMM mod: each `Info.json` folder becomes `Mods/<folder>` (`Mods/<Id>` when
+//!   `Info.json` is at the archive root).
+//! - Otherwise it is a MelonLoader mod: an archive laid out as `Mods/`, `Plugins/`, `UserLibs/` or with
+//!   `__gamename__` paths goes to the game folder as is; anything else goes into `Mods/`.
+//! - A bare `.dll` goes into `Mods/`.
+
+use crate::fsx::safe_rel;
+use anyhow::{Context, Result, bail};
+use std::io::Read;
+
+pub struct Extracted {
+    /// `umm` or `melonloader`.
+    pub loader: String,
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extracted> {
+    if !bytes.starts_with(b"PK\x03\x04") {
+        let name = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+        if name.to_ascii_lowercase().ends_with(".dll") {
+            return Ok(Extracted { loader: "melonloader".into(), files: vec![(safe_rel(&format!("Mods/{name}"))?, bytes.to_vec())] });
+        }
+        // shortcut: only zip archives and bare DLLs; add rar/7z if a provider serves them.
+        bail!("{file_name}: not a zip archive or a DLL");
+    }
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("open zip")?;
+    let mut entries = Vec::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i)?;
+        if f.is_dir() {
+            continue;
+        }
+        let name = safe_rel(f.name())?;
+        let mut buf = Vec::with_capacity(f.size() as usize);
+        f.read_to_end(&mut buf)?;
+        entries.push((name, buf));
+    }
+
+    let info_dirs: Vec<String> = entries
+        .iter()
+        .filter(|(n, _)| n.rsplit('/').next().is_some_and(|b| b.eq_ignore_ascii_case("Info.json")))
+        .map(|(n, _)| n.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default())
+        .collect();
+    // A mod's own files may hold another Info.json (TUFReplay keeps per-version ones): only the outermost count.
+    let inside = |d: &String, o: &String| d != o && (o.is_empty() || d.starts_with(&format!("{o}/")));
+    let info_dirs: Vec<String> = info_dirs.iter().filter(|d| !info_dirs.iter().any(|o| inside(d, o))).cloned().collect();
+
+    if !info_dirs.is_empty() {
+        // `Info.json` at the archive root: the folder is named after its Id.
+        let root_id = entries.iter().find(|(n, _)| n.eq_ignore_ascii_case("Info.json")).map(|(_, d)| info_id(d).unwrap_or_else(|| "Mod".into()));
+        let mut files = Vec::new();
+        for (name, data) in entries {
+            // The mod folder that holds this file; files outside every mod folder (a readme) are skipped.
+            let Some(dir) = info_dirs.iter().find(|d| d.is_empty() || name.starts_with(&format!("{d}/"))) else {
+                continue;
+            };
+            let (folder, rest) = match dir.as_str() {
+                "" => (root_id.clone().unwrap_or_default(), name.as_str()),
+                d => (d.rsplit('/').next().unwrap().to_string(), &name[d.len() + 1..]),
+            };
+            files.push((safe_rel(&format!("Mods/{folder}/{rest}"))?, data));
+        }
+        return Ok(Extracted { loader: "umm".into(), files });
+    }
+
+    let structured = entries.iter().any(|(n, _)| {
+        let first = n.split('/').next().unwrap_or("");
+        n.contains('/') && (["mods", "plugins", "userlibs", "userdata"].contains(&first.to_ascii_lowercase().as_str()) || first.contains("__gamename__"))
+    });
+    let mut files = Vec::new();
+    for (name, data) in entries {
+        let rel = if structured {
+            let (first, rest) = name.split_once('/').unwrap_or(("", name.as_str()));
+            let first = match first.to_ascii_lowercase().as_str() {
+                "mods" => "Mods".to_string(),
+                "plugins" => "Plugins".to_string(),
+                "userlibs" => "UserLibs".to_string(),
+                "userdata" => "UserData".to_string(),
+                _ => first.replace("__gamename__", game_name),
+            };
+            if first.is_empty() { format!("Mods/{rest}") } else { format!("{first}/{rest}") }
+        } else {
+            format!("Mods/{name}")
+        };
+        files.push((safe_rel(&rel)?, data));
+    }
+    Ok(Extracted { loader: "melonloader".into(), files })
+}
+
+fn info_id(bytes: &[u8]) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(crate::fsx::strip_bom(bytes)).ok()?;
+    let id = v.get("Id")?.as_str()?;
+    safe_rel(id).ok().filter(|s| !s.contains('/'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn zip(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (n, c) in files {
+            w.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(c.as_bytes()).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    fn names(e: &Extracted) -> Vec<&str> {
+        let mut v: Vec<&str> = e.files.iter().map(|(n, _)| n.as_str()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn umm_archives_go_to_mods() {
+        let e = extract(&zip(&[("A.dll", "a"), ("Info.json", "{\"Id\":\"Alpha\"}")]), "a.zip", "G").unwrap();
+        assert_eq!(e.loader, "umm");
+        assert_eq!(names(&e), ["Mods/Alpha/A.dll", "Mods/Alpha/Info.json"]);
+        let e = extract(&zip(&[("Beta/Info.json", "{}"), ("Beta/B.dll", "b"), ("README.md", "")]), "b.zip", "G").unwrap();
+        assert_eq!(names(&e), ["Mods/Beta/B.dll", "Mods/Beta/Info.json"]);
+        let e = extract(&zip(&[("T/Info.json", "{}"), ("T/Runtime/versions/1.2.2/Info.json", "{}")]), "t.zip", "G").unwrap();
+        assert_eq!(names(&e), ["Mods/T/Info.json", "Mods/T/Runtime/versions/1.2.2/Info.json"]);
+    }
+
+    #[test]
+    fn melon_archives_keep_their_layout() {
+        let e = extract(&zip(&[("Mods/X.dll", ""), ("userlibs/L.dll", ""), ("__gamename___Data/a.txt", "")]), "x.zip", "ADanceOfFireAndIce").unwrap();
+        assert_eq!(e.loader, "melonloader");
+        assert_eq!(names(&e), ["ADanceOfFireAndIce_Data/a.txt", "Mods/X.dll", "UserLibs/L.dll"]);
+        let e = extract(&zip(&[("X.dll", "")]), "x.zip", "G").unwrap();
+        assert_eq!(names(&e), ["Mods/X.dll"]);
+        let e = extract(b"MZ", "https://x/Thing.dll", "G").unwrap();
+        assert_eq!(names(&e), ["Mods/Thing.dll"]);
+        assert!(extract(&zip(&[("../evil.dll", "")]), "e.zip", "G").is_err());
+    }
+}

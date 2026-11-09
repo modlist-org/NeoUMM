@@ -1,0 +1,159 @@
+//! File helpers: atomic writes, safe relative paths, tree walks.
+
+use anyhow::{Context, Result, bail};
+use std::fs;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+
+/// Writes through a temporary file and a rename, so a crash leaves the old file or the new one, never half of one.
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
+    {
+        let mut f = fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    replace(&tmp, path)?;
+    Ok(())
+}
+
+pub fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    atomic_write(path, &bytes)
+}
+
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    serde_json::from_slice(strip_bom(&bytes)).with_context(|| format!("parse {}", path.display()))
+}
+
+pub fn strip_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
+/// Renames over an existing file (Windows' rename refuses to replace).
+pub fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if cfg!(windows) && to.is_file() => {
+            fs::remove_file(to)?;
+            fs::rename(from, to).map_err(|_| e)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// A path inside a game folder, with `/` separators. Refuses absolute paths and `..`, so an archive or a provider
+/// can never name a file outside the folder.
+pub fn safe_rel(path: &str) -> Result<String> {
+    let path = path.replace('\\', "/");
+    let mut parts = Vec::new();
+    for c in Path::new(&path).components() {
+        match c {
+            Component::Normal(p) => parts.push(p.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            _ => bail!("unsafe path in archive or plan: {path}"),
+        }
+    }
+    if parts.is_empty() {
+        bail!("empty path");
+    }
+    Ok(parts.join("/"))
+}
+
+pub fn join(root: &Path, rel: &str) -> PathBuf {
+    let mut p = root.to_path_buf();
+    for part in rel.split('/') {
+        p.push(part);
+    }
+    p
+}
+
+/// Every file under `dir`, as `/`-separated paths relative to it, sorted.
+pub fn files_under(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    walk(dir, "", &mut out, false);
+    out.sort();
+    out
+}
+
+/// Every file and directory under `dir` (directories end in `/`), sorted.
+pub fn entries_under(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    walk(dir, "", &mut out, true);
+    out.sort();
+    out
+}
+
+fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>, dirs: bool) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            if dirs {
+                out.push(format!("{rel}/"));
+            }
+            walk(&e.path(), &rel, out, dirs);
+        } else {
+            out.push(rel);
+        }
+    }
+}
+
+/// Removes `dir` and its empty parents up to (not including) `stop`.
+pub fn remove_empty_dirs(dir: &Path, stop: &Path) {
+    let mut cur = Some(dir.to_path_buf());
+    while let Some(d) = cur {
+        if d == stop || !d.starts_with(stop) || fs::remove_dir(&d).is_err() {
+            break;
+        }
+        cur = d.parent().map(Path::to_path_buf);
+    }
+}
+
+pub fn now_iso() -> String {
+    // Seconds since the epoch, as UTC ISO 8601, without a date crate.
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let (days, rem) = (secs / 86400, secs % 86400);
+    let (y, m, d) = civil_from_days(days as i64);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+// Howard Hinnant's days-to-civil.
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_paths_outside_the_folder() {
+        assert_eq!(safe_rel("Mods\\Quartz/./a.dll").unwrap(), "Mods/Quartz/a.dll");
+        assert!(safe_rel("../evil.dll").is_err());
+        assert!(safe_rel("/etc/passwd").is_err());
+        assert!(safe_rel("Mods/../../x").is_err());
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(20_766), (2026, 11, 9));
+    }
+}

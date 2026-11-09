@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/payload", "crates/adofai", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+neoumm-core = { path = "crates/core" }
+neoumm-adofai = { path = "crates/adofai" }
+neoumm-payload = { path = "crates/payload" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+sysinfo = { version = "0.30", default-features = false }
+dirs = "5"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"
+rune = { git = "https://github.com/anomalyco/rune", rev = "565de6bb8a3449edd3dd6caa0c351bee11697964" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "565de6bb8a3449edd3dd6caa0c351bee11697964" }
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "base",
+  "name": "Base",
+  "version": "1.0.0",
+  "description": "modlist.org, for every game it lists.",
+  "games": [],
+  "providers": [
+    { "id": "modlist", "name": "modlist.org", "format": "modlist", "url": "https://modlist.org", "verified": true }
+  ]
+}

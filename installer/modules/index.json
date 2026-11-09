@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "modules": [
+    {
+      "id": "tuf",
+      "name": "TUF",
+      "version": "1.0.0",
+      "description": "Mods listed on The Universal Forums (tuforums.com).",
+      "games": ["adofai"],
+      "url": "tuf.json",
+      "sha256": "358da55341c1ce5ac9870d11438bc70fa6f74e3b38a7f06b789b58e451ca412d"
+    }
+  ]
+}

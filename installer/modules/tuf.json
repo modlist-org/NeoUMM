@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "tuf",
+  "name": "TUF",
+  "version": "1.0.0",
+  "description": "Mods listed on The Universal Forums (tuforums.com), and the TUF API format for sites that use it.",
+  "games": ["adofai"],
+  "formats": {
+    "tuf": {
+      "list": "{base}/v2/mods?offset={offset}&limit={limit}",
+      "items": "mods",
+      "paging": "offset",
+      "page_size": 100,
+      "has_more": "hasMore",
+      "fields": {
+        "slug": "slug",
+        "name": "name",
+        "version": "version",
+        "download_url": "downloadUrl",
+        "summary": "description",
+        "author": "creatorUsername",
+        "downloads": "downloadCount",
+        "page_url": "projectUrl",
+        "deprecated_after": "deprecatedAfter"
+      }
+    }
+  },
+  "providers": [
+    { "id": "tuf", "name": "TUF", "format": "tuf", "url": "https://api.tuforums.com", "verified": false }
+  ]
+}

@@ -1,0 +1,194 @@
+//! Reads the mods in a game folder the way the in-game NeoUMM finds them:
+//! - `Mods/<folder>/Info.json`: a UMM mod (off when it is `Info.json.disabled`);
+//! - `Mods/*.dll` and `Plugins/*.dll`: MelonLoader mods and plugins (off when they end in `.disabled`);
+//! - `BepInEx/plugins/**/*.dll`: BepInEx plugins;
+//! - `UMMMods/<folder>/Info.json`: UMMBridge's folder, read so a migration can move it.
+//!
+//! A mod is named by its key: the folder of a UMM mod, or the path of a DLL without `.disabled`.
+
+use crate::fsx;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+
+pub const DISABLED: &str = ".disabled";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModKind {
+    Umm,
+    Melon,
+    Plugin,
+    Bepinex,
+}
+
+impl ModKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ModKind::Umm => "UMM",
+            ModKind::Melon => "MelonLoader",
+            ModKind::Plugin => "ML Plugin",
+            ModKind::Bepinex => "BepInEx",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FoundMod {
+    pub key: String,
+    pub kind: ModKind,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Info {
+    id: Option<String>,
+    display_name: Option<String>,
+    version: Option<String>,
+}
+
+pub fn scan(root: &Path) -> Vec<FoundMod> {
+    let mut out = Vec::new();
+    for base in ["Mods", "UMMMods"] {
+        for (name, path) in dir_entries(&root.join(base)) {
+            if !path.is_dir() {
+                continue;
+            }
+            let (info, enabled) = if path.join("Info.json").is_file() {
+                (path.join("Info.json"), true)
+            } else if path.join("Info.json.disabled").is_file() {
+                (path.join("Info.json.disabled"), false)
+            } else {
+                continue;
+            };
+            let parsed: Option<Info> = fs::read(&info).ok().and_then(|b| serde_json::from_slice(fsx::strip_bom(&b)).ok());
+            let id = parsed.as_ref().and_then(|i| i.id.clone()).unwrap_or_else(|| name.clone());
+            out.push(FoundMod {
+                key: format!("{base}/{name}"),
+                kind: ModKind::Umm,
+                name: parsed.as_ref().and_then(|i| i.display_name.clone()).unwrap_or_else(|| id.clone()),
+                version: parsed.and_then(|i| i.version).unwrap_or_default(),
+                id,
+                enabled,
+            });
+        }
+    }
+    for (base, kind) in [("Mods", ModKind::Melon), ("Plugins", ModKind::Plugin)] {
+        for (name, path) in dir_entries(&root.join(base)) {
+            if path.is_file() {
+                push_dll(&mut out, &format!("{base}/{name}"), kind);
+            }
+        }
+    }
+    for rel in fsx::files_under(&root.join("BepInEx/plugins")) {
+        push_dll(&mut out, &format!("BepInEx/plugins/{rel}"), ModKind::Bepinex);
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.key.cmp(&b.key)));
+    out
+}
+
+fn push_dll(out: &mut Vec<FoundMod>, rel: &str, kind: ModKind) {
+    let (key, enabled) = match rel.strip_suffix(DISABLED) {
+        Some(k) => (k, false),
+        None => (rel, true),
+    };
+    if !key.to_ascii_lowercase().ends_with(".dll") {
+        return;
+    }
+    let stem = Path::new(key).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    // shortcut: names and versions come from the file name, not the MelonInfo attribute; parse the metadata if
+    // users need real names for hand-installed ML mods.
+    out.push(FoundMod { key: key.into(), kind, id: stem.clone(), name: stem, version: String::new(), enabled });
+}
+
+fn dir_entries(dir: &Path) -> Vec<(String, std::path::PathBuf)> {
+    let mut v: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    v.sort();
+    v
+}
+
+/// The key of the mod a file belongs to, for files an install writes.
+pub fn key_of(rel: &str) -> Option<String> {
+    let rel = rel.strip_suffix(DISABLED).unwrap_or(rel);
+    let parts: Vec<&str> = rel.split('/').collect();
+    match parts.as_slice() {
+        [base @ ("Mods" | "UMMMods"), dir, "Info.json"] => Some(format!("{base}/{dir}")),
+        ["Mods" | "Plugins", f] if f.to_ascii_lowercase().ends_with(".dll") => Some(rel.into()),
+        ["BepInEx", "plugins", ..] if rel.to_ascii_lowercase().ends_with(".dll") => Some(rel.into()),
+        _ => None,
+    }
+}
+
+/// The file whose name says whether a mod is on: `Info.json` for a UMM folder, the DLL otherwise.
+pub fn switch_file(root: &Path, key: &str) -> String {
+    if root.join(key).is_dir() || fsx::join(root, &format!("{key}/Info.json{DISABLED}")).is_file() {
+        format!("{key}/Info.json")
+    } else {
+        key.to_string()
+    }
+}
+
+pub fn is_enabled(root: &Path, key: &str) -> bool {
+    fsx::join(root, &switch_file(root, key)).exists()
+}
+
+/// Lowercase letters and digits only: how two installs of one mod are matched (`ADOFAI_yt_dlp` = `adofai-yt-dlp`).
+pub fn norm(name: &str) -> String {
+    let n: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase();
+    // A loader-specific suffix doesn't make a different mod (`QuartzUmm`, `Quartz.Bootstrap`).
+    for suffix in ["bootstrap", "umm", "ml", "melon"] {
+        if let Some(s) = n.strip_suffix(suffix)
+            && !s.is_empty()
+        {
+            return s.into();
+        }
+    }
+    n
+}
+
+/// Keys of mods installed more than once, grouped.
+pub fn duplicates(mods: &[FoundMod]) -> Vec<Vec<String>> {
+    let mut groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for m in mods.iter().filter(|m| m.kind != ModKind::Plugin) {
+        let names = [norm(&m.id), norm(&m.name)];
+        let k = names.iter().find(|n| groups.contains_key(*n)).cloned().unwrap_or_else(|| names[0].clone());
+        groups.entry(k).or_default().push(m.key.clone());
+    }
+    groups.into_values().filter(|g| g.len() > 1).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_mods_like_the_loader() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        fs::create_dir_all(r.join("Mods/Quartz")).unwrap();
+        fs::write(r.join("Mods/Quartz/Info.json"), "\u{feff}{\"Id\":\"Quartz\",\"DisplayName\":\"Quartz\",\"Version\":\"2.1.1\"}").unwrap();
+        fs::write(r.join("Mods/Quartz.Bootstrap.dll"), "x").unwrap();
+        fs::write(r.join("Mods/Old.dll.disabled"), "x").unwrap();
+        fs::create_dir_all(r.join("Plugins")).unwrap();
+        fs::write(r.join("Plugins/UMMBridge.dll"), "x").unwrap();
+        fs::create_dir_all(r.join("Mods/NotAMod")).unwrap();
+        let mods = scan(r);
+        let keys: Vec<_> = mods.iter().map(|m| (m.key.as_str(), m.enabled)).collect();
+        assert_eq!(keys, [("Mods/Old.dll", false), ("Mods/Quartz", true), ("Mods/Quartz.Bootstrap.dll", true), ("Plugins/UMMBridge.dll", true)]);
+        assert_eq!(mods[1].version, "2.1.1");
+        assert_eq!(duplicates(&mods), vec![vec!["Mods/Quartz".to_string(), "Mods/Quartz.Bootstrap.dll".to_string()]]);
+        assert_eq!(switch_file(r, "Mods/Quartz"), "Mods/Quartz/Info.json");
+        assert_eq!(key_of("Mods/Quartz/Info.json"), Some("Mods/Quartz".into()));
+        assert_eq!(key_of("Mods/Quartz/Quartz.dll"), None);
+        assert_eq!(key_of("Mods/X.dll.disabled"), Some("Mods/X.dll".into()));
+    }
+}

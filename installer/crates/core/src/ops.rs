@@ -1,0 +1,469 @@
+//! Installing, removing, toggling and updating mods, and profiles. Each change is one journal transaction that
+//! also rewrites `state.lock`, so a revert puts both back. While the game runs, changes go to `pending.json`.
+
+use crate::fsx::{self, join};
+use crate::game::GameInstall;
+use crate::journal::Tx;
+use crate::layout::{self, DISABLED};
+use crate::pending::{self, Op};
+use crate::provider::{self, ProviderConfig, RemoteMod, Want};
+use crate::state::{self, Installed, State};
+use anyhow::{Context, Result, anyhow, bail};
+use std::fs;
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Applied, as this transaction.
+    Done(String),
+    /// Queued in `pending.json` until the game closes.
+    Pending,
+    Nothing,
+}
+
+fn staging(root: &Path) -> std::path::PathBuf {
+    join(root, "NeoUMM/staging")
+}
+
+/// Runs `f` in a transaction that ends by saving the state; rolls everything back if any step fails.
+fn transact(root: &Path, kind: &str, what: &str, f: impl FnOnce(&mut Tx, &mut State) -> Result<()>) -> Result<Outcome> {
+    let mut st = state::load(root)?;
+    let mut tx = Tx::begin(root, kind, what)?;
+    let r = f(&mut tx, &mut st).and_then(|()| tx.write(state::FILE, &state::to_bytes(&st)?));
+    match r {
+        Ok(()) => {
+            let rec = tx.commit()?;
+            Ok(if rec.entries.is_empty() { Outcome::Nothing } else { Outcome::Done(rec.id) })
+        }
+        Err(e) => {
+            tx.rollback()?;
+            Err(e)
+        }
+    }
+}
+
+/// Downloads a mod, checks it, and unpacks it into `NeoUMM/staging/<id>`. Nothing in the game folder changes yet.
+pub fn stage(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool) -> Result<(Installed, String, Vec<String>)> {
+    let want = Want { os: g.platform.provider_os(), game_version: &g.version, beta };
+    let (m, d) = provider::resolve(cfg, slug, &want)?;
+    let (bytes, final_url) = provider::fetch(&d.url)?;
+    let sha256 = crate::hash::sha256_bytes(&bytes);
+    if let Some(expected) = &d.sha256
+        && !expected.eq_ignore_ascii_case(&sha256)
+    {
+        bail!("{slug}: the download's sha256 {sha256} is not the {expected} the provider lists");
+    }
+    let file_name = final_url.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or(slug).to_string();
+    let ex = crate::archive::extract(&bytes, &file_name, &data_prefix(g))?;
+    if ex.files.iter().any(|(f, _)| f.starts_with(crate::DATA_DIR) || f.starts_with("UnityModManager/")) {
+        bail!("{slug}: the archive writes into the loader's own folders");
+    }
+    let id = format!("{}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis(), m.slug);
+    let dir = staging(&g.root).join(&id);
+    for (rel, data) in &ex.files {
+        fsx::atomic_write(&join(&dir, rel), data)?;
+    }
+    let record = Installed {
+        slug: m.slug.clone(),
+        name: m.name.clone(),
+        version: d.version.clone(),
+        provider: cfg.id.clone(),
+        source_url: final_url,
+        sha256,
+        loader: ex.loader,
+        files: ex.files.into_iter().map(|(f, _)| f).collect(),
+        installed: fsx::now_iso(),
+        unverified: !cfg.verified,
+        beta: d.beta,
+    };
+    Ok((record, id, d.deps))
+}
+
+/// `__gamename__` in archives: the name in front of `_Data`.
+fn data_prefix(g: &GameInstall) -> String {
+    fs::read_dir(&g.root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix("_Data").map(str::to_string))
+        .find(|n| join(&g.root, &format!("{n}_Data/Managed")).is_dir())
+        .unwrap_or_else(|| g.name.clone())
+}
+
+/// Installs (or updates) a mod and, first, the dependencies it lists that aren't installed.
+pub fn install(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool) -> Result<Vec<(String, Outcome)>> {
+    let mut done = Vec::new();
+    install_rec(g, cfg, slug, beta, &mut Vec::new(), &mut done)?;
+    Ok(done)
+}
+
+fn install_rec(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool, seen: &mut Vec<String>, done: &mut Vec<(String, Outcome)>) -> Result<()> {
+    if seen.iter().any(|s| s.eq_ignore_ascii_case(slug)) {
+        return Ok(());
+    }
+    seen.push(slug.to_string());
+    let (record, staged, deps) = stage(g, cfg, slug, beta)?;
+    for dep in deps {
+        if state::load(&g.root)?.find(&dep).is_none() {
+            install_rec(g, cfg, &dep, false, seen, done).with_context(|| format!("dependency {dep} of {slug}"))?;
+        }
+    }
+    let name = format!("{} {}", record.name, record.version);
+    let outcome = if g.running() {
+        pending::push(&g.root, Op::Install { staged, record })?;
+        Outcome::Pending
+    } else {
+        apply_install(&g.root, &staged, record)?
+    };
+    done.push((name, outcome));
+    Ok(())
+}
+
+/// Moves a staged install into the game folder. An older version of the same mod is replaced; files it had that
+/// the new one doesn't are removed; a mod that was off stays off.
+pub fn apply_install(root: &Path, staged: &str, record: Installed) -> Result<Outcome> {
+    let dir = staging(root).join(staged);
+    if !dir.is_dir() {
+        bail!("staged files for {} are gone", record.slug);
+    }
+    let what = format!("Install {} {}", record.name, record.version);
+    let out = transact(root, "install", &what, |tx, st| {
+        let old = st.find(&record.slug).cloned();
+        let was_off: Vec<String> = old.iter().flat_map(Installed::keys).filter(|k| !layout::is_enabled(root, k)).collect();
+        if let Some(old) = &old {
+            let gone: Vec<String> = old.files.iter().filter(|f| !record.files.contains(f)).cloned().collect();
+            remove_files(tx, st, &gone, &old.slug)?;
+        }
+        for f in &record.files {
+            let bytes = fs::read(join(&dir, f)).with_context(|| format!("read staged {f}"))?;
+            tx.remove(&format!("{f}{DISABLED}"))?;
+            tx.write(f, &bytes)?;
+        }
+        for k in record.keys().iter().filter(|k| was_off.contains(k)) {
+            toggle_in(tx, k, false)?;
+        }
+        st.mods.retain(|m| !m.slug.eq_ignore_ascii_case(&record.slug));
+        st.mods.push(record.clone());
+        Ok(())
+    })?;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(out)
+}
+
+// Removes an install's files that no other install also wrote. Files under `UserData/` are settings and stay.
+fn remove_files(tx: &mut Tx, st: &State, files: &[String], slug: &str) -> Result<()> {
+    let mut dirs = Vec::new();
+    for f in files.iter().filter(|f| !f.starts_with("UserData/") && st.owners(f, slug) == 0) {
+        tx.remove(f)?;
+        tx.remove(&format!("{f}{DISABLED}"))?;
+        let mut p = Path::new(f).parent();
+        while let Some(d) = p.filter(|d| d.components().count() > 1) {
+            dirs.push(d.to_string_lossy().replace('\\', "/"));
+            p = d.parent();
+        }
+    }
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.len()));
+    dirs.dedup();
+    for d in dirs {
+        let p = join(tx.root(), &d);
+        if p.is_dir() && fs::read_dir(&p)?.next().is_none() {
+            tx.remove(&d)?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes a mod: an installed one by slug, or any mod in the folder by its key.
+pub fn uninstall(g: &GameInstall, target: &str) -> Result<Outcome> {
+    if g.running() {
+        pending::push(&g.root, Op::Uninstall { key: target.into() })?;
+        return Ok(Outcome::Pending);
+    }
+    uninstall_now(&g.root, target)
+}
+
+fn uninstall_now(root: &Path, target: &str) -> Result<Outcome> {
+    let st = state::load(root)?;
+    let managed = st.find(target).or_else(|| st.slug_of_key(target)).cloned();
+    if let Some(m) = managed {
+        return transact(root, "uninstall", &format!("Remove {} {}", m.name, m.version), |tx, st| {
+            remove_files(tx, st, &m.files, &m.slug)?;
+            st.mods.retain(|x| x.slug != m.slug);
+            Ok(())
+        });
+    }
+    let key = fsx::safe_rel(target)?;
+    if layout::scan(root).iter().all(|m| m.key != key) {
+        bail!("no mod {target}");
+    }
+    transact(root, "uninstall", &format!("Remove {key}"), |tx, _| {
+        tx.remove(&key)?;
+        tx.remove(&format!("{key}{DISABLED}"))
+    })
+}
+
+/// Turns a mod on or off by renaming its switch file (`Info.json` or the DLL) to or from `.disabled`.
+pub fn set_enabled(g: &GameInstall, key: &str, on: bool) -> Result<Outcome> {
+    if g.running() {
+        pending::push(&g.root, Op::Toggle { key: key.into(), enabled: on })?;
+        return Ok(Outcome::Pending);
+    }
+    let what = format!("{} {key}", if on { "Enable" } else { "Disable" });
+    transact(&g.root, "toggle", &what, |tx, _| toggle_in(tx, key, on))
+}
+
+pub fn toggle_in(tx: &mut Tx, key: &str, on: bool) -> Result<()> {
+    let file = layout::switch_file(tx.root(), key);
+    let off = format!("{file}{DISABLED}");
+    let (from, to) = if on { (off, file) } else { (file, off) };
+    if join(tx.root(), &from).exists() && !join(tx.root(), &to).exists() {
+        tx.rename(&from, &to)?;
+    }
+    Ok(())
+}
+
+/// Saves which mods are off now as a profile.
+pub fn profile_save(g: &GameInstall, name: &str) -> Result<Outcome> {
+    let off: Vec<String> = layout::scan(&g.root).into_iter().filter(|m| !m.enabled).map(|m| m.key).collect();
+    transact(&g.root, "profile", &format!("Save profile {name}"), |_, st| {
+        st.profiles.insert(name.to_string(), off);
+        st.active_profile = Some(name.to_string());
+        Ok(())
+    })
+}
+
+/// Switches to a profile: its mods off, everything else on.
+pub fn profile_apply(g: &GameInstall, name: &str) -> Result<Outcome> {
+    if g.running() {
+        pending::push(&g.root, Op::Profile { name: name.into() })?;
+        return Ok(Outcome::Pending);
+    }
+    profile_apply_now(&g.root, name)
+}
+
+fn profile_apply_now(root: &Path, name: &str) -> Result<Outcome> {
+    let off = state::load(root)?.profiles.get(name).cloned().ok_or_else(|| anyhow!("no profile {name}"))?;
+    transact(root, "profile", &format!("Switch to profile {name}"), |tx, st| {
+        for m in layout::scan(root) {
+            let want = !off.contains(&m.key);
+            if m.enabled != want {
+                toggle_in(tx, &m.key, want)?;
+            }
+        }
+        st.active_profile = Some(name.to_string());
+        Ok(())
+    })
+}
+
+pub fn profile_delete(g: &GameInstall, name: &str) -> Result<Outcome> {
+    transact(&g.root, "profile", &format!("Delete profile {name}"), |_, st| {
+        st.profiles.remove(name).ok_or_else(|| anyhow!("no profile {name}"))?;
+        if st.active_profile.as_deref() == Some(name) {
+            st.active_profile = None;
+        }
+        Ok(())
+    })
+}
+
+/// Applies what `pending.json` holds. The game must be closed. Stops at the first failure and keeps the rest queued.
+pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapPlan) -> Result<usize> {
+    if g.running() {
+        bail!("the game is still running");
+    }
+    let ops = pending::load(&g.root).ops;
+    for (i, op) in ops.iter().enumerate() {
+        let r = match op {
+            Op::Install { staged, record } => apply_install(&g.root, staged, record.clone()),
+            Op::Uninstall { key } => uninstall_now(&g.root, key),
+            Op::Toggle { key, enabled } => transact(&g.root, "toggle", key, |tx, _| toggle_in(tx, key, *enabled)),
+            Op::Profile { name } => profile_apply_now(&g.root, name),
+            Op::Runtime => crate::game::update_runtime(g, &boot()),
+        };
+        if let Err(e) = r {
+            fsx::write_json(&join(&g.root, pending::FILE), &pending::Pending { schema: crate::SCHEMA, ops: ops[i..].to_vec() })?;
+            return Err(e.context("applying a pending change"));
+        }
+    }
+    pending::clear(&g.root)?;
+    Ok(ops.len())
+}
+
+/// Installed mods with a newer version on their provider.
+pub fn updates(g: &GameInstall, providers: &[ProviderConfig], game_id: &str) -> Vec<(Installed, RemoteMod)> {
+    let st = state::load(&g.root).unwrap_or_default();
+    let mut out = Vec::new();
+    for p in providers.iter().filter(|p| p.enabled) {
+        let mine: Vec<&Installed> = st.mods.iter().filter(|m| m.provider == p.id).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let Ok(remote) = provider::list(p, game_id, "") else { continue };
+        for m in mine {
+            if let Some(r) = remote.iter().find(|r| r.slug.eq_ignore_ascii_case(&m.slug)) {
+                let latest = if m.beta { r.beta_version.as_deref().unwrap_or(&r.version) } else { &r.version };
+                if crate::version::is_newer(latest, &m.version) {
+                    out.push((m.clone(), r.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Adopts the mods the modlist.org app recorded in `modlist_installed.json`, so they can be updated and removed
+/// here. Paths the migration moved (`UMMMods/` → `Mods/`) are followed; files that are gone are dropped.
+pub fn adopt_flutter(tx: &mut Tx) -> Result<()> {
+    let root = tx.root().to_path_buf();
+    let Ok(list) = fsx::read_json::<Vec<serde_json::Value>>(&root.join("modlist_installed.json")) else { return Ok(()) };
+    let mut st = state::load(&root)?;
+    for m in list {
+        let slug = m["slug"].as_str().unwrap_or_default().to_lowercase();
+        if slug.is_empty() || st.find(&slug).is_some() {
+            continue;
+        }
+        let files: Vec<String> = m["installedFiles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| fsx::safe_rel(f.as_str()?).ok())
+            .map(|f| f.strip_prefix("UMMMods/").map(|r| format!("Mods/{r}")).unwrap_or(f))
+            .filter(|f| join(&root, f).is_file() || join(&root, &format!("{f}{DISABLED}")).is_file())
+            .collect();
+        if files.is_empty() {
+            continue;
+        }
+        st.mods.push(Installed {
+            loader: if files.iter().any(|f| f.ends_with("/Info.json")) { "umm" } else { "melonloader" }.into(),
+            slug: if slug == "ummbridge" { "ummcompat".into() } else { slug },
+            name: m["name"].as_str().unwrap_or_default().into(),
+            version: m["version"].as_str().unwrap_or_default().into(),
+            provider: "modlist".into(),
+            source_url: String::new(),
+            sha256: String::new(),
+            files,
+            installed: m["installedAt"].as_str().unwrap_or_default().into(),
+            unverified: false,
+            beta: m["isBeta"].as_bool().unwrap_or(false),
+        });
+    }
+    tx.write(state::FILE, &state::to_bytes(&st)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::{Platform, Runtime};
+
+    fn game(root: &Path) -> GameInstall {
+        GameInstall {
+            module: "test".into(),
+            name: "Test".into(),
+            root: root.into(),
+            store: "manual".into(),
+            branch: None,
+            platform: Platform::Linux,
+            version: "3.4.0".into(),
+            runtime: Runtime::Mono,
+            processes: vec!["neoumm-no-such-process".into()],
+        }
+    }
+
+    fn stage_files(root: &Path, id: &str, files: &[(&str, &str)]) -> Installed {
+        for (f, c) in files {
+            fsx::atomic_write(&join(&staging(root).join(id), f), c.as_bytes()).unwrap();
+        }
+        Installed {
+            slug: id.into(),
+            name: id.into(),
+            version: "1.0".into(),
+            provider: "test".into(),
+            source_url: String::new(),
+            sha256: String::new(),
+            loader: "umm".into(),
+            files: files.iter().map(|(f, _)| f.to_string()).collect(),
+            installed: String::new(),
+            unverified: false,
+            beta: false,
+        }
+    }
+
+    #[test]
+    fn install_toggle_update_uninstall_and_revert() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let g = game(root);
+        let a = stage_files(root, "a", &[("Mods/A/Info.json", "{\"Id\":\"A\"}"), ("Mods/A/A.dll", "1"), ("UserLibs/L.dll", "l")]);
+        let first = match apply_install(root, "a", a).unwrap() {
+            Outcome::Done(id) => id,
+            o => panic!("{o:?}"),
+        };
+        let b = stage_files(root, "b", &[("Mods/B.dll", "b"), ("UserLibs/L.dll", "l")]);
+        apply_install(root, "b", b).unwrap();
+        // Settings the mod writes while the game runs.
+        fs::write(root.join("Mods/A/Settings.xml"), "<s/>").unwrap();
+
+        set_enabled(&g, "Mods/A", false).unwrap();
+        assert!(root.join("Mods/A/Info.json.disabled").is_file());
+
+        // An update that drops a file: still off, the dropped file is gone, settings stay.
+        let mut a2 = stage_files(root, "a2", &[("Mods/A/Info.json", "{\"Id\":\"A\",\"Version\":\"2\"}")]);
+        a2.slug = "a".into();
+        a2.version = "2.0".into();
+        apply_install(root, "a2", a2).unwrap();
+        assert!(!root.join("Mods/A/A.dll").exists());
+        assert!(root.join("Mods/A/Info.json.disabled").is_file());
+        assert!(root.join("Mods/A/Settings.xml").is_file());
+        // L.dll is still needed by b.
+        assert!(root.join("UserLibs/L.dll").is_file());
+
+        uninstall(&g, "a").unwrap();
+        assert!(root.join("UserLibs/L.dll").is_file());
+        assert_eq!(state::load(root).unwrap().mods.len(), 1);
+        uninstall(&g, "b").unwrap();
+        assert!(!root.join("UserLibs/L.dll").exists());
+        assert!(state::load(root).unwrap().mods.is_empty());
+
+        crate::journal::revert(root, &first).unwrap();
+        assert!(!root.join("Mods/A").exists() || fsx::files_under(&root.join("Mods/A")) == ["Settings.xml"]);
+        assert!(state::load(root).unwrap().mods.is_empty());
+    }
+
+    #[test]
+    fn profiles_switch_mod_sets() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let g = game(root);
+        fs::create_dir_all(root.join("Mods/A")).unwrap();
+        fs::write(root.join("Mods/A/Info.json"), "{}").unwrap();
+        fs::write(root.join("Mods/B.dll"), "b").unwrap();
+        profile_save(&g, "casual").unwrap();
+        set_enabled(&g, "Mods/B.dll", false).unwrap();
+        profile_save(&g, "tournament").unwrap();
+        profile_apply(&g, "casual").unwrap();
+        assert!(root.join("Mods/B.dll").is_file());
+        profile_apply(&g, "tournament").unwrap();
+        assert!(root.join("Mods/B.dll.disabled").is_file());
+        assert!(root.join("Mods/A/Info.json").is_file());
+    }
+
+    #[test]
+    fn pending_changes_wait_for_the_game_to_close() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        fs::create_dir_all(root.join("Mods")).unwrap();
+        fs::write(root.join("Mods/B.dll"), "b").unwrap();
+        let mut g = game(root);
+        // This test process stands in for the running game.
+        g.processes = vec![sysinfo::get_current_pid().ok().and_then(|p| {
+            let s = sysinfo::System::new_all();
+            s.process(p).map(|p| p.name().to_string())
+        }).unwrap()];
+        assert_eq!(set_enabled(&g, "Mods/B.dll", false).unwrap(), Outcome::Pending);
+        assert!(root.join("Mods/B.dll").is_file());
+        assert!(apply_pending(&g, &|| unreachable!()).is_err());
+        g.processes = vec!["neoumm-no-such-process".into()];
+        assert_eq!(apply_pending(&g, &|| unreachable!()).unwrap(), 1);
+        assert!(root.join("Mods/B.dll.disabled").is_file());
+        assert!(!root.join(pending::FILE).exists());
+    }
+}

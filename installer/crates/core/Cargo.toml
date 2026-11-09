@@ -1,0 +1,19 @@
+[package]
+name = "neoumm-core"
+description = "Game-neutral core of the NeoUMM installer: state, journal, transactions, providers, installs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+zip.workspace = true
+ureq.workspace = true
+sysinfo.workspace = true
+dirs.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
