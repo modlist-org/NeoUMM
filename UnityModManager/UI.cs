@@ -422,9 +422,10 @@ namespace UnityModManagerNet
                 if (Event.current.type == EventType.Repaint)
                     mTooltip = null;
 
+                // A drag area takes every mouse press inside it from the controls after it: with Ctrl, the whole window
+                // drags; otherwise the header does, registered after the tabs so they still get clicked.
                 if (KeyBinding.Ctrl())
                     GUI.DragWindow(new Rect(0, 0, 10000, 10000));
-                GUI.DragWindow(new Rect(0, 0, 10000, Scale(52)));
 
                 UnityAction buttons = () => { };
 
@@ -438,6 +439,7 @@ namespace UnityModManagerNet
                         tabId = i;
                 }
                 GUILayout.EndHorizontal();
+                GUI.DragWindow(new Rect(0, 0, 10000, Scale(52)));
                 GUILayout.Box(GUIContent.none, divider);
 
                 if (mScrollPosition.Length != tabs.Length)
