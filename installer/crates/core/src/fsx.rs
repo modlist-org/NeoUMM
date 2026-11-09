@@ -106,6 +106,16 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>, dirs: bool) {
     }
 }
 
+/// Copies a file through a temporary name beside `to`, so `to` is whole or absent. A reflink (no data copied)
+/// where the filesystem can: btrfs, XFS, APFS, ReFS.
+pub fn clone_file(from: &Path, to: &Path) -> Result<()> {
+    let tmp = to.with_file_name(format!(".{}.neoumm-tmp", to.file_name().unwrap_or_default().to_string_lossy()));
+    let _ = fs::remove_file(&tmp);
+    reflink_copy::reflink_or_copy(from, &tmp).with_context(|| format!("copy {}", from.display()))?;
+    fs::rename(&tmp, to)?;
+    Ok(())
+}
+
 /// Removes `dir` and its empty parents up to (not including) `stop`.
 pub fn remove_empty_dirs(dir: &Path, stop: &Path) {
     let mut cur = Some(dir.to_path_buf());

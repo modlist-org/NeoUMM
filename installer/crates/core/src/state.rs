@@ -12,11 +12,47 @@ pub struct State {
     pub schema: u32,
     #[serde(default)]
     pub mods: Vec<Installed>,
-    /// Profile name → the mod keys it turns off. Everything else is on.
     #[serde(default)]
-    pub profiles: BTreeMap<String, Vec<String>>,
+    pub profiles: BTreeMap<String, Profile>,
     #[serde(default)]
     pub active_profile: Option<String>,
+}
+
+/// A set of mods with their settings: a snapshot of the mod folders (see [`crate::snapshot`]).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(from = "ProfileRepr")]
+pub struct Profile {
+    /// The snapshot. `None` for a profile saved by an older installer, which only kept the off list.
+    pub snapshot: Option<String>,
+    /// The mod keys it has, and which of them are off (shown in the list; an old profile only switches `off`).
+    pub mods: Option<Vec<String>>,
+    pub off: Vec<String>,
+    /// The install records of its mods (`mods` in this file while it is active).
+    pub records: Vec<Installed>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ProfileRepr {
+    Now {
+        #[serde(default)]
+        snapshot: Option<String>,
+        #[serde(default)]
+        mods: Option<Vec<String>>,
+        off: Vec<String>,
+        #[serde(default)]
+        records: Vec<Installed>,
+    },
+    OffOnly(Vec<String>),
+}
+
+impl From<ProfileRepr> for Profile {
+    fn from(r: ProfileRepr) -> Self {
+        match r {
+            ProfileRepr::Now { snapshot, mods, off, records } => Profile { snapshot, mods, off, records },
+            ProfileRepr::OffOnly(off) => Profile { off, ..Profile::default() },
+        }
+    }
 }
 
 impl Default for State {

@@ -971,25 +971,29 @@ fn profiles_screen(s: &App, k: &Kit) -> El {
     let Some(x) = &s.scan else { return el() };
     let mut out = col().key("profiles").w_full().gap(10.0).child(muted(
         k,
-        t("프로필은 어떤 모드를 끌지 저장합니다. 일반용, 대회용처럼 모드 세트를 바꿀 때 쓰세요.", "A profile remembers which mods are off. Switch sets like casual and tournament."),
+        t("프로필은 설치된 모드, 켜고 끈 상태, 모드 설정(UserData)을 통째로 저장합니다. 다른 프로필로 바꾸면 지금 상태가 사용 중인 프로필에 저장된 뒤 그 프로필의 상태로 바뀝니다.", "A profile keeps the installed mods, which are on, and their settings (UserData). Switching saves the current state to the active profile, then brings in the other one."),
     ));
-    for (name, off) in &x.st.profiles {
+    for (name, p) in &x.st.profiles {
         let active = x.st.active_profile.as_deref() == Some(name.as_str());
         let (n1, n2) = (name.clone(), name.clone());
-        let mut r = row().key(format!("profile-{name}")).w_full().gap(10.0).center_y().child(heading(k, name.clone())).child(muted(k, format!("{} {}", off.len(), t("개 꺼짐", "off"))));
+        let mut r = row().key(format!("profile-{name}")).w_full().gap(10.0).center_y().child(heading(k, name.clone())).child(muted(k, match &p.mods {
+            Some(m) => format!("{} {} · {} {}", m.len(), t("개 모드", "mods"), p.off.len(), t("개 꺼짐", "off")),
+            None => format!("{} {}", p.off.len(), t("개 꺼짐", "off")),
+        }));
+        r = r.child(spacer());
         if active {
             r = r.child(tag(k, t("사용 중", "Active"), "success"));
+        } else {
+            r = r
+                .child(Button::new(t("적용", "Use")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
+                    let n = n1.clone();
+                    s.change(t("프로필 적용", "Switching profile"), move |g| ops::profile_apply(g, &n).map(outcome));
+                }).build(k))
+                .child(Button::new(t("삭제", "Delete")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).on_press(move |s: &mut App| {
+                    let n = n2.clone();
+                    s.change(t("프로필 삭제", "Deleting profile"), move |g| ops::profile_delete(g, &n).map(outcome));
+                }).build(k));
         }
-        r = r
-            .child(spacer())
-            .child(Button::new(t("적용", "Use")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
-                let n = n1.clone();
-                s.change(t("프로필 적용", "Switching profile"), move |g| ops::profile_apply(g, &n).map(outcome));
-            }).build(k))
-            .child(Button::new(t("삭제", "Delete")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).on_press(move |s: &mut App| {
-                let n = n2.clone();
-                s.change(t("프로필 삭제", "Deleting profile"), move |g| ops::profile_delete(g, &n).map(outcome));
-            }).build(k));
         out = out.child(card(k, format!("pc-{name}")).child(r));
     }
     out.child(
@@ -1311,8 +1315,8 @@ fn demo_scan() -> Scan {
     };
     let mut st = state::State::default();
     st.mods = vec![inst("quartz", "Quartz", "2.1.1", "modlist", &["Mods/Quartz/Info.json"]), inst("tufreplay", "TUFReplay", "1.2.2", "tuf", &["Mods/TUFReplay/Info.json"]), inst("overlayer", "Overlayer", "5.9.1", "modlist", &["Mods/Overlayer/Overlayer.dll"])];
-    st.profiles.insert("casual".into(), vec![]);
-    st.profiles.insert("tournament".into(), vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into()]);
+    st.profiles.insert("casual".into(), state::Profile { mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into(), "Mods/JALib".into()]), ..Default::default() });
+    st.profiles.insert("tournament".into(), state::Profile { mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into()]), off: vec!["Mods/Overlayer".into()], ..Default::default() });
     st.active_profile = Some("casual".into());
     let plan = MigrationPlan {
         steps: vec![

@@ -13,6 +13,7 @@ zip.workspace = true
 ureq.workspace = true
 dirs.workspace = true
 anyhow.workspace = true
+reflink-copy.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
 sysinfo.workspace = true

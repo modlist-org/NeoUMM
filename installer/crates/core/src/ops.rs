@@ -7,7 +7,8 @@ use crate::journal::Tx;
 use crate::layout::{self, DISABLED};
 use crate::pending::{self, Op};
 use crate::provider::{self, ProviderConfig, RemoteMod, Want};
-use crate::state::{self, Installed, State};
+use crate::snapshot;
+use crate::state::{self, Installed, Profile, State};
 use anyhow::{Context, Result, anyhow, bail};
 use std::fs;
 use std::path::Path;
@@ -257,6 +258,10 @@ fn uninstall_now(root: &Path, target: &str) -> Result<Outcome> {
     if let Some(m) = managed {
         return transact(root, "uninstall", &format!("Remove {} {}", m.name, m.version), |tx, st| {
             remove_files(tx, st, &m.files, &m.slug)?;
+            // What the mod put in its folder beside its own files (a library it unpacked) goes with it.
+            for k in m.keys().iter().filter(|k| k.starts_with("Mods/") && join(root, k).is_dir()) {
+                tx.remove(k)?;
+            }
             st.mods.retain(|x| x.slug != m.slug);
             Ok(())
         });
@@ -291,17 +296,38 @@ pub fn toggle_in(tx: &mut Tx, key: &str, on: bool) -> Result<()> {
     Ok(())
 }
 
-/// Saves which mods are off now as a profile.
+/// Saves the mod folders as they are now (mods, which are off, their settings) as a profile, and makes it active.
 pub fn profile_save(g: &GameInstall, name: &str) -> Result<Outcome> {
-    let off: Vec<String> = layout::scan(&g.root).into_iter().filter(|m| !m.enabled).map(|m| m.key).collect();
-    transact(&g.root, "profile", &format!("Save profile {name}"), |_, st| {
-        st.profiles.insert(name.to_string(), off);
+    let st = state::load(&g.root)?;
+    let live = snapshot::scan(&g.root, cached(&g.root, &st).as_ref())?;
+    let id = snapshot::commit(&g.root, &live)?;
+    let out = transact(&g.root, "profile", &format!("Save profile {name}"), |_, st| {
+        st.profiles.insert(name.to_string(), profile_of(&g.root, st, id));
         st.active_profile = Some(name.to_string());
         Ok(())
-    })
+    })?;
+    snapshot::gc(&g.root)?;
+    Ok(out)
 }
 
-/// Switches to a profile: its mods off, everything else on.
+// The active profile's snapshot, whose hashes spare rehashing unchanged files.
+fn cached(root: &Path, st: &State) -> Option<snapshot::Manifest> {
+    let id = st.active_profile.as_ref().and_then(|a| st.profiles.get(a)).and_then(|p| p.snapshot.as_ref())?;
+    snapshot::load(root, id).ok()
+}
+
+fn profile_of(root: &Path, st: &State, id: String) -> Profile {
+    let found = layout::scan(root);
+    Profile {
+        off: found.iter().filter(|m| !m.enabled).map(|m| m.key.clone()).collect(),
+        mods: Some(found.into_iter().map(|m| m.key).collect()),
+        snapshot: Some(id),
+        records: st.mods.clone(),
+    }
+}
+
+/// Switches to a profile. The active one first takes in the mod folders as they are now, so nothing done since
+/// saving it is lost; then the folders become the other profile's.
 pub fn profile_apply(g: &GameInstall, name: &str) -> Result<Outcome> {
     if g.running() {
         pending::push(&g.root, Op::Profile { name: name.into() })?;
@@ -311,27 +337,51 @@ pub fn profile_apply(g: &GameInstall, name: &str) -> Result<Outcome> {
 }
 
 fn profile_apply_now(root: &Path, name: &str) -> Result<Outcome> {
-    let off = state::load(root)?.profiles.get(name).cloned().ok_or_else(|| anyhow!("no profile {name}"))?;
-    transact(root, "profile", &format!("Switch to profile {name}"), |tx, st| {
-        for m in layout::scan(root) {
-            let want = !off.contains(&m.key);
-            if m.enabled != want {
-                toggle_in(tx, &m.key, want)?;
+    let st = state::load(root)?;
+    let want = st.profiles.get(name).cloned().ok_or_else(|| anyhow!("no profile {name}"))?;
+    if st.active_profile.as_deref() == Some(name) {
+        return Ok(Outcome::Nothing);
+    }
+    let live = snapshot::scan(root, cached(root, &st).as_ref())?;
+    let id = snapshot::commit(root, &live)?;
+    let out = transact(root, "profile", &format!("Switch to profile {name}"), |tx, st| {
+        if let Some(active) = st.active_profile.clone().filter(|a| st.profiles.contains_key(a)) {
+            let p = profile_of(root, st, id);
+            st.profiles.insert(active, p);
+        }
+        match &want.snapshot {
+            Some(target) => {
+                snapshot::checkout(tx, &live, target)?;
+                st.mods = want.records.clone();
+            }
+            // Saved by an older installer: only which mods are off.
+            None => {
+                for m in layout::scan(root) {
+                    let on = !want.off.contains(&m.key);
+                    if m.enabled != on {
+                        toggle_in(tx, &m.key, on)?;
+                    }
+                }
             }
         }
         st.active_profile = Some(name.to_string());
         Ok(())
-    })
+    })?;
+    snapshot::gc(root)?;
+    Ok(out)
 }
 
+/// Deletes a profile that isn't active.
 pub fn profile_delete(g: &GameInstall, name: &str) -> Result<Outcome> {
-    transact(&g.root, "profile", &format!("Delete profile {name}"), |_, st| {
-        st.profiles.remove(name).ok_or_else(|| anyhow!("no profile {name}"))?;
+    let out = transact(&g.root, "profile", &format!("Delete profile {name}"), |_, st| {
         if st.active_profile.as_deref() == Some(name) {
-            st.active_profile = None;
+            bail!("{name} is the active profile; switch to another first");
         }
+        st.profiles.remove(name).ok_or_else(|| anyhow!("no profile {name}"))?;
         Ok(())
-    })
+    })?;
+    snapshot::gc(&g.root)?;
+    Ok(out)
 }
 
 /// Applies what `pending.json` holds. The game must be closed. Stops at the first failure and keeps the rest queued.

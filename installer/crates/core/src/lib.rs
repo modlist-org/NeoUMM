@@ -9,6 +9,7 @@
 //! - [`provider`]: mod sources as data, and [`modules`]: the bundles they come in (modlist.org built in, TUF
 //!   downloaded when ADOFAI is installed). [`archive`] turns a download into files.
 //! - [`ops`]: installing, removing, toggling and updating mods, and profiles.
+//! - [`snapshot`]: profiles stored like git commits.
 
 pub mod archive;
 pub mod fsx;
@@ -22,6 +23,7 @@ pub mod ops;
 pub mod pending;
 pub mod provider;
 pub mod settings;
+pub mod snapshot;
 pub mod state;
 pub mod steam;
 pub mod version;

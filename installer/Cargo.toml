@@ -19,6 +19,7 @@ ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 dirs = "5"
 anyhow = "1"
+reflink-copy = "0.1"
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 rune = { git = "https://github.com/anomalyco/rune", rev = "565de6bb8a3449edd3dd6caa0c351bee11697964" }

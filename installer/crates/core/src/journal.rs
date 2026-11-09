@@ -210,6 +210,63 @@ impl Tx {
         Ok(())
     }
 
+    /// Removes many files or folders at once: one journal write for all of them, not one each.
+    pub fn remove_many(&mut self, rels: &[String]) -> Result<()> {
+        let mut todo = Vec::new();
+        for rel in rels {
+            let rel = fsx::safe_rel(rel)?;
+            if fs::symlink_metadata(join(&self.root, &rel)).is_ok() {
+                let backup = self.backup_name();
+                self.record.entries.push(Entry::Remove { path: rel.clone(), backup: backup.clone() });
+                todo.push((rel, backup));
+            }
+        }
+        // A revert skips entries whose backup isn't there, so logging them all first is safe.
+        self.save()?;
+        for (rel, backup) in todo {
+            fs::rename(join(&self.root, &rel), self.dir.join(&backup)).with_context(|| format!("remove {rel}"))?;
+        }
+        Ok(())
+    }
+
+    /// Creates many files that don't exist yet, each a copy of `src` (a reflink where the filesystem can) with the
+    /// given sha256. One journal write for all of them.
+    pub fn create_many(&mut self, items: &[(String, PathBuf, String)]) -> Result<()> {
+        let mut dirs = std::collections::BTreeSet::new();
+        let mut todo = Vec::new();
+        for (rel, src, sha256) in items {
+            let rel = fsx::safe_rel(rel)?;
+            if fs::symlink_metadata(join(&self.root, &rel)).is_ok() {
+                bail!("can't create {rel}: it exists");
+            }
+            let mut cur = Path::new(&rel).parent();
+            while let Some(p) = cur.filter(|p| !p.as_os_str().is_empty()) {
+                let rel_p = p.to_string_lossy().replace('\\', "/");
+                if join(&self.root, &rel_p).is_dir() || !dirs.insert(rel_p) {
+                    break;
+                }
+                cur = p.parent();
+            }
+            todo.push((rel, src, sha256));
+        }
+        // Parents first (shorter paths sort first within a branch).
+        for d in &dirs {
+            self.record.entries.push(Entry::MkDir { path: d.clone() });
+        }
+        for (rel, _, sha256) in &todo {
+            self.record.entries.push(Entry::Create { path: rel.clone(), sha256: (*sha256).clone() });
+        }
+        // A revert skips created files that aren't there, and folders it can't remove.
+        self.save()?;
+        for d in &dirs {
+            fs::create_dir_all(join(&self.root, d))?;
+        }
+        for (rel, src, _) in todo {
+            fsx::clone_file(src, &join(&self.root, &rel)).with_context(|| format!("write {rel}"))?;
+        }
+        Ok(())
+    }
+
     pub fn mkdir(&mut self, rel: &str) -> Result<()> {
         let rel = fsx::safe_rel(rel)?;
         if join(&self.root, &rel).is_dir() {

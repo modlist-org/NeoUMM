@@ -363,3 +363,64 @@ fn a_manual_install_from_a_file() {
     journal::revert(t.path(), &first).unwrap();
     assert_eq!(snapshot(t.path()), before);
 }
+
+#[test]
+fn profiles_hold_different_mods_and_settings() {
+    use neoumm_core::ops::{self, Outcome};
+    use neoumm_core::state;
+    let t = tempfile::tempdir().unwrap();
+    linux_game(t.path());
+    umm_mod(t.path(), "Mods/Alpha", "Alpha", "1.0.0");
+    put(t.path(), "UserData/Alpha/big.cache", "alpha cache");
+    put(t.path(), "UserData/MelonPreferences.cfg", "main prefs");
+    let (g, _) = migrate(t.path());
+    let files = tempfile::tempdir().unwrap();
+    fs::write(files.path().join("Bar.dll"), "MZ bar").unwrap();
+    fs::write(files.path().join("Baz.dll"), "MZ baz").unwrap();
+    ops::install_file(&g, &files.path().join("Bar.dll")).unwrap();
+    put(t.path(), "Mods/Bar/native.so", "a library Bar unpacked");
+    let main = snapshot(t.path());
+    let has = |k: &str| t.path().join(k).exists();
+    let read = |k: &str| fs::read_to_string(t.path().join(k)).unwrap();
+    ops::profile_save(&g, "main").unwrap();
+    // Main saved; now remove its mods, add another, change settings, and save that as "together".
+    ops::uninstall(&g, "Mods/Alpha").unwrap();
+    ops::uninstall(&g, "bar").unwrap();
+    assert!(!has("Mods/Bar"), "the uninstall leaves nothing of the mod's folder");
+    fs::remove_dir_all(t.path().join("UserData/Alpha")).unwrap();
+    ops::install_file(&g, &files.path().join("Baz.dll")).unwrap();
+    ops::set_enabled(&g, "Mods/Baz", false).unwrap();
+    fs::write(t.path().join("UserData/MelonPreferences.cfg"), "together prefs").unwrap();
+    ops::profile_save(&g, "together").unwrap();
+    let together = snapshot(t.path());
+    ops::profile_apply(&g, "main").unwrap();
+    assert_eq!(snapshot(t.path()), main);
+    let st = state::load(t.path()).unwrap();
+    assert!(st.find("bar").is_some() && st.find("baz").is_none());
+    // Settings changed in main are kept with main when switching away.
+    fs::write(t.path().join("UserData/MelonPreferences.cfg"), "main prefs 2").unwrap();
+    ops::profile_apply(&g, "together").unwrap();
+    assert_eq!(snapshot(t.path()), together);
+    assert!(!has("Mods/Alpha") && !has("UserData/Alpha") && has("Mods/Baz/Baz.dll.disabled"));
+    assert!(state::load(t.path()).unwrap().find("baz").is_some());
+    ops::profile_apply(&g, "main").unwrap();
+    assert_eq!(read("UserData/MelonPreferences.cfg"), "main prefs 2");
+    assert_eq!(read("UserData/Alpha/big.cache"), "alpha cache");
+    assert_eq!(ops::profile_apply(&g, "main").unwrap(), Outcome::Nothing);
+    // The active profile can't be deleted; another can, and what only it had leaves the store.
+    assert!(ops::profile_delete(&g, "main").is_err());
+    ops::profile_delete(&g, "together").unwrap();
+    // Reverting the first profile change takes back every change since; the settings edited by hand (as the game
+    // would) aren't the installer's to undo.
+    let first = journal::history(t.path()).into_iter().find(|x| x.kind == "profile").unwrap().id;
+    journal::revert(t.path(), &first).unwrap();
+    let mods = |s: Snap| s.into_iter().filter(|(k, _)| !k.starts_with("UserData/")).collect::<Snap>();
+    assert_eq!(mods(snapshot(t.path())), mods(main));
+    assert!(state::load(t.path()).unwrap().profiles.is_empty());
+}
+
+#[test]
+fn an_old_profile_still_reads() {
+    let st: neoumm_core::state::State = serde_json::from_str(r#"{"schema":1,"profiles":{"a":["Mods/X"]}}"#).unwrap();
+    assert_eq!((st.profiles["a"].snapshot.clone(), st.profiles["a"].off.clone()), (None, vec!["Mods/X".to_string()]));
+}

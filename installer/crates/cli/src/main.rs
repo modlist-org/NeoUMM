@@ -376,8 +376,9 @@ fn main() -> Result<()> {
             match c {
                 ProfileCmd::List => {
                     let st = state::load(&g.root)?;
-                    for (name, off) in &st.profiles {
-                        println!("{}{name}: {} off", if st.active_profile.as_deref() == Some(name) { "* " } else { "  " }, off.len());
+                    for (name, p) in &st.profiles {
+                        let mods = p.mods.as_ref().map(|m| format!("{} mods, ", m.len())).unwrap_or_default();
+                        println!("{}{name}: {mods}{} off", if st.active_profile.as_deref() == Some(name) { "* " } else { "  " }, p.off.len());
                     }
                 }
                 ProfileCmd::Save { name } => println!("{}", show(&ops::profile_save(&g, name)?)),
