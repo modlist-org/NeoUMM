@@ -199,6 +199,15 @@ namespace UnityModManagerNet
 
             KeyBinding.Initialize();
 
+            // Mods built for MelonLoader or BepInEx log through HarmonyX's logger.
+            HarmonyLib.Tools.Logger.MessageReceived += (sender, e) =>
+            {
+                if (e.LogChannel == HarmonyLib.Tools.Logger.LogChannel.Error)
+                    Logger.Error(e.Message, "[Harmony] [Error] ");
+                else
+                    Logger.Log(e.Message, "[Harmony] ");
+            };
+
             return true;
         }
 
@@ -211,7 +220,15 @@ namespace UnityModManagerNet
             }
 
             string filename = null;
-            if (args.Name.StartsWith("0Harmony12"))
+            if (args.Name.StartsWith("MelonLoader,"))
+            {
+                // Mods built for any MelonLoader version get the one already loaded, which is MelonLoader itself when installed.
+                assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "MelonLoader");
+                if (assembly != null)
+                    return assembly;
+                filename = "MelonLoader.dll";
+            }
+            else if (args.Name.StartsWith("0Harmony12"))
             {
                 filename = "0Harmony12.dll";
             }
@@ -278,6 +295,8 @@ namespace UnityModManagerNet
 
             GameScripts.OnBeforeLoadMods();
 
+            Melons.StartPlugins();
+
             if (modEntries.Count > 0)
             {
                 Logger.Log($"Loading mods.");
@@ -293,6 +312,8 @@ namespace UnityModManagerNet
                     }
                 }
             }
+
+            Melons.StartMods();
 
             //ApplySkins();
 

@@ -145,6 +145,10 @@ namespace UnityModManagerNet
             public string GameExe;
             public string GameVersionPoint;
             public string MinimalManagerVersion;
+            /// <summary>
+            /// Folder with MelonLoader's Mods, Plugins, UserLibs and UserData, relative to the game folder. Default: the game folder.
+            /// </summary>
+            public string MelonBaseDirectory;
 
             static readonly string filepath = Path.Combine(Path.GetDirectoryName(typeof(GameInfo).Assembly.Location), "Config.xml");
 

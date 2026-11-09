@@ -1,0 +1,287 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using HarmonyLib;
+using MelonLoader.Utils;
+using Semver;
+
+namespace MelonLoader.Properties
+{
+    public static class BuildInfo
+    {
+        public const string Name = "MelonLoader";
+        public const string Description = "The World's First Universal Mod Loader for Unity Games compatible with both Il2Cpp and Mono.";
+        public const string Author = "Lava Gang";
+        public const string Company = "discord.gg/2Wn3N2P";
+        public static string Version { get; } = "0.7.3";
+        public static SemVersion VersionNumber { get; } = new SemVersion(0, 7, 3);
+    }
+}
+
+namespace MelonLoader
+{
+    public static class BuildInfo
+    {
+        public static string Name => Properties.BuildInfo.Name;
+        public static string Description => Properties.BuildInfo.Description;
+        public static string Author => Properties.BuildInfo.Author;
+        public static string Company => Properties.BuildInfo.Company;
+        public static string Version => Properties.BuildInfo.Version;
+        public static SemVersion VersionNumber => Properties.BuildInfo.VersionNumber;
+    }
+
+    public class MelonCoroutines
+    {
+        // Routines started before the host exists run once it does, as in MelonLoader.
+        internal static readonly List<IEnumerator> queue = new List<IEnumerator>();
+
+        public static object Start(IEnumerator routine)
+        {
+            if (Host.component == null)
+            {
+                queue.Add(routine);
+                return routine;
+            }
+            return Host.component.StartCoroutine(routine);
+        }
+
+        public static void Stop(object coroutineToken)
+        {
+            if (Host.component == null)
+                queue.Remove(coroutineToken as IEnumerator);
+            else if (coroutineToken is UnityEngine.Coroutine coroutine)
+                Host.component.StopCoroutine(coroutine);
+        }
+    }
+
+    public static class MelonHandler
+    {
+        public static string PluginsDirectory => MelonEnvironment.PluginsDirectory;
+        public static string ModsDirectory => MelonEnvironment.ModsDirectory;
+        public static List<MelonPlugin> Plugins => MelonTypeBase<MelonPlugin>.RegisteredMelons.ToList();
+        public static List<MelonMod> Mods => MelonTypeBase<MelonMod>.RegisteredMelons.ToList();
+
+        public static void LoadFromFile(string filelocation, bool is_plugin) => LoadFromFile(filelocation);
+        public static void LoadFromByteArray(byte[] filedata, string filelocation) => LoadFromByteArray(filedata, null, filelocation);
+        public static void LoadFromByteArray(byte[] filedata, string filelocation, bool is_plugin) => LoadFromByteArray(filedata, null, filelocation);
+        public static void LoadFromAssembly(Assembly asm, string filelocation, bool is_plugin) => LoadFromAssembly(asm, filelocation);
+
+        public static string GetMelonHash(MelonBase melonBase) => melonBase.MelonAssembly.Hash;
+        public static bool IsMelonAlreadyLoaded(string name) => MelonBase._registeredMelons.Exists(x => x.Info.Name == name);
+        public static bool IsPluginAlreadyLoaded(string name) => MelonTypeBase<MelonPlugin>._registeredMelons.Exists(x => x.Info.Name == name);
+        public static bool IsModAlreadyLoaded(string name) => MelonTypeBase<MelonMod>._registeredMelons.Exists(x => x.Info.Name == name);
+
+        public static void LoadFromFile(string filepath, string symbolspath = null) => Register(MelonAssembly.LoadMelonAssembly(filepath));
+        public static void LoadFromByteArray(byte[] filedata, byte[] symbolsdata = null, string filepath = null) => Register(MelonAssembly.LoadRawMelonAssembly(filepath, filedata, symbolsdata));
+        public static void LoadFromAssembly(Assembly asm, string filepath = null) => Register(MelonAssembly.LoadMelonAssembly(filepath, asm));
+
+        static void Register(MelonAssembly melonAssembly)
+        {
+            if (melonAssembly != null)
+                MelonBase.RegisterSorted(melonAssembly.LoadedMelons);
+        }
+    }
+
+    public static class MelonUtils
+    {
+        public static MelonPlatformAttribute.CompatiblePlatforms CurrentPlatform { get; } =
+            IsWindows ? (IntPtr.Size == 4 ? MelonPlatformAttribute.CompatiblePlatforms.WINDOWS_X86 : MelonPlatformAttribute.CompatiblePlatforms.WINDOWS_X64)
+            : IsMac ? MelonPlatformAttribute.CompatiblePlatforms.MAC : MelonPlatformAttribute.CompatiblePlatforms.LINUX;
+        public static MelonPlatformDomainAttribute.CompatibleDomains CurrentDomain => MelonPlatformDomainAttribute.CompatibleDomains.MONO;
+        static MelonGameAttribute currentGame;
+        // Lazy: Unity's API answers on the main thread only.
+        public static MelonGameAttribute CurrentGameAttribute => currentGame ??= new MelonGameAttribute(GameDeveloper, GameName);
+        // Not MelonLoader's build, so it matches no VerifyLoaderBuild hash.
+        public static string HashCode => "";
+
+        public static PlatformID GetPlatform => Environment.OSVersion.Platform;
+        public static bool IsUnix => GetPlatform == PlatformID.Unix;
+        public static bool IsWindows => GetPlatform is PlatformID.Win32NT or PlatformID.Win32S or PlatformID.Win32Windows or PlatformID.WinCE;
+        public static bool IsMac => GetPlatform == PlatformID.MacOSX;
+
+        public static string BaseDirectory => MelonEnvironment.MelonBaseDirectory;
+        public static string GameDirectory => MelonEnvironment.GameRootDirectory;
+        public static string MelonLoaderDirectory => MelonEnvironment.MelonLoaderDirectory;
+        public static string UserDataDirectory => MelonEnvironment.UserDataDirectory;
+        public static string UserLibsDirectory => MelonEnvironment.UserLibsDirectory;
+
+        public static string GameDeveloper => Or(UnityEngine.Application.companyName);
+        public static string GameName => Or(UnityEngine.Application.productName);
+        public static string GameVersion => Or(UnityEngine.Application.version);
+
+        static string Or(string value) => string.IsNullOrEmpty(value) ? "UNKNOWN" : value;
+
+        public static T Clamp<T>(T value, T min, T max) where T : IComparable<T> => value.CompareTo(min) < 0 ? min : value.CompareTo(max) > 0 ? max : value;
+
+        public static bool IsGame32Bit() => IntPtr.Size == 4;
+        public static bool IsGameIl2Cpp() => false;
+        public static bool IsOldMono() => false;
+        public static bool IsUnderWineOrSteamProton() => IsWindows && Environment.GetEnvironmentVariable("WINEPREFIX") != null;
+        public static string GetPathAncestor(string path, int parentLevel)
+        {
+            for (var i = 0; i < parentLevel && path != null; i++)
+                path = Path.GetDirectoryName(path);
+            return path;
+        }
+
+        public static string GetUnityVersion() => UnityEngine.Application.unityVersion;
+        public static string GetApplicationPath() => MelonEnvironment.GameExecutablePath;
+        public static string GetGameDataDirectory() => MelonEnvironment.UnityGameDataDirectory;
+        public static string GetManagedDirectory() => MelonEnvironment.UnityGameManagedDirectory;
+        public static void SetConsoleTitle(string title) { }
+        public static string GetFileProductName(string filepath) => FileVersionInfo.GetVersionInfo(filepath).ProductName;
+
+        public static MelonBase GetMelonFromStackTrace() => GetMelonFromStackTrace(new StackTrace(), true);
+
+        public static MelonBase GetMelonFromStackTrace(StackTrace st, bool allFrames = false)
+        {
+            if (MelonAssembly.loadedAssemblies.Count == 0)
+                return null;
+            var frames = st.GetFrames() ?? new StackFrame[0];
+            foreach (var frame in allFrames ? frames : frames.Take(3))
+            {
+                var assembly = frame.GetMethod()?.DeclaringType?.Assembly;
+                var melons = assembly == null ? null : MelonAssembly.loadedAssemblies.Find(x => x.Assembly == assembly)?.LoadedMelons;
+                if (melons != null && melons.Count > 0)
+                    return melons[0];
+            }
+            return null;
+        }
+
+        public static string ComputeSimpleSHA256Hash(string filePath) => File.Exists(filePath) ? SHA256.Create().ComputeHash(File.ReadAllBytes(filePath)).ToString("X2") : null;
+        public static string ComputeSimpleSHA512Hash(string filePath) => File.Exists(filePath) ? SHA512.Create().ComputeHash(File.ReadAllBytes(filePath)).ToString("X2") : null;
+
+        public static string ToString(this byte[] data) => string.Concat(data.Select(x => x.ToString()).ToArray());
+        public static string ToString(this byte[] data, string format) => string.Concat(data.Select(x => x.ToString(format)).ToArray());
+        public static string ToString(this byte[] data, IFormatProvider provider) => string.Concat(data.Select(x => x.ToString(provider)).ToArray());
+        public static string ToString(this byte[] data, string format, IFormatProvider provider) => string.Concat(data.Select(x => x.ToString(format, provider)).ToArray());
+
+        public static T PullAttributeFromAssembly<T>(Assembly asm, bool inherit = false) where T : Attribute => PullAttributesFromAssembly<T>(asm, inherit).FirstOrDefault();
+
+        public static T[] PullAttributesFromAssembly<T>(Assembly asm, bool inherit = false) where T : Attribute
+        {
+            try
+            {
+                return asm.GetCustomAttributes(typeof(T), inherit).Cast<T>().ToArray();
+            }
+            catch (Exception)
+            {
+                return new T[0];
+            }
+        }
+
+        public static bool IsTypeEqualToName(Type type1, string type2) => type1.Name == type2 || type1.BaseType != null && IsTypeEqualToName(type1.BaseType, type2);
+        public static bool IsTypeEqualToFullName(Type type1, string type2) => type1.FullName == type2 || type1.BaseType != null && IsTypeEqualToFullName(type1.BaseType, type2);
+
+        public static string MakePlural(this string str, int amount) => amount == 1 ? str : str + "s";
+
+        public static IEnumerable<Type> GetValidTypes(this Assembly asm) => GetValidTypes(asm, null);
+
+        public static IEnumerable<Type> GetValidTypes(this Assembly asm, LemonFunc<Type, bool> predicate)
+        {
+            IEnumerable<Type> types;
+            try
+            {
+                types = asm.GetTypes();
+            }
+            catch (ReflectionTypeLoadException ex)
+            {
+                types = ex.Types;
+            }
+            catch (Exception)
+            {
+                types = new Type[0];
+            }
+            return types.Where(x => x != null && (predicate == null || predicate(x)));
+        }
+
+        public static Type GetValidType(this Assembly asm, string typeName) => GetValidType(asm, typeName, null);
+        public static Type GetValidType(this Assembly asm, string typeName, LemonFunc<Type, bool> predicate) => asm.GetValidTypes(x => x.FullName == typeName && (predicate == null || predicate(x))).FirstOrDefault();
+
+        public static bool IsNotImplemented(this MethodBase methodBase)
+        {
+            var body = methodBase.GetMethodBody()?.GetILAsByteArray();
+            // newobj NotImplementedException::.ctor; throw
+            return body != null && body.Length == 6 && body[0] == 0x73 && body[5] == 0x7A
+                && methodBase.Module.ResolveMethod(BitConverter.ToInt32(body, 1))?.DeclaringType == typeof(NotImplementedException);
+        }
+
+        public static bool IsManagedDLL(string path)
+        {
+            if (!string.Equals(Path.GetExtension(path), ".dll", StringComparison.OrdinalIgnoreCase))
+                return false;
+            try
+            {
+                AssemblyName.GetAssemblyName(path);
+                return true;
+            }
+            catch (FileLoadException)
+            {
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        public static void TryPatchAll(this Harmony harmony, Assembly assembly) => TryPatchAll(harmony, assembly, false);
+
+        public static List<MethodInfo> TryPatchAll(this Harmony harmony, Assembly assembly, bool allowUnannotatedType)
+            => assembly.GetValidTypes().SelectMany(type => TryPatchAll(harmony, type, allowUnannotatedType) ?? new List<MethodInfo>()).ToList();
+
+        public static void TryPatchAll(this Harmony harmony, Type type) => TryPatchAll(harmony, type, false);
+
+        public static List<MethodInfo> TryPatchAll(this Harmony harmony, Type type, bool allowUnannotatedType)
+        {
+            try
+            {
+                return harmony.CreateClassProcessor(type, allowUnannotatedType).Patch();
+            }
+            catch (Exception ex)
+            {
+                MelonLogger.Warning($"Failed to apply Harmony patches of {type.FullName}: {ex}");
+                return null;
+            }
+        }
+
+        public static HarmonyMethod ToNewHarmonyMethod(this MethodInfo methodInfo) => methodInfo == null ? null : new HarmonyMethod(methodInfo);
+
+        public static bool ContainsExtension(this string path) => !string.IsNullOrEmpty(Path.GetExtension(path));
+    }
+}
+
+namespace MelonLoader.Utils
+{
+    public static class MelonEnvironment
+    {
+        public static bool IsDotnetRuntime => false;
+        public static bool IsMonoRuntime => true;
+        public static string MelonBaseDirectory => Host.BaseDirectory;
+        public static string GameExecutablePath { get; } = Process.GetCurrentProcess().MainModule.FileName;
+        public static string MelonLoaderDirectory => Path.Combine(MelonBaseDirectory, "MelonLoader");
+        public static string GameRootDirectory => Host.GameRootDirectory;
+        public static string DependenciesDirectory => Path.Combine(MelonLoaderDirectory, "Dependencies");
+        public static string SupportModuleDirectory => Path.Combine(DependenciesDirectory, "SupportModules");
+        public static string CompatibilityLayerDirectory => Path.Combine(DependenciesDirectory, "CompatibilityLayers");
+        public static string Il2CppAssemblyGeneratorDirectory => Path.Combine(DependenciesDirectory, "Il2CppAssemblyGenerator");
+        public static string ModsDirectory => Path.Combine(MelonBaseDirectory, "Mods");
+        public static string PluginsDirectory => Path.Combine(MelonBaseDirectory, "Plugins");
+        public static string UserLibsDirectory => Path.Combine(MelonBaseDirectory, "UserLibs");
+        public static string UserDataDirectory => Path.Combine(MelonBaseDirectory, "UserData");
+        public static string MelonLoaderLogsDirectory => Path.Combine(MelonLoaderDirectory, "Logs");
+        public static string OurRuntimeDirectory => Path.Combine(MelonLoaderDirectory, "net35");
+        public static string GameExecutableName => Path.GetFileNameWithoutExtension(GameExecutablePath);
+        public static string UnityGameDataDirectory => UnityEngine.Application.dataPath;
+        public static string UnityGameManagedDirectory => Path.Combine(UnityGameDataDirectory, "Managed");
+        public static string Il2CppDataDirectory => Path.Combine(UnityGameDataDirectory, "il2cpp_data");
+        public static string UnityPlayerPath => Path.Combine(GameRootDirectory, "UnityPlayer.dll");
+        public static string MelonManagedDirectory => Path.Combine(DependenciesDirectory, "Mono");
+        public static string Il2CppAssembliesDirectory => Path.Combine(MelonLoaderDirectory, "Il2CppAssemblies");
+    }
+}

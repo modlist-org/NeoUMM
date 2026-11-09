@@ -40,6 +40,8 @@
   <ItemGroup>
     <!-- NeoUMM's Harmony fork, merged with MonoMod like the upstream "fat" build. -->
     <ProjectReference Include="..\Harmony\Harmony\Harmony.csproj" SetConfiguration="Configuration=ReleaseFat" SetTargetFramework="TargetFramework=net35" />
+    <!-- MelonLoader API: loaded only when there are MelonLoader mods and MelonLoader itself is not installed. -->
+    <ProjectReference Include="..\MelonLoader\MelonLoader.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -60,7 +62,7 @@
       <LibDir>$(MSBuildProjectDirectory)/../lib/</LibDir>
     </PropertyGroup>
     <ItemGroup>
-      <UmmFiles Include="$(TargetDir)UnityModManager.dll;$(TargetDir)UnityModManager.xml;$(TargetDir)0Harmony.dll;$(TargetDir)dnlib.dll;$(LibDir)Harmony/1.2/*.dll" />
+      <UmmFiles Include="$(TargetDir)UnityModManager.dll;$(TargetDir)UnityModManager.xml;$(TargetDir)0Harmony.dll;$(TargetDir)MelonLoader.dll;$(TargetDir)dnlib.dll;$(LibDir)Harmony/1.2/*.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(UmmFiles)" DestinationFolder="$(DistDir)UnityModManager" />
     <Copy SourceFiles="$(LibDir)Pretendard/Pretendard-Regular.otf;$(LibDir)Pretendard/Pretendard-SemiBold.otf;$(LibDir)Pretendard/Pretendard-OFL.txt" DestinationFolder="$(DistDir)UnityModManager" />
