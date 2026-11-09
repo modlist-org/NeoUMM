@@ -39,6 +39,9 @@ NeoUMM loads a MelonLoader mod (its plugins, mods and libraries) only from its o
 - a file in `UserLibs/` or `Plugins/` goes to the mod whose DLL names it (the file name, a `DllImport`, an assembly reference);
 - what no installed mod uses goes into the journal with `UserLibs/` and `Plugins/` (revert puts it back).
 
+### Manual install
+A mod file on this computer (a zip or a DLL) installs like a download: "직접 설치" (Install from file) in Mods opens the system's file dialog, and a file dropped on the window installs too; on the CLI, `neoumm install <file>`. A UMM mod is named by its `Info.json`, a MelonLoader mod by the file. It is recorded as from `local`, so update checks skip it; installing the same mod again replaces it. Like every change, it is journaled and can be reverted.
+
 ### Providers and modules
 Providers are data: a format and an address. The base module is built in and holds modlist.org. Other modules come from `modules/index.json`; each names the games it is for and is downloaded only when one of them is installed. TUF (`modules/tuf.json`) is for ADOFAI.
 

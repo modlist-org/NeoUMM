@@ -319,3 +319,47 @@ fn a_crash_halfway_is_rolled_back() {
     assert_eq!(journal::recover(root).unwrap().len(), 1);
     assert_eq!(snapshot(root), before);
 }
+
+#[test]
+fn a_manual_install_from_a_file() {
+    use neoumm_core::ops::{self, Outcome};
+    use neoumm_core::state;
+    use std::io::Write;
+    let t = tempfile::tempdir().unwrap();
+    linux_game(t.path());
+    let (g, _) = migrate(t.path());
+    let before = snapshot(t.path());
+    let files = tempfile::tempdir().unwrap();
+    let zip = |version: &str| {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let info = format!(r#"{{"Id":"BarMod","DisplayName":"Bar Mod","Version":"{version}","AssemblyName":"BarMod.dll"}}"#);
+        for (n, c) in [("BarMod/Info.json", info.as_str()), ("BarMod/BarMod.dll", version), ("readme.txt", "hi")] {
+            w.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(c.as_bytes()).unwrap();
+        }
+        let p = files.path().join(format!("BarMod-{version}.zip"));
+        fs::write(&p, w.finish().unwrap().into_inner()).unwrap();
+        p
+    };
+    // A UMM mod: named by its Info.json, in Mods/<folder>.
+    let (name, o) = ops::install_file(&g, &zip("1.0.0")).unwrap();
+    assert_eq!(name, "Bar Mod 1.0.0");
+    assert!(matches!(o, Outcome::Done(_)));
+    assert_eq!(fs::read_to_string(t.path().join("Mods/BarMod/BarMod.dll")).unwrap(), "1.0.0");
+    // A MelonLoader DLL: its own folder, named by the file.
+    fs::write(files.path().join("Baz.dll"), "MZ baz").unwrap();
+    ops::install_file(&g, &files.path().join("Baz.dll")).unwrap();
+    assert!(t.path().join("Mods/Baz/Baz.dll").is_file());
+    let st = state::load(t.path()).unwrap();
+    let bar = st.find("barmod").unwrap();
+    assert_eq!((bar.provider.as_str(), bar.version.as_str()), (ops::LOCAL, "1.0.0"));
+    // The same mod again, newer: an update, not a second copy.
+    ops::install_file(&g, &zip("1.1.0")).unwrap();
+    let st = state::load(t.path()).unwrap();
+    assert_eq!(st.mods.iter().filter(|m| m.slug == "barmod").count(), 1);
+    assert_eq!(fs::read_to_string(t.path().join("Mods/BarMod/BarMod.dll")).unwrap(), "1.1.0");
+    // Revert takes all three back.
+    let first = journal::history(t.path()).into_iter().find(|x| x.kind == "install").unwrap().id;
+    journal::revert(t.path(), &first).unwrap();
+    assert_eq!(snapshot(t.path()), before);
+}

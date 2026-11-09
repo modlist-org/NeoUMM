@@ -48,6 +48,7 @@ enum Cmd {
         #[arg(long)]
         provider: Option<String>,
     },
+    /// Install a mod: a slug from a provider, or a zip or DLL file on this computer (a manual install).
     Install {
         slug: String,
         #[arg(long)]
@@ -328,6 +329,13 @@ fn main() -> Result<()> {
         }
         Cmd::Install { slug, provider: pid, beta } => {
             let g = game(&cli, &s)?;
+            // A file on this computer: a manual install.
+            let file = std::path::Path::new(slug);
+            if file.is_file() {
+                let (name, o) = ops::install_file(&g, file)?;
+                println!("{name}: {}", show(&o));
+                return Ok(());
+            }
             let p = provider_for(&s, m.id(), pid.as_deref(), slug)?;
             if !p.verified {
                 println!("{} {}", p.name, t("은(는) 검증되지 않은 출처입니다: 파일 해시는 기록되지만 아무도 검토하지 않았습니다.", "is an unverified source: the file is hash-recorded but nobody reviewed it."));

@@ -54,23 +54,8 @@ pub fn stage(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool) -> R
         bail!("{slug}: the download's sha256 {sha256} is not the {expected} the provider lists");
     }
     let file_name = final_url.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or(slug).to_string();
-    let mut ex = crate::archive::extract(&bytes, &file_name, &data_prefix(g))?;
-    if ex.loader == "melonloader" {
-        // Its own folder in Mods/, unless a UMM mod has that name (a mod with both builds): then a separate one.
-        let mut folder = crate::archive::folder_name(&m.name, &m.slug);
-        if layout::is_umm_folder(&join(&g.root, &format!("Mods/{folder}"))) {
-            folder = format!("{folder} (MelonLoader)");
-        }
-        crate::archive::into_folder(&mut ex.files, &folder);
-    }
-    if ex.files.iter().any(|(f, _)| f.starts_with(crate::DATA_DIR) || f.starts_with("UnityModManager/")) {
-        bail!("{slug}: the archive writes into the loader's own folders");
-    }
-    let id = format!("{}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis(), m.slug);
-    let dir = staging(&g.root).join(&id);
-    for (rel, data) in &ex.files {
-        fsx::atomic_write(&join(&dir, rel), data)?;
-    }
+    let ex = crate::archive::extract(&bytes, &file_name, &data_prefix(g))?;
+    let (id, ex) = unpack(g, ex, &m.name, &m.slug)?;
     let record = Installed {
         slug: m.slug.clone(),
         name: m.name.clone(),
@@ -85,6 +70,82 @@ pub fn stage(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool) -> R
         beta: d.beta,
     };
     Ok((record, id, d.deps))
+}
+
+/// Puts an extracted mod into `NeoUMM/staging/<id>`, laid out as it goes into the game folder. Nothing in the game
+/// folder changes yet.
+fn unpack(g: &GameInstall, mut ex: crate::archive::Extracted, name: &str, slug: &str) -> Result<(String, crate::archive::Extracted)> {
+    if ex.loader == "melonloader" {
+        // Its own folder in Mods/, unless a UMM mod has that name (a mod with both builds): then a separate one.
+        let mut folder = crate::archive::folder_name(name, slug);
+        if layout::is_umm_folder(&join(&g.root, &format!("Mods/{folder}"))) {
+            folder = format!("{folder} (MelonLoader)");
+        }
+        crate::archive::into_folder(&mut ex.files, &folder);
+    }
+    if ex.files.iter().any(|(f, _)| f.starts_with(crate::DATA_DIR) || f.starts_with("UnityModManager/")) {
+        bail!("{slug}: the archive writes into the loader's own folders");
+    }
+    let id = format!("{}-{slug}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis());
+    let dir = staging(&g.root).join(&id);
+    for (rel, data) in &ex.files {
+        fsx::atomic_write(&join(&dir, rel), data)?;
+    }
+    Ok((id, ex))
+}
+
+/// Where a mod installed from a file on this computer comes from (`Installed::provider`).
+pub const LOCAL: &str = "local";
+
+/// Installs a mod from a file on this computer (a zip or a DLL), laid out as a download would be. A UMM mod is named
+/// by its `Info.json`; a MelonLoader mod by the file. The same mod already installed is replaced, as an update.
+pub fn install_file(g: &GameInstall, path: &Path) -> Result<(String, Outcome)> {
+    let (record, staged) = stage_file(g, path)?;
+    let what = format!("{} {}", record.name, record.version).trim_end().to_string();
+    let outcome = if g.running() {
+        pending::push(&g.root, Op::Install { staged, record })?;
+        Outcome::Pending
+    } else {
+        apply_install(&g.root, &staged, record)?
+    };
+    Ok((what, outcome))
+}
+
+/// [`install_file`]'s first half: the file unpacked into `NeoUMM/staging/<id>`, and its record.
+pub fn stage_file(g: &GameInstall, path: &Path) -> Result<(Installed, String)> {
+    let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ex = crate::archive::extract(&bytes, &file_name, &data_prefix(g))?;
+    let stem = file_name.split('.').next().unwrap_or(&file_name).to_string();
+    // A UMM mod's Info.json (the first one): Id, DisplayName, Version.
+    let info = (ex.loader == "umm")
+        .then(|| ex.files.iter().find(|(f, _)| f.matches('/').count() == 2 && f.to_ascii_lowercase().ends_with("/info.json")))
+        .flatten()
+        .and_then(|(_, d)| serde_json::from_slice::<serde_json::Value>(fsx::strip_bom(d)).ok());
+    let field = |k: &str| info.as_ref().and_then(|v| v[k].as_str()).map(str::to_string).filter(|s| !s.is_empty());
+    let name = field("DisplayName").or(field("Id")).unwrap_or(stem.clone());
+    let slug: String = field("Id")
+        .unwrap_or(stem)
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
+        .collect();
+    let slug = if slug.trim_matches(['-', '.']).is_empty() { "mod".to_string() } else { slug };
+    let (staged, ex) = unpack(g, ex, &name, &slug)?;
+    let record = Installed {
+        slug,
+        name,
+        version: field("Version").unwrap_or_default(),
+        provider: LOCAL.into(),
+        source_url: file_name,
+        sha256: crate::hash::sha256_bytes(&bytes),
+        loader: ex.loader,
+        files: ex.files.into_iter().map(|(f, _)| f).collect(),
+        installed: fsx::now_iso(),
+        unverified: false,
+        beta: false,
+    };
+    Ok((record, staged))
 }
 
 /// `__gamename__` in archives: the name in front of `_Data`.

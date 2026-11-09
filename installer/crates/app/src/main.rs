@@ -193,6 +193,21 @@ impl App {
         self.job(label, move || Msg::Done(f(&g).map_err(|e| format!("{e:#}"))));
     }
 
+    /// Installs mods from files on this computer (zip or DLL), one after another.
+    fn install_files(&mut self, paths: Vec<std::path::PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.change(t("직접 설치 중", "Installing"), move |g| {
+            let mut done = Vec::new();
+            for p in &paths {
+                let (name, o) = ops::install_file(g, p)?;
+                done.push(format!("{name}: {}", outcome(o)));
+            }
+            Ok(done.join(", "))
+        });
+    }
+
     fn providers(&self) -> Vec<ProviderConfig> {
         modules::providers(&self.settings, Adofai.id())
     }
@@ -602,7 +617,12 @@ fn page(s: &App, k: &Kit) -> El {
         Some(w) => wizard(s, k, w),
         None => shell(s, k),
     };
-    rune_kit::root(col().key("page").w_full().h_full().fill(k.c.page).child(body), Vec::new())
+    let mut root = col().key("page").w_full().h_full().fill(k.c.page).child(body);
+    // A zip or DLL dropped on the window installs, as "Install from file" does.
+    if s.wizard.is_none() && s.scan.is_some() {
+        root = root.on_drop_files(|s: &mut App, files: &[std::path::PathBuf], _: &mut Tx| s.install_files(files.to_vec())).accepts_extensions(&["zip", "dll"]);
+    }
+    rune_kit::root(root, Vec::new())
 }
 
 fn status_bar(s: &App, k: &Kit) -> El {
@@ -686,7 +706,22 @@ fn mods_screen(s: &App, k: &Kit) -> El {
     if !s.search.text.is_empty() {
         toolbar = toolbar.child(Button::new(t("지우기", "Clear")).icon(&icons::CLOSE).variant(ButtonVariant::GhostMuted).on_press(|s: &mut App| s.search = Default::default()).build(k));
     }
-    toolbar = toolbar.child(spacer()).child(muted(k, format!("{} {}", x.mods.len(), t("개 모드", "mods"))));
+    toolbar = toolbar
+        .child(spacer())
+        .child(
+            Button::new(t("직접 설치", "Install from file"))
+                .icon(&icons::MANUAL)
+                .on_press_tx(|_: &mut App, tx: &mut Tx| {
+                    let options = rune::FileDialogOptions { title: t("설치할 모드 파일 (zip, dll)", "Mod file to install (zip, dll)").into(), ..Default::default() }.filter(t("모드", "Mod"), &["zip", "dll"]);
+                    tx.open_file(options, |s: &mut App, r, _| {
+                        if let Ok(Some(p)) = r {
+                            s.install_files(vec![p]);
+                        }
+                    });
+                })
+                .build(k),
+        )
+        .child(muted(k, format!("{} {}", x.mods.len(), t("개 모드", "mods"))));
     if failed_n > 0 {
         toolbar = toolbar.child(row().gap(6.0).center_y().child(rune::icon(&icons::ERROR, 14.0).color(theme::danger())).child(text(format!("{failed_n} {}", t("개 실패", "failed"))).font(k.ty.small).color(theme::danger())));
     }
@@ -760,7 +795,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                 .child(text(m.name.clone()).font(k.ty.ui_medium).color(if on { theme::text_strong() } else { theme::text2() }))
                 .child(muted(k, version));
             if let Some(i) = managed {
-                r = r.child(Badge::new(i.provider.clone()).build(k));
+                r = r.child(Badge::new(if i.provider == ops::LOCAL { t("직접 설치", "manual").to_string() } else { i.provider.clone() }).build(k));
                 if i.unverified {
                     r = r.child(tag(k, t("검증되지 않은 출처", "Unverified source"), "warning"));
                 }
