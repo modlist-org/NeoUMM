@@ -28,15 +28,9 @@ namespace UnityModManagerNet
 
         private static void CheckModUpdates()
         {
+            // No ping to 8.8.8.8 first: it held the main thread up to 2 s, on every launch where ICMP is blocked. The downloads
+            // run in the background and fail on their own when offline; a check counts once one of them succeeds.
             Logger.Log("Checking updates.");
-
-            if (!HasNetworkConnection())
-            {
-                Logger.Log("No network connection or firewall blocked.");
-                return;
-            }
-
-            Params.LastUpdateCheck = DateTime.Now; 
 
             var urls = new HashSet<string>();
             var nexusUrls = new HashSet<string>();
@@ -227,6 +221,7 @@ namespace UnityModManagerNet
                 Logger.Log(string.Format("Error downloading '{0}'.", url));
                 yield break;
             }
+            Params.LastUpdateCheck = DateTime.Now;
             handler(www.downloadHandler.text, orgUrl);
         }
 
@@ -241,7 +236,7 @@ namespace UnityModManagerNet
                 Logger.Log(string.Format("Error downloading '{0}'.", url));
                 yield break;
             }
-
+            Params.LastUpdateCheck = DateTime.Now;
             handler(www.text, url);
         }
     }
