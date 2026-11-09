@@ -65,6 +65,8 @@ struct Scan {
     report: Option<LoadReport>,
     history: Vec<Transaction>,
     pending: usize,
+    /// Whether the game was running when the folder was read.
+    running: bool,
 }
 
 struct App {
@@ -93,6 +95,8 @@ struct App {
     installed_modules: Vec<Module>,
     available_modules: Vec<IndexEntry>,
     running: bool,
+    /// Queued changes were applied once with the game closed (a failure isn't retried until it runs again).
+    pending_tried: bool,
     busy: Vec<String>,
     notice: Option<(String, bool)>,
     search: TextEdit,
@@ -136,6 +140,7 @@ fn init() -> App {
         installed_modules: Vec::new(),
         available_modules: Vec::new(),
         running: false,
+        pending_tried: false,
         busy: Vec::new(),
         notice: None,
         search: TextEdit::new(""),
@@ -180,6 +185,7 @@ impl App {
                 report: Adofai.load_report(&g),
                 history: journal::history(&g.root),
                 pending: pending::load(&g.root).ops.len(),
+                running: g.running(),
                 game: g,
                 setup,
                 plan,
@@ -314,6 +320,9 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
             Msg::Running(r) => {
                 let closed = s.running && !r;
                 s.running = r;
+                if r {
+                    s.pending_tried = false;
+                }
                 if closed && s.scan.as_ref().is_some_and(|x| x.pending > 0) {
                     s.change(t("대기 중인 변경 반영", "Applying queued changes"), |g| {
                         ops::apply_pending(g, &|| Adofai.bootstrap(g)).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
@@ -343,7 +352,15 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 if foreign && s.wizard.is_none() && s.migrated.is_none() {
                     s.wizard = Some(Wizard::Preview);
                 }
+                let queued = x.pending > 0 && !x.running;
                 s.scan = Some(*x);
+                // Changes queued while the game ran, and it isn't running now (it closed while the app was shut).
+                if queued && !s.running && !s.pending_tried {
+                    s.pending_tried = true;
+                    s.change(t("대기 중인 변경 반영", "Applying queued changes"), |g| {
+                        ops::apply_pending(g, &|| Adofai.bootstrap(g)).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
+                    });
+                }
             }
             Msg::Remote(v, e, more, pages) => {
                 s.busy.pop();
@@ -1308,6 +1325,7 @@ fn demo_scan() -> Scan {
         report: Some(LoadReport { loaded: 3, total: 4, failed: vec!["TUFReplay".into()] }),
         history: vec![tx("1-migrate", "migrate", "Move the existing mod setup to NeoUMM", TxStatus::Committed), tx("2-install", "install", "Install TUFReplay 1.2.2", TxStatus::Committed)],
         pending: 0,
+        running: false,
         game,
     }
 }

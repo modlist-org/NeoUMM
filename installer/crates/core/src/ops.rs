@@ -123,7 +123,7 @@ pub fn stage_file(g: &GameInstall, path: &Path) -> Result<(Installed, String)> {
         .flatten()
         .and_then(|(_, d)| serde_json::from_slice::<serde_json::Value>(fsx::strip_bom(d)).ok());
     let field = |k: &str| info.as_ref().and_then(|v| v[k].as_str()).map(str::to_string).filter(|s| !s.is_empty());
-    let name = field("DisplayName").or(field("Id")).unwrap_or(stem.clone());
+    let name = field("DisplayName").map(|n| layout::plain(&n)).filter(|n| !n.is_empty()).or(field("Id")).unwrap_or(stem.clone());
     let slug: String = field("Id")
         .unwrap_or(stem)
         .to_lowercase()

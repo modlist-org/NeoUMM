@@ -79,7 +79,7 @@ pub fn scan(root: &Path) -> Vec<FoundMod> {
             out.push(FoundMod {
                 key: format!("{base}/{name}"),
                 kind: ModKind::Umm,
-                name: parsed.as_ref().and_then(|i| i.display_name.clone()).unwrap_or_else(|| id.clone()),
+                name: parsed.as_ref().and_then(|i| i.display_name.as_deref()).map(plain).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone()),
                 version: parsed.and_then(|i| i.version).unwrap_or_default(),
                 id,
                 enabled,
@@ -201,8 +201,33 @@ pub fn duplicates(mods: &[FoundMod]) -> Vec<Vec<String>> {
     groups.into_values().filter(|g| g.len() > 1).collect()
 }
 
+/// A mod name without Unity's rich text tags (`<b>`, `<color=#f00>`, `</size>`), which the game draws as styling.
+pub fn plain(name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let tag = &rest[i + 1..];
+        match tag.find('>') {
+            Some(j) if j > 0 && !tag[..j].contains(['<', ' ']) => rest = &tag[j + 1..],
+            _ => {
+                out.push('<');
+                rest = tag;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rich_text_tags_go() {
+        assert_eq!(super::plain("<b><u>KR</u></b>EINCARNA†ION!! <color=#ff0>Idol</color>"), "KREINCARNA†ION!! Idol");
+        assert_eq!(super::plain("a < b > c"), "a < b > c");
+    }
+
     use super::*;
 
     #[test]
