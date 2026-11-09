@@ -97,6 +97,8 @@ struct App {
     running: bool,
     /// Queued changes were applied once with the game closed (a failure isn't retried until it runs again).
     pending_tried: bool,
+    /// The failed mods of the last run whose notice was dismissed.
+    failed_dismissed: Vec<String>,
     busy: Vec<String>,
     notice: Option<(String, bool)>,
     search: TextEdit,
@@ -141,6 +143,7 @@ fn init() -> App {
         available_modules: Vec::new(),
         running: false,
         pending_tried: false,
+        failed_dismissed: Vec::new(),
         busy: Vec::new(),
         notice: None,
         search: TextEdit::new(""),
@@ -758,30 +761,45 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                 .child(text(opt).font(k.ty.mono).color(k.c.text_strong).selectable(true)),
         );
     }
-    if let Some(r) = x.report.as_ref().filter(|r| !r.failed.is_empty()) {
-        let migrate = x.history.iter().rev().find(|t| t.kind == "migrate" && t.status == TxStatus::Committed).map(|t| t.id.clone());
-        let mut c = card(k, "failed").child(
+    // Mods that didn't load last run and are still on: each can be turned off here.
+    let failed: Vec<&FoundMod> = x
+        .report
+        .iter()
+        .flat_map(|r| &r.failed)
+        .filter_map(|f| x.mods.iter().find(|m| m.enabled && (m.id.eq_ignore_ascii_case(f) || m.name.eq_ignore_ascii_case(f))))
+        .collect();
+    if let Some(r) = x.report.as_ref().filter(|r| !failed.is_empty() && r.failed != s.failed_dismissed) {
+        let c = card(k, "failed").child(
             row()
                 .gap(8.0)
                 .center_y()
                 .child(tag(k, format!("{}/{} {}", r.loaded, r.total, t("로드됨", "loaded")), "danger"))
                 .child(label(k, format!("{}: {}", t("지난 실행에서 로드되지 않은 모드", "Didn't load last time"), r.failed.join(", ")))),
         );
-        if let Some(id) = migrate {
-            c = c.child(
-                row().gap(8.0).center_y().child(muted(k, t("NeoUMM 이전 전 상태로 되돌릴 수 있습니다.", "You can go back to the setup before NeoUMM."))).child(
-                    Button::new(t("이전 되돌리기", "Revert migration")).icon(&icons::REVERT)
-                        .variant(ButtonVariant::Warning)
-                        .control_size(ControlSize::Small)
-                        .on_press(move |s: &mut App| {
-                            let id = id.clone();
-                            s.change(t("되돌리는 중", "Reverting"), move |g| journal::revert(&g.root, &id).map(|v| format!("{} {}", v.len(), t("개 변경을 되돌렸습니다", "change(s) reverted"))));
-                        })
-                        .build(k),
-                ),
+        let mut buttons = row().gap(8.0).center_y().child(muted(k, t("다음 실행에서 빼려면 끄세요.", "Turn it off to leave it out next time.")));
+        for m in failed {
+            let key = m.key.clone();
+            buttons = buttons.child(
+                Button::new(format!("{} {}", m.name, t("끄기", "off")))
+                    .variant(ButtonVariant::Warning)
+                    .control_size(ControlSize::Small)
+                    .on_press(move |s: &mut App| {
+                        let key = key.clone();
+                        s.change(t("켜기/끄기", "Toggle"), move |g| ops::set_enabled(g, &key, false).map(outcome));
+                    })
+                    .build(k),
             );
         }
-        out = out.child(c);
+        let dismissed = r.failed.clone();
+        buttons = buttons.child(
+            Button::new(t("무시", "Dismiss"))
+                .icon(&icons::CLOSE)
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.failed_dismissed = dismissed.clone())
+                .build(k),
+        );
+        out = out.child(c.child(buttons));
     }
 
     let q = s.search.text.to_lowercase();
