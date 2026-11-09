@@ -149,6 +149,10 @@ namespace UnityModManagerNet
             /// Folder with MelonLoader's Mods, Plugins, UserLibs and UserData, relative to the game folder. Default: the game folder.
             /// </summary>
             public string MelonBaseDirectory;
+            /// <summary>
+            /// BepInEx folder (with plugins and config), relative to the game folder. Default: BepInEx.
+            /// </summary>
+            public string BepInExDirectory;
 
             static readonly string filepath = Path.Combine(Path.GetDirectoryName(typeof(GameInfo).Assembly.Location), "Config.xml");
 

@@ -228,6 +228,13 @@ namespace UnityModManagerNet
                     return assembly;
                 filename = "MelonLoader.dll";
             }
+            else if (args.Name.StartsWith("BepInEx,"))
+            {
+                assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "BepInEx");
+                if (assembly != null)
+                    return assembly;
+                filename = "BepInEx.dll";
+            }
             else if (args.Name.StartsWith("0Harmony12"))
             {
                 filename = "0Harmony12.dll";
@@ -314,6 +321,8 @@ namespace UnityModManagerNet
             }
 
             Melons.StartMods();
+
+            BepInExPlugins.Start();
 
             //ApplySkins();
 

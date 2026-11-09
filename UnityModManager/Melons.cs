@@ -68,7 +68,7 @@ namespace UnityModManagerNet
             [MethodImpl(MethodImplOptions.NoInlining)]
             static void StartModsCore() => MelonLoader.Host.StartMods();
 
-            static void Log(int kind, string section, string text)
+            internal static void Log(int kind, string section, string text)
             {
                 var prefix = $"[{section ?? "MelonLoader"}] ";
                 if (kind == 0)
