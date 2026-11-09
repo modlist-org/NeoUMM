@@ -228,7 +228,8 @@ namespace UnityModManagerNet
 
                 hint = Inline(Label(small, cText3), line);
                 detail = Label(small, cText2);
-                detail.margin = Pad(0, 0, 0, 2);
+                // Same left margin as modName, so a mod's detail line starts under its name.
+                detail.margin = Pad(4, 0, 0, 2);
                 muted = Label(small, cText3);
                 inlineMuted = Inline(Label(small, cText3), line);
                 inlineWarn = Inline(Label(small, cWarn), line);

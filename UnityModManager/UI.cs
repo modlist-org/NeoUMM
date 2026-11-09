@@ -304,6 +304,24 @@ namespace UnityModManagerNet
             public int tabId = 0;
             public string[] tabs = { "Mods", "Logs", "Settings" };
 
+            /// <summary>A MelonLoader melon or BepInEx plugin, listed read-only in the Mods tab.</summary>
+            internal sealed class ExternalMod
+            {
+                public readonly string Loader, Name, Version, Detail, Problem;
+
+                public ExternalMod(string loader, string name, string version, string detail, string problem)
+                {
+                    Loader = loader;
+                    Name = name;
+                    Version = version;
+                    Detail = detail;
+                    Problem = problem;
+                }
+            }
+
+            // Filled once at startup, grouped by loader.
+            internal static readonly List<ExternalMod> externalMods = new List<ExternalMod>();
+
             private Vector2[] mScrollPosition = new Vector2[0];
             private Vector2 mScrollPositionMax = new Vector2();
 
@@ -539,8 +557,9 @@ namespace UnityModManagerNet
                 if (mModFilter.Length > 0 && GUILayout.Button("Clear", link, GUILayout.ExpandWidth(false)))
                     mModFilter = "";
                 GUILayout.FlexibleSpace();
-                var failed = mods.Count(x => x.ErrorOnLoading);
-                GUILayout.Label((mods.Count == 1 ? "1 mod" : $"{mods.Count} mods") + (failed > 0 ? $"    <color={Html(cDanger)}>{failed} failed to load</color>" : ""), inlineMuted, GUILayout.ExpandWidth(false));
+                var failed = mods.Count(x => x.ErrorOnLoading) + externalMods.Count(x => x.Problem != null);
+                var total = mods.Count + externalMods.Count;
+                GUILayout.Label((total == 1 ? "1 mod" : $"{total} mods") + (failed > 0 ? $"    <color={Html(cDanger)}>{failed} failed to load</color>" : ""), inlineMuted, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
                 GUILayout.Space(Scale(6));
 
@@ -556,9 +575,23 @@ namespace UnityModManagerNet
                         continue;
                     if (shown++ > 0)
                         GUILayout.Box(GUIContent.none, divider);
+                    else if (externalMods.Count > 0)
+                        GUILayout.Label("UnityModManager", section);
                     DrawMod(i, mods[i], name, open == i, ref next);
                 }
-                if (mods.Count == 0)
+                string loader = null;
+                foreach (var mod in externalMods)
+                {
+                    if (mModFilter.Length > 0 && mod.Name.IndexOf(mModFilter, StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+                    shown++;
+                    if (mod.Loader != loader)
+                        GUILayout.Label(loader = mod.Loader, section);
+                    else
+                        GUILayout.Box(GUIContent.none, divider);
+                    DrawExternalMod(mod);
+                }
+                if (total == 0)
                     GUILayout.Label("No mods yet. Mods go in " + modsPath, muted);
                 else if (shown == 0)
                     GUILayout.Label($"No mods match \u201c{mModFilter}\u201d", muted);
@@ -646,6 +679,25 @@ namespace UnityModManagerNet
                     GUILayout.Label("Turn the mod on to see its options.", muted);
                 }
                 GUILayout.EndVertical();
+                GUILayout.EndHorizontal();
+            }
+
+            // Same row as a UMM mod, without the switch and options: MelonLoader and BepInEx have no way to turn one off.
+            private void DrawExternalMod(ExternalMod mod)
+            {
+                GUILayout.BeginHorizontal(row);
+                // The switch's own slot, margins included, so the name lines up with UMM mods.
+                if (!forbidDisableMods)
+                    GUILayoutUtility.GetRect(GUIContent.none, toggleSwitch);
+                GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(mod.Name, mod.Problem == null ? modName : modNameOff, GUILayout.ExpandWidth(false));
+                GUILayout.Label(mod.Version, inlineMuted, GUILayout.ExpandWidth(false));
+                GUILayout.EndHorizontal();
+                GUILayout.Label(mod.Problem == null ? mod.Detail : $"<color={Html(cDanger)}>{mod.Problem}</color>", detail);
+                GUILayout.EndVertical();
+                if (mod.Problem != null)
+                    GUILayout.Label("Failed to load", inlineDanger, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
             }
 

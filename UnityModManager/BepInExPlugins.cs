@@ -32,6 +32,7 @@ namespace UnityModManagerNet
                         return;
                     }
                     Start(root, gameRoot, Path.Combine(Application.dataPath, "Managed"));
+                    ListPlugins();
                 }
                 catch (Exception e)
                 {
@@ -41,6 +42,15 @@ namespace UnityModManagerNet
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             static void Start(string root, string gameRoot, string managed) => BepInEx.Bootstrap.Host.Start(root, gameRoot, managed, (kind, section, text) => Melons.Log(kind, section ?? "BepInEx", text));
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static void ListPlugins()
+            {
+                foreach (var info in BepInEx.Bootstrap.Chainloader.PluginInfos.Values)
+                    UI.externalMods.Add(new UI.ExternalMod("BepInEx", info.Metadata.Name, info.Metadata.Version.ToString(), info.Metadata.GUID, null));
+                foreach (var failed in BepInEx.Bootstrap.Chainloader.Failed)
+                    UI.externalMods.Add(new UI.ExternalMod("BepInEx", failed.Key.Metadata.Name, failed.Key.Metadata.Version.ToString(), failed.Key.Metadata.GUID, failed.Value));
+            }
         }
     }
 }

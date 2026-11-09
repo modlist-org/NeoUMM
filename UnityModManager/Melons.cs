@@ -51,6 +51,7 @@ namespace UnityModManagerNet
                 try
                 {
                     StartModsCore();
+                    ListMelons();
                 }
                 catch (Exception e)
                 {
@@ -67,6 +68,17 @@ namespace UnityModManagerNet
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             static void StartModsCore() => MelonLoader.Host.StartMods();
+
+            // shortcut: lists only melons that registered; ones that failed are in the log only.
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static void ListMelons()
+            {
+                foreach (var melon in MelonLoader.MelonBase.RegisteredMelons)
+                {
+                    var kind = melon is MelonLoader.MelonPlugin ? "Plugin" : "Mod";
+                    UI.externalMods.Add(new UI.ExternalMod("MelonLoader", melon.Info.Name, melon.Info.Version, string.IsNullOrEmpty(melon.Info.Author) ? kind : $"{kind} by {melon.Info.Author}", null));
+                }
+            }
 
             internal static void Log(int kind, string section, string text)
             {
