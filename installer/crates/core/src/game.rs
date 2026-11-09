@@ -55,12 +55,44 @@ pub struct GameInstall {
 
 impl GameInstall {
     pub fn running(&self) -> bool {
-        use sysinfo::{ProcessRefreshKind, RefreshKind, System};
-        let sys = System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
         // Linux cuts process names to 15 bytes (`ADanceOfFireAnd`).
         let same = |p: &str, n: &str| p.eq_ignore_ascii_case(n) || (p.len() == 15 && n.len() > 15 && n.as_bytes()[..15].eq_ignore_ascii_case(p.as_bytes()));
-        sys.processes().values().any(|p| self.processes.iter().any(|n| same(p.name(), n)))
+        process_names().iter().any(|p| self.processes.iter().any(|n| same(p, n)))
     }
+}
+
+/// The names of the running processes (`A Dance of Fire and Ice.exe` on Windows).
+#[cfg(not(windows))]
+pub fn process_names() -> Vec<String> {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    let sys = System::new_with_specifics(RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()));
+    sys.processes().values().map(|p| p.name().to_string_lossy().into_owned()).collect()
+}
+
+/// The names of the running processes (`A Dance of Fire and Ice.exe` on Windows). ToolHelp, not sysinfo: sysinfo
+/// pulls in winapi, whose import libraries zig can't link.
+#[cfg(windows)]
+pub fn process_names() -> Vec<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    let mut out = Vec::new();
+    // SAFETY: a snapshot handle is checked, used with a correctly sized entry, and closed.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return out;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(snap, &mut e) != 0;
+        while ok {
+            let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            out.push(String::from_utf16_lossy(&e.szExeFile[..len]));
+            ok = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+    }
+    out
 }
 
 /// The loader files to place in the game folder, and the Steam launch option they need (if any).

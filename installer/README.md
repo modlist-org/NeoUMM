@@ -15,11 +15,11 @@ cargo test                         # core, migration fixtures, UI scenes
 ```
 On Linux, rune needs `libxkbcommon` and `libwayland` at build time.
 
-Windows from Linux: `ring` needs a C compiler for the target; zig works.
+Windows from Linux, with [zig](https://ziglang.org) and `cargo install cargo-zigbuild` (zig compiles ring's C and links):
 ```sh
-CC_x86_64_pc_windows_gnu=$PWD/scripts/zig-cc-windows.sh AR_x86_64_pc_windows_gnu="zig ar" \
-  cargo check --target x86_64-pc-windows-gnu -p neoumm-cli -p neoumm-app
+cargo zigbuild --release --target x86_64-pc-windows-gnu -p neoumm-cli -p neoumm-app
 ```
+The Windows build doesn't use sysinfo (its winapi import libraries don't link with zig); it lists processes with ToolHelp.
 
 ### How changes are kept safe
 - Each change to a game folder is a transaction under `<game>/NeoUMM/journal/`. The installer writes each step down before it makes it.

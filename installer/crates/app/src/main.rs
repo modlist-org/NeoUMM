@@ -15,17 +15,13 @@ use neoumm_core::settings::Settings;
 use neoumm_core::{journal, layout, modules, ops, pending, provider, settings, state};
 use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker, col, el, row, text};
 use rune_kit::{Badge, Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Switch, TextInput};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-static KO: AtomicBool = AtomicBool::new(true);
+/// Korean or English, by the language setting; the same switch the game module's migration text follows.
+use neoumm_core::i18n::{self, t};
 
-/// Korean or English, by the language setting.
-fn t(ko: &'static str, en: &'static str) -> &'static str {
-    if KO.load(Ordering::Relaxed) { ko } else { en }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
@@ -102,7 +98,7 @@ fn init() -> App {
     let (tx, rx) = channel();
     let settings = settings::load();
     let lang = if settings.locale.is_empty() { std::env::var("LANG").unwrap_or_default() } else { settings.locale.clone() };
-    KO.store(lang.starts_with("ko") || lang.is_empty(), Ordering::Relaxed);
+    i18n::set_korean(lang.starts_with("ko") || lang.is_empty());
     let demo = std::env::args().any(|a| a == "--snap" || a == "--script");
     App {
         tx,
@@ -261,7 +257,7 @@ fn setup(s: &mut App, waker: Waker) {
         if s.settings.locale.is_empty()
             && let Some(l) = m.locale
         {
-            KO.store(l.starts_with("ko"), Ordering::Relaxed);
+            i18n::set_korean(l.starts_with("ko"));
         }
     }
     match s.settings.games.get(Adofai.id()).and_then(|p| Adofai.open(p.into()).ok()) {
@@ -940,9 +936,9 @@ fn settings_screen(s: &App, k: &Kit) -> El {
         out = out.child(lc);
     }
     // Language
-    let ko = KO.load(Ordering::Relaxed);
+    let ko = i18n::korean();
     out.child(card(k, "lang").child(heading(k, t("언어", "Language"))).child(SegmentedControl::new(&["한국어", "English"], Some(usize::from(!ko))).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
-        KO.store(i == 0, Ordering::Relaxed);
+        i18n::set_korean(i == 0);
         s.settings.locale = if i == 0 { "ko".into() } else { "en".into() };
         s.save_settings();
     }).build(k)))
@@ -1175,7 +1171,7 @@ fn demo_remote() -> Vec<RemoteMod> {
 }
 
 fn scene(s: &mut App, screen: Screen) {
-    KO.store(true, Ordering::Relaxed);
+    i18n::set_korean(true);
     s.scan = Some(demo_scan());
     s.screen = screen;
     s.remote = demo_remote();
@@ -1185,18 +1181,18 @@ fn scene(s: &mut App, screen: Screen) {
 
 const SCENES: &[(&str, fn(&mut App))] = &[
     ("wizard", |s| {
-        KO.store(true, Ordering::Relaxed);
+        i18n::set_korean(true);
         s.games = vec![demo_scan().game];
         s.wizard = Some(Wizard::Detect);
     }),
     ("preview", |s| {
-        KO.store(true, Ordering::Relaxed);
+        i18n::set_korean(true);
         s.scan = Some(demo_scan());
         s.consent = true;
         s.wizard = Some(Wizard::Preview);
     }),
     ("done", |s| {
-        KO.store(true, Ordering::Relaxed);
+        i18n::set_korean(true);
         let mut x = demo_scan();
         x.setup.launch_option = None;
         s.scan = Some(x);
@@ -1208,7 +1204,7 @@ const SCENES: &[(&str, fn(&mut App))] = &[
     ("settings", |s| scene(s, Screen::Settings)),
     ("english", |s| {
         scene(s, Screen::Mods);
-        KO.store(false, Ordering::Relaxed);
+        i18n::set_korean(false);
     }),
 ];
 
@@ -1242,7 +1238,7 @@ mod tests {
                 s.demo = true;
                 setup(&mut s);
                 for ko in [true, false] {
-                    KO.store(ko, Ordering::Relaxed);
+                    i18n::set_korean(ko);
                     let _ = page(&s, kit(dark));
                 }
                 assert!(s.scan.is_some() || !s.games.is_empty(), "{name}");

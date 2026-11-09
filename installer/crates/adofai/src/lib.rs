@@ -5,6 +5,7 @@ use anyhow::{Result, bail};
 use neoumm_core::fsx::{self, join};
 use neoumm_core::game::*;
 use neoumm_core::layout::{self, ModKind};
+use neoumm_core::i18n::t;
 use neoumm_core::{hash, steam, version};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -219,20 +220,20 @@ impl GameModule for Adofai {
         };
 
         if g.runtime != Runtime::Mono {
-            blocked = Some("this build of the game is not Mono (IL2CPP is not supported)".into());
+            blocked = Some(t("이 게임 빌드는 Mono가 아닙니다 (IL2CPP는 지원하지 않습니다)", "this build of the game is not Mono (IL2CPP is not supported)").into());
         }
         // Proxy files that aren't NeoUMM's: another loader's, or left over from one.
         for f in ["winhttp.dll", "doorstop_config.ini", "DoorstopConfig.ini", "Doorstop.dll", "run.sh", "libdoorstop.so", "libdoorstop.dylib"] {
             let ours = neoumm_payload::file(f).map(hash::sha256_bytes);
             if exists(r, f) && hash::sha256_file(&join(r, f)).ok() != ours {
-                remove(f, "an older loader's start-up file; NeoUMM's own is put in its place", &mut steps);
+                remove(f, t("이전 로더의 시작 파일입니다. NeoUMM의 것으로 바뀝니다", "an older loader's start-up file; NeoUMM's own is put in its place"), &mut steps);
             }
         }
         if has("umm-doorstop") {
-            remove(&format!("{data}/Managed/UnityModManager"), "Unity Mod Manager, replaced by NeoUMM", &mut steps);
+            remove(&format!("{data}/Managed/UnityModManager"), t("Unity Mod Manager입니다. NeoUMM으로 바뀝니다", "Unity Mod Manager, replaced by NeoUMM"), &mut steps);
         }
         if exists(r, "UnityModManager") && !has("neoumm") {
-            remove("UnityModManager", "an old Unity Mod Manager folder", &mut steps);
+            remove("UnityModManager", t("예전 Unity Mod Manager 폴더입니다", "an old Unity Mod Manager folder"), &mut steps);
         }
         for dll in UMM_PATCHED {
             let target = format!("{data}/Managed/{dll}");
@@ -241,24 +242,26 @@ impl GameModule for Adofai {
             }
             let clean = BACKUP_SUFFIXES.iter().map(|x| format!("{target}{x}")).find(|b| exists(r, b) && !contains(&read(r, b), b"UnityModManager"));
             match clean {
-                Some(from) => steps.push(Step::Restore { from, to: target, why: "Unity Mod Manager patched this game file; its clean copy goes back".into() }),
+                Some(from) => steps.push(Step::Restore { from, to: target, why: t("Unity Mod Manager가 수정한 게임 파일이라 원본으로 되돌립니다", "Unity Mod Manager patched this game file; its clean copy goes back").into() }),
                 None => {
-                    blocked = Some(format!(
-                        "{target} was patched by Unity Mod Manager and no clean copy is left. Verify the game files in Steam (Properties → Installed Files → Verify integrity), then scan again."
-                    ))
+                    blocked = Some(if neoumm_core::i18n::korean() {
+                        format!("{target} 파일을 Unity Mod Manager가 수정했고 원본 백업이 없습니다. Steam에서 게임 속성 → 설치된 파일 → 무결성 검사(Verify integrity)를 한 뒤 다시 확인하세요.")
+                    } else {
+                        format!("{target} was patched by Unity Mod Manager and no clean copy is left. Verify the game files in Steam (Properties → Installed Files → Verify integrity), then scan again.")
+                    })
                 }
             }
         }
         if has("melonloader") {
             for f in ML_FILES {
-                remove(f, "MelonLoader; NeoUMM runs MelonLoader mods itself", &mut steps);
+                remove(f, t("MelonLoader입니다. NeoUMM이 MelonLoader 모드를 직접 실행합니다", "MelonLoader; NeoUMM runs MelonLoader mods itself"), &mut steps);
             }
         }
         // UMMBridge: NeoUMM runs UMM mods directly, and they live in Mods/.
         let mut moved = std::collections::BTreeMap::new();
         if has("ummbridge") {
             for f in ["Plugins/UMMBridge.dll", "Plugins/UMMBridge.dll.disabled", "Plugins/UMMBridge.deps.json", "Plugins/UMMBridge.pdb"] {
-                remove(f, "UMMBridge; NeoUMM runs UMM mods itself", &mut steps);
+                remove(f, t("UMMBridge입니다. NeoUMM이 UMM 모드를 직접 실행합니다", "UMMBridge; NeoUMM runs UMM mods itself"), &mut steps);
             }
             for name in fs_names(&r.join("UMMMods")) {
                 let from = format!("UMMMods/{name}");
@@ -266,10 +269,10 @@ impl GameModule for Adofai {
                 if exists(r, &to) {
                     to = format!("Mods/{name} (UMMMods)");
                 }
-                steps.push(Step::Move { from: from.clone(), to: to.clone(), why: "UMM mods live in Mods/ under NeoUMM".into() });
+                steps.push(Step::Move { from: from.clone(), to: to.clone(), why: t("NeoUMM에서 UMM 모드는 Mods/에 둡니다", "UMM mods live in Mods/ under NeoUMM").into() });
                 moved.insert(from, to);
             }
-            remove("UMMMods", "empty once its mods are in Mods/", &mut steps);
+            remove("UMMMods", t("모드를 Mods/로 옮기면 비는 폴더입니다", "empty once its mods are in Mods/"), &mut steps);
         }
         // NeoUMM loads MelonLoader mods only from their own folder in Mods/.
         let taken: Vec<String> = fs_names(&r.join("Mods")).into_iter().chain(moved.values().filter_map(|t| t.strip_prefix("Mods/").map(str::to_string))).collect();
@@ -280,12 +283,12 @@ impl GameModule for Adofai {
                 if dll.to_ascii_lowercase().ends_with(".dll") {
                     moved.insert(format!("Mods/{dll}"), format!("Mods/{folder}"));
                 }
-                steps.push(Step::Move { from: format!("Mods/{f}"), to, why: "NeoUMM loads MelonLoader mods from their own folder in Mods/".into() });
+                steps.push(Step::Move { from: format!("Mods/{f}"), to, why: t("NeoUMM은 MelonLoader 모드를 Mods/ 안의 자기 폴더에서 로드합니다", "NeoUMM loads MelonLoader mods from their own folder in Mods/").into() });
             }
         }
         if has("bepinex") {
             for f in ["BepInEx/core", ".doorstop_version", "doorstop_libs", "run_bepinex.sh", "changelog.txt"] {
-                remove(f, "BepInEx; NeoUMM loads BepInEx plugins itself", &mut steps);
+                remove(f, t("BepInEx입니다. NeoUMM이 BepInEx 플러그인을 직접 로드합니다", "BepInEx; NeoUMM loads BepInEx plugins itself"), &mut steps);
             }
         }
 
@@ -306,7 +309,7 @@ impl GameModule for Adofai {
             for m in g.iter().skip(1).filter(|m| m.enabled) {
                 let key = after(&m.key);
                 if !steps.iter().any(|s| matches!(s, Step::Disable { key: k, .. } if *k == key)) {
-                    steps.push(Step::Disable { key, why: format!("the same mod as {}, which is kept", after(&keep.key)) });
+                    steps.push(Step::Disable { key, why: if neoumm_core::i18n::korean() { format!("같은 모드가 여러 개라 하나만 켜 둡니다 (남기는 것: {})", after(&keep.key)) } else { format!("the same mod as {}, which is kept", after(&keep.key)) } });
                 }
             }
         }
@@ -315,7 +318,7 @@ impl GameModule for Adofai {
             && g.store == "steam"
             && !boot.launch_option_ok(s.launch_option.as_deref())
         {
-            warnings.push(format!("Set the Steam launch option of the game to: {opt}"));
+            warnings.push(format!("{} {opt}", t("Steam에서 게임 실행 옵션을 이렇게 설정하세요:", "Set the Steam launch option of the game to:")));
         }
         let mut kept: Vec<String> = ["Mods", "Plugins", "UserLibs", "UserData", "BepInEx/plugins", "BepInEx/config", "UnityModManager/Params.xml"]
             .iter()

@@ -475,10 +475,7 @@ mod tests {
         fs::write(root.join("Mods/B.dll"), "b").unwrap();
         let mut g = game(root);
         // This test process stands in for the running game.
-        g.processes = vec![sysinfo::get_current_pid().ok().and_then(|p| {
-            let s = sysinfo::System::new_all();
-            s.process(p).map(|p| p.name().to_string())
-        }).unwrap()];
+        g.processes = vec![std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()];
         assert_eq!(set_enabled(&g, "Mods/B.dll", false).unwrap(), Outcome::Pending);
         assert!(root.join("Mods/B.dll").is_file());
         assert!(apply_pending(&g, &|| unreachable!()).is_err());

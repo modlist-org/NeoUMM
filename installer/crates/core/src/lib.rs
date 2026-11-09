@@ -15,6 +15,7 @@ pub mod fsx;
 pub mod game;
 pub mod hash;
 pub mod journal;
+pub mod i18n;
 pub mod layout;
 pub mod modules;
 pub mod ops;
