@@ -19,7 +19,7 @@ use neoumm_core::settings::Settings;
 use neoumm_core::{journal, layout, modules, ops, pending, provider, settings, state};
 use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker, col, el, row, text};
 use rune_kit::ScrollBar as _;
-use rune_kit::{Badge, Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Switch, TextInput};
+use rune_kit::{Badge, Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextInput};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -405,6 +405,7 @@ mod theme {
     pub fn text3() -> Color { rgb(0x6F6F78) }
     pub fn accent() -> Color { rgb(0x7CD6A0) }
     pub fn accent_hover() -> Color { rgb(0x98E3B6) }
+    pub fn switch_hover() -> Color { rgb(0x4A4A52) }
     pub fn on_accent() -> Color { rgb(0x0D1511) }
     pub fn warn() -> Color { rgb(0xE8B65A) }
     pub fn danger() -> Color { rgb(0xEE6B62) }
@@ -507,6 +508,28 @@ fn tag(k: &Kit, s: impl Into<String>, role: &str) -> El {
 /// NeoUMM's panel: padding 14/12, radius 8, a 1px line.
 fn card(k: &Kit, key: impl Into<String>) -> El {
     col().key(key).w_full().px(14.0).py(12.0).gap(8.0).radius(8.0).fill(k.c.surface_raised).border(1.0, k.c.border_weak)
+}
+
+/// NeoUMM's switch (`Theme.cs` `Switch`): a 34×20 pill, the strong line colour off and the accent on (lighter under
+/// the pointer), with a 14 point knob 3 in from its end: the strong text colour off, the dark on-accent colour on. `shown` puts the label beside it.
+fn switch(k: &Kit, on: bool, label: impl Into<String>, shown: bool, f: impl Fn(&mut App) + 'static) -> El {
+    let label = label.into();
+    let (track, hover) = if on { (theme::accent(), theme::accent_hover()) } else { (theme::line_strong(), theme::switch_hover()) };
+    let knob = el().size(14.0, 14.0).radius(7.0).absolute(if on { 17.0 } else { 3.0 }, 3.0).fill(if on { theme::on_accent() } else { theme::text_strong() });
+    let mut r = row()
+        .role("switch")
+        .checked(on)
+        .label(label.clone())
+        .focusable(true)
+        .gap(10.0)
+        .center_y()
+        .cursor(rune::Cursor::Pointer)
+        .on_press(f)
+        .child(el().size(34.0, 20.0).radius(10.0).fill(track).hover(hover).child(knob));
+    if shown {
+        r = r.child(text(label).font(k.ty.ui).color(theme::text()).a11y_hidden());
+    }
+    r
 }
 
 fn spacer() -> El {
@@ -738,10 +761,10 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                 .py(9.0)
                 .gap(10.0)
                 .center_y()
-                .child(Switch::new(on).hide_label().label(m.name.clone()).on_toggle(move |s: &mut App| {
+                .child(switch(k, on, m.name.clone(), false, move |s: &mut App| {
                     let key = key.clone();
                     s.change(t("켜기/끄기", "Toggle"), move |g| ops::set_enabled(g, &key, !on).map(outcome));
-                }).build(k))
+                }).mr(2.0))
                 // NeoUMM: a mod's name is bright when it is on, muted when off.
                 .child(text(m.name.clone()).font(k.ty.ui_medium).color(if on { theme::text_strong() } else { theme::text2() }))
                 .child(muted(k, version));
@@ -925,7 +948,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
         let id = p.id.clone();
         let on = p.enabled;
         let from = if p.module.is_empty() { t("직접 추가", "added by you").to_string() } else { format!("{} {}", t("모듈", "module"), p.module) };
-        let mut r = row().key(format!("prov-{}", p.id)).w_full().gap(10.0).center_y().child(Switch::new(on).hide_label().label(p.name.clone()).on_toggle(move |s: &mut App| {
+        let mut r = row().key(format!("prov-{}", p.id)).w_full().gap(10.0).center_y().child(switch(k, on, p.name.clone(), false, move |s: &mut App| {
             if on {
                 s.settings.disabled_providers.push(id.clone());
             } else {
@@ -933,7 +956,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
             }
             s.save_settings();
             s.remote.clear();
-        }).build(k)).child(label(k, p.name.clone())).child(muted(k, format!("{} · {} · {from}", p.format, p.url)));
+        })).child(label(k, p.name.clone())).child(muted(k, format!("{} · {} · {from}", p.format, p.url)));
         if !p.verified {
             r = r.child(tag(k, "검증되지 않은 출처", "warning"));
         }
@@ -1130,7 +1153,7 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
     if let Some(b) = &p.blocked {
         out = out.child(card(k, "blocked").child(tag(k, t("이전할 수 없음", "Can't migrate"), "danger")).child(text(b.clone()).font(k.ty.small).color(k.c.text_base).wrap()));
     }
-    out.child(Switch::new(s.consent).label(t("위 변경 내용을 확인했고 동의합니다", "I've read the changes above and agree")).on_toggle(|s: &mut App| s.consent = !s.consent).build(k)).child(
+    out.child(switch(k, s.consent, t("위 변경 내용을 확인했고 동의합니다", "I've read the changes above and agree"), true, |s: &mut App| s.consent = !s.consent)).child(
         row()
             .gap(8.0)
             .child(Button::new(t("이전", "Back")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k))

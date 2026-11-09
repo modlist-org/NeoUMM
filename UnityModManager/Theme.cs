@@ -461,7 +461,8 @@ namespace UnityModManagerNet
                 var track = on ? (hover ? cAccentHover : cAccent) : hover ? Rgb(0x4A4A52) : cLineStrong;
                 var knob = h / 2f - Scale(3);
                 var knobX = on ? w - h / 2f : h / 2f;
-                return Paint(w, h, (x, y) => Over(Fill(cTextStrong, Cover(Distance(x, y, knobX, h / 2f) - knob)), Fill(track, Cover(Rounded(x, y, 0, 0, w, h, h / 2f)))));
+                // On the accent the knob is dark, as the check box's tick is: white on the light green barely shows.
+                return Paint(w, h, (x, y) => Over(Fill(on ? cOnAccent : cTextStrong, Cover(Distance(x, y, knobX, h / 2f) - knob)), Fill(track, Cover(Rounded(x, y, 0, 0, w, h, h / 2f)))));
             }
 
             static Texture2D Check(bool on, bool hover, int box, int height)
