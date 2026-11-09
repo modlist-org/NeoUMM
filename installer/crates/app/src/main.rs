@@ -4,6 +4,7 @@
 //! Headless: `neoumm-installer --snap out.png --scene mods` (scenes: wizard, preview, mods, explore, profiles,
 //! settings) renders a screen with sample data.
 
+mod icons;
 #[cfg(windows)]
 mod win;
 
@@ -17,6 +18,7 @@ use neoumm_core::provider::{ProviderConfig, RemoteMod};
 use neoumm_core::settings::Settings;
 use neoumm_core::{journal, layout, modules, ops, pending, provider, settings, state};
 use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker, col, el, row, text};
+use rune_kit::ScrollBar as _;
 use rune_kit::{Badge, Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Switch, TextInput};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -45,7 +47,8 @@ enum Wizard {
 enum Msg {
     Detected(Vec<GameInstall>),
     Scanned(Box<Scan>),
-    Remote(Vec<RemoteMod>, Vec<String>),
+    /// A page of mods, errors, the next page of each provider that has one (by id), and whether it adds to the list.
+    Remote(Vec<RemoteMod>, Vec<String>, Vec<(String, u64)>, bool),
     Updates(Vec<(String, String, String)>),
     Modules(Vec<Module>, Vec<IndexEntry>),
     Running(bool),
@@ -81,6 +84,8 @@ struct App {
     migrated: Option<String>,
     remote: Vec<RemoteMod>,
     remote_errors: Vec<String>,
+    /// The next page of each provider with more mods to show.
+    remote_next: Vec<(String, u64)>,
     provider_tab: usize,
     updates: Vec<(String, String, String)>,
     installed_modules: Vec<Module>,
@@ -121,6 +126,7 @@ fn init() -> App {
         migrated: None,
         remote: Vec::new(),
         remote_errors: Vec::new(),
+        remote_next: Vec::new(),
         provider_tab: 0,
         updates: Vec::new(),
         installed_modules: Vec::new(),
@@ -187,22 +193,37 @@ impl App {
         modules::providers(&self.settings, Adofai.id())
     }
 
+    /// The first page of the picked providers' mods.
     fn load_remote(&mut self) {
-        let ps: Vec<ProviderConfig> = self.providers().into_iter().filter(|p| p.enabled).collect();
         let pick = self.provider_tab;
+        let pages = self.providers().into_iter().filter(|p| p.enabled).enumerate().filter(|(i, _)| pick == 0 || pick == i + 1).map(|(_, p)| (p.id, 1)).collect();
+        self.fetch_pages(pages, false);
+    }
+
+    /// The next page of each provider that has one, added to the list.
+    fn load_more(&mut self) {
+        let pages = std::mem::take(&mut self.remote_next);
+        self.fetch_pages(pages, true);
+    }
+
+    fn fetch_pages(&mut self, pages: Vec<(String, u64)>, append: bool) {
+        let ps: Vec<ProviderConfig> = self.providers().into_iter().filter(|p| p.enabled).collect();
         let q = self.explore.text.clone();
         self.job(t("모드 목록 받는 중", "Fetching mods"), move || {
-            let (mut all, mut errs) = (Vec::new(), Vec::new());
-            for (i, p) in ps.iter().enumerate() {
-                if pick != 0 && pick != i + 1 {
-                    continue;
-                }
-                match provider::list(p, Adofai.id(), &q) {
-                    Ok(v) => all.extend(v),
+            let (mut all, mut errs, mut next) = (Vec::new(), Vec::new(), Vec::new());
+            for (id, page) in pages {
+                let Some(p) = ps.iter().find(|p| p.id == id) else { continue };
+                match provider::list_page(p, Adofai.id(), &q, page) {
+                    Ok(v) => {
+                        all.extend(v.mods);
+                        if v.more {
+                            next.push((id, page + 1));
+                        }
+                    }
                     Err(e) => errs.push(format!("{}: {e:#}", p.name)),
                 }
             }
-            Msg::Remote(all, errs)
+            Msg::Remote(all, errs, next, append)
         });
     }
 
@@ -312,10 +333,15 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
                 s.scan = Some(*x);
             }
-            Msg::Remote(v, e) => {
+            Msg::Remote(v, e, next, append) => {
                 s.busy.pop();
-                s.remote = v;
-                s.remote_errors = e;
+                if append {
+                    s.remote.extend(v);
+                    s.remote_errors.extend(e);
+                } else {
+                    (s.remote, s.remote_errors) = (v, e);
+                }
+                s.remote_next = next;
             }
             Msg::Updates(v) => {
                 s.busy.pop();
@@ -445,6 +471,11 @@ fn muted(k: &Kit, s: impl Into<String>) -> El {
     text(s.into()).font(k.ty.small).color(k.c.text_muted)
 }
 
+/// NeoUMM's scroll bar: a 6 point pill in the strong line colour, the faint text colour under the pointer.
+fn scroll_bar(k: &Kit) -> rune_kit::ScrollBarStyle {
+    rune_kit::ScrollBarStyle::from_kit(k).thumb(theme::line_strong()).thumb_hover(theme::text3()).width(6.0).hover_width(6.0)
+}
+
 fn title(k: &Kit) -> El {
     text("NeoUMM").font(rune::tok::TextStyle { size: 17.0, ..k.ty.body_medium }).color(theme::text_strong())
 }
@@ -461,7 +492,16 @@ fn tag(k: &Kit, s: impl Into<String>, role: &str) -> El {
         "success" => k.c.success,
         _ => k.c.info,
     };
-    el().px(6.0).py(1.0).radius(4.0).fill(c.bg).border(1.0, c.border).child(text(s.into()).font(k.ty.text_xsmall_medium).color(c.fg))
+    let glyph = match role {
+        "danger" => Some(&icons::ERROR),
+        "warning" => Some(&icons::WARNING),
+        _ => None,
+    };
+    let mut r = row().gap(4.0).center_y().px(6.0).py(1.0).radius(4.0).fill(c.bg).border(1.0, c.border);
+    if let Some(g) = glyph {
+        r = r.child(rune::icon(g, 12.0).color(c.fg));
+    }
+    r.child(text(s.into()).font(k.ty.text_xsmall_medium).color(c.fg))
 }
 
 /// NeoUMM's panel: padding 14/12, radius 8, a 1px line.
@@ -471,6 +511,72 @@ fn card(k: &Kit, key: impl Into<String>) -> El {
 
 fn spacer() -> El {
     el().grow(1.0)
+}
+
+/// NeoUMM's section header: 15 semibold, 20 above, 6 below, with a muted count.
+fn section(k: &Kit, name: impl Into<String>, count: usize) -> El {
+    row().w_full().gap(8.0).center_y().pt(10.0).child(heading(k, name)).child(muted(k, count.to_string()))
+}
+
+/// NeoUMM's list: rows with no box, a 1px line between them.
+fn rows(key: impl Into<String>, items: Vec<El>) -> El {
+    let mut c = col().key(key).w_full();
+    for (i, r) in items.into_iter().enumerate() {
+        if i > 0 {
+            c = c.child(el().w_full().h(1.0).fill(theme::line()));
+        }
+        c = c.child(r);
+    }
+    c
+}
+
+/// A text link in the accent colour with its icon ("Update 2.2.0").
+fn link(k: &Kit, glyph: &'static rune::Icon, s: impl Into<String>, f: impl Fn(&mut App) + 'static) -> El {
+    row().gap(6.0).center_y().cursor(rune::Cursor::Pointer).on_press(f).child(rune::icon(glyph, 16.0).color(theme::accent())).child(text(s.into()).font(k.ty.ui_medium).color(theme::accent()))
+}
+
+fn check_updates(s: &mut App) {
+    let (Some(g), ps) = (s.game(), s.providers()) else { return };
+    s.job(t("업데이트 확인 중", "Checking updates"), move || {
+        Msg::Updates(
+            ops::updates(&g, &ps, Adofai.id())
+                .into_iter()
+                .map(|(i, r)| {
+                    let v = if i.beta { r.beta_version.clone().unwrap_or(r.version.clone()) } else { r.version.clone() };
+                    (i.slug, i.version, v)
+                })
+                .collect(),
+        )
+    });
+}
+
+/// NeoUMM's footer: a line, the hint (what is going on) on the left, the actions on the right.
+fn footer(s: &App, k: &Kit) -> El {
+    let mut r = row().key("footer").w_full().gap(8.0).center_y().child(status_bar(s, k).grow(1.0).min_w(0.0));
+    if s.scan.is_some() {
+        r = r
+            .child(Button::new(t("업데이트 확인", "Check updates")).icon(&icons::UPDATE).on_press(check_updates).build(k))
+            .child(
+                Button::new(t("바닐라로 실행", "Play vanilla")).icon(&icons::PLAY)
+                    .on_press(|s: &mut App| s.change(t("실행", "Launch"), |g| Adofai.launch(g, true).map(|()| t("모드 없이 실행했습니다", "Started without mods").into())))
+                    .build(k),
+            )
+            .child(
+                Button::new(t("실행", "Play")).icon(&icons::PLAY)
+                    .variant(ButtonVariant::Contrast)
+                    .disabled(s.running)
+                    .on_press(|s: &mut App| {
+                        s.change(t("실행", "Launch"), |g| {
+                            if !pending::load(&g.root).ops.is_empty() {
+                                ops::apply_pending(g, &|| Adofai.bootstrap(g))?;
+                            }
+                            Adofai.launch(g, false).map(|()| t("게임을 실행했습니다", "Game started").into())
+                        })
+                    })
+                    .build(k),
+            );
+    }
+    col().w_full().gap(12.0).child(el().w_full().h(1.0).fill(theme::line())).child(r)
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -486,9 +592,9 @@ fn page(s: &App, k: &Kit) -> El {
 }
 
 fn status_bar(s: &App, k: &Kit) -> El {
-    let mut r = row().key("status").w_full().gap(8.0).center_y();
+    let mut r = row().key("status").w_full().gap(8.0).center_y().min_h(30.0);
     if s.busy.is_empty() && s.notice.is_none() {
-        return r;
+        return r.child(muted(k, t("바뀐 내용은 바로 게임 폴더에 적용되고, 모두 되돌릴 수 있습니다.", "Changes apply to the game folder at once, and all of them can be reverted.")));
     }
     if let Some(b) = s.busy.last() {
         r = r.child(tag(k, format!("{b}…"), "info"));
@@ -502,6 +608,7 @@ fn status_bar(s: &App, k: &Kit) -> El {
 
 fn shell(s: &App, k: &Kit) -> El {
     let tabs = [t("모드", "Mods"), t("탐색", "Explore"), t("프로필", "Profiles"), t("설정", "Settings")];
+    let glyphs = [&icons::MODS, &icons::EXPLORE, &icons::PROFILES, &icons::SETTINGS];
     let sel = [Screen::Mods, Screen::Explore, Screen::Profiles, Screen::Settings].iter().position(|x| *x == s.screen);
     // NeoUMM's header: the title with the version beside it, then tabs that are text with an accent underline.
     let mut head = row().key("head").w_full().h(40.0).gap(0.0).center_y().child(title(k)).child(muted(k, format!("installer {}", env!("CARGO_PKG_VERSION"))).pl(8.0));
@@ -522,7 +629,10 @@ fn shell(s: &App, k: &Kit) -> El {
                 .mx(2.0)
                 .cursor(rune::Cursor::Pointer)
                 .child(el().grow(1.0))
-                .child(text(*name).font(if on { k.ty.ui_medium } else { k.ty.ui }).color(if on { theme::text_strong() } else { theme::text2() }))
+                .child({
+                    let c = if on { theme::text_strong() } else { theme::text2() };
+                    row().gap(6.0).center_y().child(rune::icon(glyphs[i], 16.0).color(c)).child(text(*name).font(if on { k.ty.ui_medium } else { k.ty.ui }).color(c))
+                })
                 .child(el().grow(1.0))
                 .child(el().w_full().h(2.0).fill(if on { theme::accent() } else { rune::Color::TRANSPARENT }))
                 .on_press(move |s: &mut App| {
@@ -542,58 +652,30 @@ fn shell(s: &App, k: &Kit) -> El {
         Screen::Profiles => profiles_screen(s, k),
         Screen::Settings => settings_screen(s, k),
     };
-    col().key("shell").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(10.0).child(head).child(el().w_full().h(1.0).fill(theme::line()).mt(-10.0)).child(status_bar(s, k)).child(
-        col().key(format!("screen-{}", sel.unwrap_or(0))).w_full().gap(10.0).child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0),
+    col().key("shell").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(10.0).child(head).child(el().w_full().h(1.0).fill(theme::line()).mt(-10.0)).child(
+        col().key(format!("screen-{}", sel.unwrap_or(0))).w_full().pr(10.0).gap(10.0).child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)),
     )
+    .child(footer(s, k))
 }
 
 fn mods_screen(s: &App, k: &Kit) -> El {
     let Some(x) = &s.scan else { return muted(k, t("게임 폴더를 읽는 중입니다", "Reading the game folder")) };
     let mut out = col().key("mods").w_full().gap(10.0);
-    let toolbar = row()
+    // NeoUMM's top bar: search 280 wide and Clear, then the counts.
+    let failed_n = x.report.as_ref().map_or(0, |r| r.failed.len());
+    let mut toolbar = row()
         .key("toolbar")
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(TextInput::new(&s.search).placeholder(t("모드 검색", "Search mods")).on_edit(|s: &mut App| &mut s.search).width(Some(240.0)).build(k))
-        .child(spacer())
-        .child(
-            Button::new(t("업데이트 확인", "Check updates"))
-                .on_press(|s: &mut App| {
-                    let (Some(g), ps) = (s.game(), s.providers()) else { return };
-                    s.job(t("업데이트 확인 중", "Checking updates"), move || {
-                        Msg::Updates(
-                            ops::updates(&g, &ps, Adofai.id())
-                                .into_iter()
-                                .map(|(i, r)| {
-                                    let v = if i.beta { r.beta_version.clone().unwrap_or(r.version.clone()) } else { r.version.clone() };
-                                    (i.slug, i.version, v)
-                                })
-                                .collect(),
-                        )
-                    });
-                })
-                .build(k),
-        )
-        .child(
-            Button::new(t("바닐라로 실행", "Play vanilla"))
-                .on_press(|s: &mut App| s.change(t("실행", "Launch"), |g| Adofai.launch(g, true).map(|()| t("모드 없이 실행했습니다", "Started without mods").into())))
-                .build(k),
-        )
-        .child(
-            Button::new(t("실행", "Play"))
-                .variant(ButtonVariant::Contrast)
-                .disabled(s.running)
-                .on_press(|s: &mut App| {
-                    s.change(t("실행", "Launch"), |g| {
-                        if !pending::load(&g.root).ops.is_empty() {
-                            ops::apply_pending(g, &|| Adofai.bootstrap(g))?;
-                        }
-                        Adofai.launch(g, false).map(|()| t("게임을 실행했습니다", "Game started").into())
-                    })
-                })
-                .build(k),
-        );
+        .child(TextInput::new(&s.search).placeholder(t("모드 검색", "Search mods")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.search).width(Some(280.0)).build(k));
+    if !s.search.text.is_empty() {
+        toolbar = toolbar.child(Button::new(t("지우기", "Clear")).icon(&icons::CLOSE).variant(ButtonVariant::GhostMuted).on_press(|s: &mut App| s.search = Default::default()).build(k));
+    }
+    toolbar = toolbar.child(spacer()).child(muted(k, format!("{} {}", x.mods.len(), t("개 모드", "mods"))));
+    if failed_n > 0 {
+        toolbar = toolbar.child(row().gap(6.0).center_y().child(rune::icon(&icons::ERROR, 14.0).color(theme::danger())).child(text(format!("{failed_n} {}", t("개 실패", "failed"))).font(k.ty.small).color(theme::danger())));
+    }
     out = out.child(toolbar);
 
     if x.pending > 0 {
@@ -622,7 +704,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         if let Some(id) = migrate {
             c = c.child(
                 row().gap(8.0).center_y().child(muted(k, t("NeoUMM 이전 전 상태로 되돌릴 수 있습니다.", "You can go back to the setup before NeoUMM."))).child(
-                    Button::new(t("이전 되돌리기", "Revert migration"))
+                    Button::new(t("이전 되돌리기", "Revert migration")).icon(&icons::REVERT)
                         .variant(ButtonVariant::Warning)
                         .control_size(ControlSize::Small)
                         .on_press(move |s: &mut App| {
@@ -643,8 +725,8 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         if list.is_empty() {
             continue;
         }
-        out = out.child(muted(k, format!("{} · {}", kind.label(), list.len())));
-        let mut group = col().key(format!("group-{}", kind.label())).w_full().radius(8.0).fill(k.c.surface_raised).border(1.0, k.c.border_weak);
+        out = out.child(section(k, kind.label(), list.len()));
+        let mut group = Vec::new();
         for m in list {
             let managed = x.st.slug_of_key(&m.key);
             let version = managed.map(|i| i.version.clone()).unwrap_or(m.version.clone());
@@ -653,8 +735,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
             let mut r = row()
                 .key(format!("mod-{}", m.key))
                 .w_full()
-                .px(12.0)
-                .py(8.0)
+                .py(9.0)
                 .gap(10.0)
                 .center_y()
                 .child(Switch::new(on).hide_label().label(m.name.clone()).on_toggle(move |s: &mut App| {
@@ -662,7 +743,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                     s.change(t("켜기/끄기", "Toggle"), move |g| ops::set_enabled(g, &key, !on).map(outcome));
                 }).build(k))
                 // NeoUMM: a mod's name is bright when it is on, muted when off.
-                .child(text(m.name.clone()).font(k.ty.ui).color(if on { theme::text_strong() } else { theme::text2() }))
+                .child(text(m.name.clone()).font(k.ty.ui_medium).color(if on { theme::text_strong() } else { theme::text2() }))
                 .child(muted(k, version));
             if let Some(i) = managed {
                 r = r.child(Badge::new(i.provider.clone()).build(k));
@@ -673,18 +754,12 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                     let slug = i.slug.clone();
                     let pid = i.provider.clone();
                     let beta = i.beta;
-                    r = r.child(
-                        Button::new(format!("{} {to}", t("업데이트", "Update")))
-                            .variant(ButtonVariant::Submit)
-                            .control_size(ControlSize::Mini)
-                            .on_press(move |s: &mut App| {
-                                let Some(p) = s.providers().into_iter().find(|p| p.id == pid) else { return };
-                                let slug = slug.clone();
-                                s.updates.retain(|u| u.0 != slug);
-                                s.change(t("업데이트 중", "Updating"), move |g| ops::install(g, &p, &slug, beta).map(|v| v.into_iter().map(|(n, o)| format!("{n}: {}", outcome(o))).collect::<Vec<_>>().join(", ")));
-                            })
-                            .build(k),
-                    );
+                    r = r.child(link(k, &icons::UPDATE, format!("{} {to}", t("업데이트", "Update")), move |s: &mut App| {
+                        let Some(p) = s.providers().into_iter().find(|p| p.id == pid) else { return };
+                        let slug = slug.clone();
+                        s.updates.retain(|u| u.0 != slug);
+                        s.change(t("업데이트 중", "Updating"), move |g| ops::install(g, &p, &slug, beta).map(|v| v.into_iter().map(|(n, o)| format!("{n}: {}", outcome(o))).collect::<Vec<_>>().join(", ")));
+                    }));
                 }
             }
             if failed.contains(&m.id.to_lowercase()) || failed.contains(&m.name.to_lowercase()) {
@@ -692,18 +767,16 @@ fn mods_screen(s: &App, k: &Kit) -> El {
             }
             let target = managed.map(|i| i.slug.clone()).unwrap_or(m.key.clone());
             r = r.child(spacer()).child(muted(k, m.key.clone())).child(
-                Button::new(t("삭제", "Remove"))
-                    .variant(ButtonVariant::GhostMuted)
-                    .control_size(ControlSize::Small)
+                Button::new(t("삭제", "Remove")).icon(&icons::DELETE)
                     .on_press(move |s: &mut App| {
                         let target = target.clone();
                         s.change(t("삭제 중", "Removing"), move |g| ops::uninstall(g, &target).map(outcome));
                     })
                     .build(k),
             );
-            group = group.child(r);
+            group.push(r);
         }
-        out = out.child(group);
+        out = out.child(rows(format!("group-{}", kind.label()), group));
     }
     if x.mods.is_empty() {
         out = out.child(muted(k, t("설치된 모드가 없습니다. 탐색에서 설치하세요.", "No mods yet. Install some from Explore.")));
@@ -721,18 +794,19 @@ fn explore_screen(s: &App, k: &Kit) -> El {
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(TextInput::new(&s.explore).placeholder(t("모드 검색", "Search mods")).on_edit(|s: &mut App| &mut s.explore).on_submit(|s: &mut App, _: &mut Tx| s.load_remote()).width(Some(240.0)).build(k))
+            .child(TextInput::new(&s.explore).placeholder(t("모드 검색 (Enter)", "Search mods (Enter)")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.explore).on_submit(|s: &mut App, _: &mut Tx| s.load_remote()).width(Some(280.0)).build(k))
             .child(SegmentedControl::new(&names, Some(s.provider_tab)).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
                 s.provider_tab = i;
                 s.load_remote();
             }).build(k))
             .child(spacer())
-            .child(Button::new(t("새로고침", "Refresh")).on_press(|s: &mut App| s.load_remote()).build(k)),
+            .child(Button::new(t("새로고침", "Refresh")).icon(&icons::RELOAD).on_press(|s: &mut App| s.load_remote()).build(k)),
     );
     for e in &s.remote_errors {
         out = out.child(text(e.clone()).font(k.ty.small).color(k.c.danger.fg).wrap());
     }
     let st = s.scan.as_ref().map(|x| &x.st);
+    let mut found = Vec::new();
     for m in &s.remote {
         let installed = st.and_then(|st| st.find(&m.slug)).filter(|i| i.provider == m.provider);
         let mut badges = row().gap(6.0).center_y().child(Badge::new(format!("from {}", ps.iter().find(|p| p.id == m.provider).map_or(m.provider.as_str(), |p| p.name.as_str()))).build(k));
@@ -745,10 +819,9 @@ fn explore_screen(s: &App, k: &Kit) -> El {
         let (slug, pid) = (m.slug.clone(), m.provider.clone());
         let action = match installed {
             Some(i) if !neoumm_core::version::is_newer(&m.version, &i.version) => Button::new(t("설치됨", "Installed")).variant(ButtonVariant::Ghost).disabled(true),
-            Some(_) => Button::new(t("업데이트", "Update")).variant(ButtonVariant::Submit),
-            None => Button::new(t("설치", "Install")).variant(ButtonVariant::Contrast),
+            Some(_) => Button::new(t("업데이트", "Update")).icon(&icons::UPDATE).variant(ButtonVariant::Submit),
+            None => Button::new(t("설치", "Install")).icon(&icons::INSTALL).variant(ButtonVariant::Contrast),
         }
-        .control_size(ControlSize::Small)
         .on_press(move |s: &mut App| {
             let Some(p) = s.providers().into_iter().find(|p| p.id == pid) else { return };
             let slug = slug.clone();
@@ -756,15 +829,27 @@ fn explore_screen(s: &App, k: &Kit) -> El {
             s.change(t("설치 중", "Installing"), move |g| ops::install(g, &p, &slug, beta).map(|v| v.into_iter().map(|(n, o)| format!("{n}: {}", outcome(o))).collect::<Vec<_>>().join(", ")));
         })
         .build(k);
-        out = out.child(
-            card(k, format!("remote-{}-{}", m.provider, m.slug))
-                .child(row().w_full().gap(8.0).center_y().child(heading(k, m.name.clone())).child(muted(k, m.version.clone())).child(muted(k, if m.author.is_empty() { String::new() } else { format!("· {}", m.author) })).child(spacer()).child(action))
-                .child(text(m.summary.clone()).font(k.ty.small).color(k.c.text_muted).wrap().max_lines(2))
-                .child(badges),
-        );
+        let about = col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(4.0)
+            .child(row().gap(8.0).center_y().child(text(m.name.clone()).font(k.ty.ui_medium).color(theme::text_strong())).child(muted(k, m.version.clone())).child(muted(k, if m.author.is_empty() { String::new() } else { format!("· {}", m.author) })).child(badges))
+            .child(text(m.summary.clone()).font(k.ty.small).color(k.c.text_muted).wrap().max_lines(2));
+        found.push(row().key(format!("remote-{}-{}", m.provider, m.slug)).w_full().py(9.0).gap(12.0).center_y().child(about).child(action));
     }
+    out = out.child(rows("remote", found));
     if s.remote.is_empty() && s.busy.is_empty() {
         out = out.child(muted(k, t("모드가 없습니다", "No mods")));
+    }
+    if !s.remote_next.is_empty() {
+        out = out.child(
+            row().w_full().py(6.0).child(spacer()).child(
+                Button::new(t("더 보기", "Load more"))
+                    .disabled(!s.busy.is_empty())
+                    .on_press(|s: &mut App| s.load_more())
+                    .build(k),
+            ).child(spacer()),
+        );
     }
     out
 }
@@ -972,7 +1057,7 @@ fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
         .child(el().w_full().h(1.0).fill(theme::line()).mt(-12.0))
         .child(progress)
         .child(status_bar(s, k))
-        .child(col().key(format!("wizard-{at}")).w_full().gap(12.0).child(body).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0))
+        .child(col().key(format!("wizard-{at}")).w_full().gap(12.0).child(body).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)))
 }
 
 fn wizard_detect(s: &App, k: &Kit) -> El {
@@ -1180,7 +1265,9 @@ fn scene(s: &mut App, screen: Screen) {
     i18n::set_korean(true);
     s.scan = Some(demo_scan());
     s.screen = screen;
-    s.remote = demo_remote();
+    // Long enough to scroll.
+    s.remote = (0..4).flat_map(|i| demo_remote().into_iter().map(move |mut m| { m.slug = format!("{}-{i}", m.slug); m })).collect();
+    s.remote_next = vec![("tuf".into(), 2)];
     s.updates = vec![("quartz".into(), "2.1.1".into(), "2.2.0".into())];
     s.installed_modules = modules::installed();
 }
@@ -1225,7 +1312,12 @@ fn main() {
         std::process::exit(code);
     }
     let run = std::panic::catch_unwind(|| {
-        rune::run(AppSpec {
+        // NeoUMM's scroll bars are always shown, whatever the system's overlay preference.
+        let mut argv: Vec<String> = std::env::args().skip(1).collect();
+        if !argv.iter().any(|a| a == "--scroll-bars") {
+            argv.extend(["--scroll-bars".into(), "always".into()]);
+        }
+        rune::App::new(AppSpec {
             scenes: SCENES,
             fonts: fonts(),
             families: ("Pretendard", "ui-monospace"),
@@ -1234,6 +1326,8 @@ fn main() {
             min_size: Some((760.0, 520.0)),
             ..AppSpec::new("NeoUMM Installer", (980.0, 680.0), init, view)
         })
+        .args(argv)
+        .run()
     });
     if let Err(e) = run {
         // The window couldn't start (a GPU or driver problem): say so instead of vanishing.

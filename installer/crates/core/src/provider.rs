@@ -206,28 +206,49 @@ fn base(cfg: &ProviderConfig) -> &str {
     cfg.url.trim_end_matches('/')
 }
 
-/// Every mod a provider lists for a game, filtered by `query` (name or slug).
-pub fn list(cfg: &ProviderConfig, game: &str, query: &str) -> Result<Vec<RemoteMod>> {
-    let mut mods = match &cfg.api {
-        _ if cfg.format == MODLIST => modlist_list(cfg, game)?,
-        Some(api) => mapped_list(cfg, api)?,
-        None => bail!("{}: format {} needs a module that isn't installed", cfg.name, cfg.format),
-    };
-    let q = query.trim().to_lowercase();
-    if !q.is_empty() {
-        mods.retain(|m| m.name.to_lowercase().contains(&q) || m.slug.contains(&q) || m.summary.to_lowercase().contains(&q));
-    }
-    Ok(mods)
+/// One page of a provider's list.
+#[derive(Debug, Clone, Default)]
+pub struct Page {
+    pub mods: Vec<RemoteMod>,
+    /// Whether there is a next page.
+    pub more: bool,
 }
 
-fn modlist_list(cfg: &ProviderConfig, game: &str) -> Result<Vec<RemoteMod>> {
-    let mut out = Vec::new();
-    for page in 1..=50 {
-        let v = get_json(&format!("{}/api/mods?game={game}&limit=100&page={page}&sortBy=downloads_desc", base(cfg)))?;
-        for m in v["mods"].as_array().into_iter().flatten() {
-            out.push(modlist_mod(cfg, m, &m["latestVersion"], None));
+/// Mods a page of modlist.org's list holds.
+pub const PAGE_SIZE: u64 = 30;
+
+/// Page `page` (from 1) of the mods a provider lists for a game, matching `query` (name, slug or summary): one
+/// request. modlist.org searches on its side; a mapped API does when its list URL has `{query}`, else the page is
+/// filtered here.
+pub fn list_page(cfg: &ProviderConfig, game: &str, query: &str, page: u64) -> Result<Page> {
+    let q = query.trim();
+    let mut p = match &cfg.api {
+        _ if cfg.format == MODLIST => {
+            let mut url = format!("{}/api/mods?game={game}&limit={PAGE_SIZE}&page={page}&sortBy=downloads_desc", base(cfg));
+            if !q.is_empty() {
+                url.push_str(&format!("&search={}", urlenc(q)));
+            }
+            let v = get_json(&url)?;
+            let mods = v["mods"].as_array().into_iter().flatten().map(|m| modlist_mod(cfg, m, &m["latestVersion"], None)).collect();
+            return Ok(Page { mods, more: page < v["pagination"]["totalPages"].as_u64().unwrap_or(1) });
         }
-        if page >= v["pagination"]["totalPages"].as_u64().unwrap_or(1) {
+        Some(api) => mapped_page(cfg, api, q, page)?,
+        None => bail!("{}: format {} needs a module that isn't installed", cfg.name, cfg.format),
+    };
+    if !q.is_empty() && !cfg.api.as_ref().is_some_and(|a| a.list.contains("{query}")) {
+        let q = q.to_lowercase();
+        p.mods.retain(|m| m.name.to_lowercase().contains(&q) || m.slug.contains(&q) || m.summary.to_lowercase().contains(&q));
+    }
+    Ok(p)
+}
+
+/// Every mod a provider lists for a game that matches `query`: every page.
+pub fn list(cfg: &ProviderConfig, game: &str, query: &str) -> Result<Vec<RemoteMod>> {
+    let mut out = Vec::new();
+    for page in 1..=200 {
+        let p = list_page(cfg, game, query, page)?;
+        out.extend(p.mods);
+        if !p.more {
             break;
         }
     }
@@ -287,56 +308,65 @@ fn text(v: &Value, path: &Option<String>) -> Option<String> {
 }
 
 fn mapped_list(cfg: &ProviderConfig, api: &JsonApi) -> Result<Vec<RemoteMod>> {
-    let f = &api.fields;
     let mut out = Vec::new();
-    for n in 0..200u64 {
-        let url = api
-            .list
-            .replace("{base}", base(cfg))
-            .replace("{offset}", &(n * api.page_size).to_string())
-            .replace("{page}", &(n + 1).to_string())
-            .replace("{limit}", &api.page_size.to_string());
-        let v = get_json(&url)?;
-        let items = at(&v, &api.items).as_array().cloned().unwrap_or_default();
-        for m in &items {
-            let summary = text(m, &f.summary).unwrap_or_default();
-            // A markdown description: its first line of prose.
-            let summary = summary
-                .lines()
-                .map(str::trim)
-                .find(|l| !l.is_empty() && !l.starts_with(['#', '!', '<', '[']))
-                .unwrap_or_default()
-                .chars()
-                .take(160)
-                .collect();
-            out.push(RemoteMod {
-                provider: cfg.id.clone(),
-                slug: text(m, &Some(f.slug.clone())).unwrap_or_default(),
-                name: text(m, &Some(f.name.clone())).unwrap_or_default(),
-                version: text(m, &Some(f.version.clone())).unwrap_or_default(),
-                summary,
-                author: text(m, &f.author).unwrap_or_default(),
-                downloads: text(m, &f.downloads).and_then(|d| d.parse().ok()).unwrap_or(0),
-                deps: f.deps.as_deref().map(|p| at(m, p)).and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.as_str().map(str::to_string)).collect(),
-                loaders: Vec::new(),
-                game_versions: Vec::new(),
-                page_url: text(m, &f.page_url).unwrap_or_default(),
-                verified: cfg.verified,
-                beta_version: None,
-                deprecated_after: text(m, &f.deprecated_after),
-                download_url: text(m, &Some(f.download_url.clone())).unwrap_or_default(),
-                sha256: text(m, &f.sha256),
-            });
-        }
-        let more = match &api.has_more {
-            Some(p) => at(&v, p).as_bool().unwrap_or(false),
-            None => items.len() as u64 >= api.page_size,
-        };
-        if api.paging == "none" || !more || items.is_empty() {
+    for page in 1..=200 {
+        let p = mapped_page(cfg, api, "", page)?;
+        out.extend(p.mods);
+        if !p.more {
             break;
         }
     }
     Ok(out)
+}
+
+fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> Result<Page> {
+    let f = &api.fields;
+    let mut out = Vec::new();
+    let n = page - 1;
+    let url = api
+        .list
+        .replace("{base}", base(cfg))
+        .replace("{offset}", &(n * api.page_size).to_string())
+        .replace("{page}", &page.to_string())
+        .replace("{limit}", &api.page_size.to_string())
+        .replace("{query}", &urlenc(query));
+    let v = get_json(&url)?;
+    let items = at(&v, &api.items).as_array().cloned().unwrap_or_default();
+    for m in &items {
+        let summary = text(m, &f.summary).unwrap_or_default();
+        // A markdown description: its first line of prose.
+        let summary = summary
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with(['#', '!', '<', '[']))
+            .unwrap_or_default()
+            .chars()
+            .take(160)
+            .collect();
+        out.push(RemoteMod {
+            provider: cfg.id.clone(),
+            slug: text(m, &Some(f.slug.clone())).unwrap_or_default(),
+            name: text(m, &Some(f.name.clone())).unwrap_or_default(),
+            version: text(m, &Some(f.version.clone())).unwrap_or_default(),
+            summary,
+            author: text(m, &f.author).unwrap_or_default(),
+            downloads: text(m, &f.downloads).and_then(|d| d.parse().ok()).unwrap_or(0),
+            deps: f.deps.as_deref().map(|p| at(m, p)).and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.as_str().map(str::to_string)).collect(),
+            loaders: Vec::new(),
+            game_versions: Vec::new(),
+            page_url: text(m, &f.page_url).unwrap_or_default(),
+            verified: cfg.verified,
+            beta_version: None,
+            deprecated_after: text(m, &f.deprecated_after),
+            download_url: text(m, &Some(f.download_url.clone())).unwrap_or_default(),
+            sha256: text(m, &f.sha256),
+        });
+    }
+    let more = match &api.has_more {
+        Some(p) => at(&v, p).as_bool().unwrap_or(false),
+        None => items.len() as u64 >= api.page_size,
+    };
+    Ok(Page { mods: out, more: api.paging != "none" && more && !items.is_empty() })
 }
 
 /// The mod and the file to download for this game.
