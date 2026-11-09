@@ -1,0 +1,18 @@
+[package]
+name = "neoumm-app"
+description = "The NeoUMM installer app (rune)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "neoumm-installer"
+path = "src/main.rs"
+
+[dependencies]
+neoumm-core.workspace = true
+neoumm-adofai.workspace = true
+neoumm-payload.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+anyhow.workspace = true
