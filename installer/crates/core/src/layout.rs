@@ -1,10 +1,14 @@
 //! Reads the mods in a game folder the way the in-game NeoUMM finds them:
 //! - `Mods/<folder>/Info.json`: a UMM mod (off when it is `Info.json.disabled`);
-//! - `Mods/*.dll` and `Plugins/*.dll`: MelonLoader mods and plugins (off when they end in `.disabled`);
+//! - `Mods/<folder>/` without `Info.json`: a MelonLoader mod. NeoUMM loads MelonLoader mods only from their own
+//!   folder; its main DLL (named like the folder, else the first) is off when it ends in `.disabled`;
+//! - `Mods/*.dll`: a MelonLoader mod left loose by another installer. NeoUMM doesn't load it; a migration moves it
+//!   into a folder;
+//! - `Plugins/*.dll`: MelonLoader plugins (off when they end in `.disabled`);
 //! - `BepInEx/plugins/**/*.dll`: BepInEx plugins;
 //! - `UMMMods/<folder>/Info.json`: UMMBridge's folder, read so a migration can move it.
 //!
-//! A mod is named by its key: the folder of a UMM mod, or the path of a DLL without `.disabled`.
+//! A mod is named by its key: its folder in `Mods/`, or the path of a DLL without `.disabled`.
 
 use crate::fsx;
 use serde::{Deserialize, Serialize};
@@ -63,6 +67,10 @@ pub fn scan(root: &Path) -> Vec<FoundMod> {
             } else if path.join("Info.json.disabled").is_file() {
                 (path.join("Info.json.disabled"), false)
             } else {
+                if let Some(main) = melon_main(&path).filter(|_| base == "Mods") {
+                    let stem = main.strip_suffix(".dll").unwrap_or(&main).to_string();
+                    out.push(FoundMod { key: format!("Mods/{name}"), kind: ModKind::Melon, id: stem, name: name.clone(), version: String::new(), enabled: path.join(&main).is_file() });
+                }
                 continue;
             };
             let parsed: Option<Info> = fs::read(&info).ok().and_then(|b| serde_json::from_slice(fsx::strip_bom(&b)).ok());
@@ -116,24 +124,50 @@ fn dir_entries(dir: &Path) -> Vec<(String, std::path::PathBuf)> {
     v
 }
 
+/// Whether a folder in `Mods/` is a UMM mod (it has `Info.json`, on or off).
+pub fn is_umm_folder(dir: &Path) -> bool {
+    dir_entries(dir).iter().any(|(n, p)| p.is_file() && n.to_ascii_lowercase().strip_suffix(DISABLED).unwrap_or(&n.to_ascii_lowercase()) == "info.json")
+}
+
+/// The main DLL of a MelonLoader mod folder (without `.disabled`): the one named like the folder, else the first.
+/// `None` for a UMM folder or one without DLLs.
+pub fn melon_main(dir: &Path) -> Option<String> {
+    if is_umm_folder(dir) {
+        return None;
+    }
+    let dlls: Vec<String> = dir_entries(dir)
+        .into_iter()
+        .filter(|(_, p)| p.is_file())
+        .map(|(n, _)| n.strip_suffix(DISABLED).map(str::to_string).unwrap_or(n))
+        .filter(|n| n.to_ascii_lowercase().ends_with(".dll"))
+        .collect();
+    let folder = norm(&dir.file_name().unwrap_or_default().to_string_lossy());
+    dlls.iter().find(|d| norm(d.strip_suffix(".dll").unwrap_or(d)) == folder).or(dlls.first()).cloned()
+}
+
 /// The key of the mod a file belongs to, for files an install writes.
 pub fn key_of(rel: &str) -> Option<String> {
     let rel = rel.strip_suffix(DISABLED).unwrap_or(rel);
     let parts: Vec<&str> = rel.split('/').collect();
     match parts.as_slice() {
         [base @ ("Mods" | "UMMMods"), dir, "Info.json"] => Some(format!("{base}/{dir}")),
+        ["Mods", dir, f] if f.to_ascii_lowercase().ends_with(".dll") => Some(format!("Mods/{dir}")),
         ["Mods" | "Plugins", f] if f.to_ascii_lowercase().ends_with(".dll") => Some(rel.into()),
         ["BepInEx", "plugins", ..] if rel.to_ascii_lowercase().ends_with(".dll") => Some(rel.into()),
         _ => None,
     }
 }
 
-/// The file whose name says whether a mod is on: `Info.json` for a UMM folder, the DLL otherwise.
+/// The file whose name says whether a mod is on: `Info.json` for a UMM folder, the main DLL for a MelonLoader
+/// folder, the DLL itself otherwise.
 pub fn switch_file(root: &Path, key: &str) -> String {
-    if root.join(key).is_dir() || fsx::join(root, &format!("{key}/Info.json{DISABLED}")).is_file() {
-        format!("{key}/Info.json")
-    } else {
-        key.to_string()
+    let dir = fsx::join(root, key);
+    if !dir.is_dir() {
+        return key.to_string();
+    }
+    match melon_main(&dir) {
+        Some(main) => format!("{key}/{main}"),
+        None => format!("{key}/Info.json"),
     }
 }
 
@@ -181,14 +215,19 @@ mod tests {
         fs::create_dir_all(r.join("Plugins")).unwrap();
         fs::write(r.join("Plugins/UMMBridge.dll"), "x").unwrap();
         fs::create_dir_all(r.join("Mods/NotAMod")).unwrap();
+        fs::create_dir_all(r.join("Mods/Overlayer")).unwrap();
+        fs::write(r.join("Mods/Overlayer/Dep.dll"), "x").unwrap();
+        fs::write(r.join("Mods/Overlayer/Overlayer.dll.disabled"), "x").unwrap();
         let mods = scan(r);
         let keys: Vec<_> = mods.iter().map(|m| (m.key.as_str(), m.enabled)).collect();
-        assert_eq!(keys, [("Mods/Old.dll", false), ("Mods/Quartz", true), ("Mods/Quartz.Bootstrap.dll", true), ("Plugins/UMMBridge.dll", true)]);
-        assert_eq!(mods[1].version, "2.1.1");
+        assert_eq!(keys, [("Mods/Old.dll", false), ("Mods/Overlayer", false), ("Mods/Quartz", true), ("Mods/Quartz.Bootstrap.dll", true), ("Plugins/UMMBridge.dll", true)]);
+        assert_eq!(switch_file(r, "Mods/Overlayer"), "Mods/Overlayer/Overlayer.dll");
+        assert!(!is_enabled(r, "Mods/Overlayer"));
+        assert_eq!(key_of("Mods/Overlayer/Overlayer.dll"), Some("Mods/Overlayer".into()));
+        assert_eq!(mods[2].version, "2.1.1");
         assert_eq!(duplicates(&mods), vec![vec!["Mods/Quartz".to_string(), "Mods/Quartz.Bootstrap.dll".to_string()]]);
         assert_eq!(switch_file(r, "Mods/Quartz"), "Mods/Quartz/Info.json");
         assert_eq!(key_of("Mods/Quartz/Info.json"), Some("Mods/Quartz".into()));
-        assert_eq!(key_of("Mods/Quartz/Quartz.dll"), None);
         assert_eq!(key_of("Mods/X.dll.disabled"), Some("Mods/X.dll".into()));
     }
 }

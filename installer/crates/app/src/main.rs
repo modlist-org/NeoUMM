@@ -301,7 +301,10 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
             }
             Msg::Scanned(x) => {
                 s.busy.pop();
-                let foreign = x.setup.loaders.iter().any(|l| l.kind != "neoumm") || !x.setup.loaders.iter().any(|l| l.kind == "neoumm");
+                // Another loader, no NeoUMM, or files to move (loose MelonLoader mods NeoUMM won't load).
+                let foreign = x.setup.loaders.iter().any(|l| l.kind != "neoumm")
+                    || !x.setup.loaders.iter().any(|l| l.kind == "neoumm")
+                    || x.plan.steps.iter().any(|s| matches!(s, Step::Move { .. }));
                 if foreign && s.wizard.is_none() && s.migrated.is_none() {
                     s.wizard = Some(Wizard::Preview);
                 }
@@ -354,10 +357,82 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
 
 // ---- view ----
 
-fn kit(dark: bool) -> &'static Kit {
-    static D: OnceLock<Kit> = OnceLock::new();
-    static L: OnceLock<Kit> = OnceLock::new();
-    if dark { D.get_or_init(|| Kit::neutral(true)) } else { L.get_or_init(|| Kit::neutral(false)) }
+/// NeoUMM's in-game look (`UnityModManager/Theme.cs`): one dark surface, one green accent for "on", Pretendard.
+mod theme {
+    use rune::Color;
+    fn rgb(v: u32) -> Color {
+        rune::color::hex(&format!("#{v:06X}")).unwrap()
+    }
+    pub fn window() -> Color { rgb(0x161618) }
+    pub fn panel() -> Color { rgb(0x1D1D20) }
+    pub fn control() -> Color { rgb(0x27272B) }
+    pub fn control_hover() -> Color { rgb(0x313136) }
+    pub fn control_pressed() -> Color { rgb(0x1F1F23) }
+    pub fn field() -> Color { rgb(0x101012) }
+    pub fn line() -> Color { rgb(0x2B2B30) }
+    pub fn line_strong() -> Color { rgb(0x3D3D44) }
+    pub fn text() -> Color { rgb(0xE4E4E7) }
+    pub fn text_strong() -> Color { rgb(0xF6F6F7) }
+    pub fn text2() -> Color { rgb(0xA0A0A8) }
+    pub fn text3() -> Color { rgb(0x6F6F78) }
+    pub fn accent() -> Color { rgb(0x7CD6A0) }
+    pub fn accent_hover() -> Color { rgb(0x98E3B6) }
+    pub fn on_accent() -> Color { rgb(0x0D1511) }
+    pub fn warn() -> Color { rgb(0xE8B65A) }
+    pub fn danger() -> Color { rgb(0xEE6B62) }
+}
+
+fn kit(_dark: bool) -> &'static Kit {
+    // NeoUMM is dark only, so the installer is too.
+    static K: OnceLock<Kit> = OnceLock::new();
+    K.get_or_init(|| {
+        use rune_kit::{PaletteSeed, StateColors};
+        use theme::*;
+        let mut k = Kit::from_palette(PaletteSeed { bg: window(), fg: text(), accent: accent() });
+        let c = &mut k.c;
+        c.page = window();
+        (c.bg_base, c.bg_deep) = (field(), field());
+        (c.surface_base, c.surface_raised, c.surface_raised_base, c.surface_float) = (panel(), panel(), panel(), rgb_float());
+        (c.surface_hover, c.surface_raised_hover, c.layer_01, c.layer_02, c.layer_03) = (control_hover(), control_hover(), control(), control(), control_hover());
+        c.layer_04 = line_strong();
+        (c.border_weak, c.border_muted, c.border_base, c.border_strong, c.border_hover) = (line(), line(), line(), line_strong(), text3());
+        (c.border_focus, c.border_active) = (accent(), accent());
+        (c.text_base, c.text_strong, c.text_muted, c.text_weak, c.text_faint) = (text(), text_strong(), text2(), text3(), text3());
+        (c.text_accent, c.icon_accent) = (accent(), accent());
+        (c.icon_base, c.icon_muted, c.icon_faint) = (text(), text2(), text3());
+        (c.hover, c.pressed) = (control_hover(), control_pressed());
+        // "Contrast" and "Submit" buttons are NeoUMM's primary button: accent fill, dark text.
+        (c.bg_contrast, c.text_contrast, c.contrast_hover, c.contrast_pressed) = (accent(), on_accent(), accent_hover(), accent());
+        (c.bg_icon_button_contrast, c.submit_fg, c.submit_hover, c.submit_highlight) = (accent(), on_accent(), accent_hover(), accent());
+        (c.bg_button_neutral, c.bg_accent, c.knob, c.knob_on) = (control(), accent(), text_strong(), text_strong());
+        let state = |fg: rune::Color| StateColors { bg: fg.alpha(0.12), fg, border: fg.alpha(0.35), icon: fg };
+        (c.success, c.warning, c.danger, c.info) = (state(accent()), state(warn()), state(danger()), state(text2()));
+        // Flat, like the in-game window.
+        let e = &mut k.elevation;
+        for v in [&mut e.raised, &mut e.button_neutral, &mut e.button_contrast, &mut e.elements, &mut e.switch_off, &mut e.switch_on] {
+            v.clear();
+        }
+        k.radius = rune_kit::Radius { xs: 4.0, sm: 6.0, md: 6.0, lg: 8.0, xl: 10.0 };
+        // Pretendard: 14 body, 13 small, 15 section, 17 title; strong is the SemiBold face.
+        let t = &mut k.ty;
+        let size = |s: &mut rune::tok::TextStyle, px: f32, w: f32| {
+            s.size = px;
+            s.weight = w;
+            s.line_height = 0.0;
+        };
+        size(&mut t.ui, 14.0, 400.0);
+        size(&mut t.ui_medium, 14.0, 600.0);
+        size(&mut t.small, 13.0, 400.0);
+        size(&mut t.small_medium, 13.0, 600.0);
+        size(&mut t.body, 14.0, 400.0);
+        size(&mut t.body_medium, 15.0, 600.0);
+        size(&mut t.text_xsmall_medium, 12.0, 600.0);
+        k
+    })
+}
+
+fn rgb_float() -> rune::Color {
+    rune::color::hex("#2A2A2F").unwrap()
 }
 
 fn label(k: &Kit, s: impl Into<String>) -> El {
@@ -366,6 +441,10 @@ fn label(k: &Kit, s: impl Into<String>) -> El {
 
 fn muted(k: &Kit, s: impl Into<String>) -> El {
     text(s.into()).font(k.ty.small).color(k.c.text_muted)
+}
+
+fn title(k: &Kit) -> El {
+    text("NeoUMM").font(rune::tok::TextStyle { size: 17.0, ..k.ty.body_medium }).color(theme::text_strong())
 }
 
 fn heading(k: &Kit, s: impl Into<String>) -> El {
@@ -383,8 +462,9 @@ fn tag(k: &Kit, s: impl Into<String>, role: &str) -> El {
     el().px(6.0).py(1.0).radius(4.0).fill(c.bg).border(1.0, c.border).child(text(s.into()).font(k.ty.text_xsmall_medium).color(c.fg))
 }
 
+/// NeoUMM's panel: padding 14/12, radius 8, a 1px line.
 fn card(k: &Kit, key: impl Into<String>) -> El {
-    col().key(key).w_full().padding(12.0).gap(8.0).radius(8.0).fill(k.c.surface_raised).border(1.0, k.c.border_weak)
+    col().key(key).w_full().px(14.0).py(12.0).gap(8.0).radius(8.0).fill(k.c.surface_raised).border(1.0, k.c.border_weak)
 }
 
 fn spacer() -> El {
@@ -404,7 +484,10 @@ fn page(s: &App, k: &Kit) -> El {
 }
 
 fn status_bar(s: &App, k: &Kit) -> El {
-    let mut r = row().key("status").w_full().gap(8.0).center_y().min_h(20.0);
+    let mut r = row().key("status").w_full().gap(8.0).center_y();
+    if s.busy.is_empty() && s.notice.is_none() {
+        return r;
+    }
     if let Some(b) = s.busy.last() {
         r = r.child(tag(k, format!("{b}…"), "info"));
     }
@@ -418,34 +501,46 @@ fn status_bar(s: &App, k: &Kit) -> El {
 fn shell(s: &App, k: &Kit) -> El {
     let tabs = [t("모드", "Mods"), t("탐색", "Explore"), t("프로필", "Profiles"), t("설정", "Settings")];
     let sel = [Screen::Mods, Screen::Explore, Screen::Profiles, Screen::Settings].iter().position(|x| *x == s.screen);
-    let mut head = row().key("head").w_full().gap(12.0).center_y().child(text("NeoUMM").font(k.ty.body_medium).color(k.c.text_strong));
+    // NeoUMM's header: the title with the version beside it, then tabs that are text with an accent underline.
+    let mut head = row().key("head").w_full().h(40.0).gap(0.0).center_y().child(title(k)).child(muted(k, format!("installer {}", env!("CARGO_PKG_VERSION"))).pl(8.0));
     if let Some(x) = &s.scan {
-        head = head.child(muted(k, format!("{} {} · {:?}", x.game.name, x.game.version, x.game.platform)));
+        head = head.child(muted(k, format!("· {} {}", x.game.name, x.game.version)).pl(8.0));
         if s.running {
-            head = head.child(tag(k, t("게임 실행 중", "Game running"), "success"));
+            head = head.child(el().pl(8.0).child(tag(k, t("게임 실행 중", "Game running"), "success")));
         }
     }
-    head = head.child(spacer()).child(
-        SegmentedControl::new(&tabs, sel)
-            .fit()
-            .on_pick(|s: &mut App, i: usize, _: &mut Tx| {
-                s.screen = [Screen::Mods, Screen::Explore, Screen::Profiles, Screen::Settings][i];
-                if s.screen == Screen::Explore && s.remote.is_empty() {
-                    s.load_remote();
-                }
-                if s.screen == Screen::Settings && s.installed_modules.is_empty() {
-                    s.load_modules(false);
-                }
-            })
-            .build(k),
-    );
+    head = head.child(spacer());
+    for (i, name) in tabs.iter().enumerate() {
+        let on = sel == Some(i);
+        head = head.child(
+            col()
+                .key(format!("tab-{i}"))
+                .h(40.0)
+                .px(10.0)
+                .mx(2.0)
+                .cursor(rune::Cursor::Pointer)
+                .child(el().grow(1.0))
+                .child(text(*name).font(if on { k.ty.ui_medium } else { k.ty.ui }).color(if on { theme::text_strong() } else { theme::text2() }))
+                .child(el().grow(1.0))
+                .child(el().w_full().h(2.0).fill(if on { theme::accent() } else { rune::Color::TRANSPARENT }))
+                .on_press(move |s: &mut App| {
+                    s.screen = [Screen::Mods, Screen::Explore, Screen::Profiles, Screen::Settings][i];
+                    if s.screen == Screen::Explore && s.remote.is_empty() {
+                        s.load_remote();
+                    }
+                    if s.screen == Screen::Settings && s.installed_modules.is_empty() {
+                        s.load_modules(false);
+                    }
+                }),
+        );
+    }
     let content = match s.screen {
         Screen::Mods => mods_screen(s, k),
         Screen::Explore => explore_screen(s, k),
         Screen::Profiles => profiles_screen(s, k),
         Screen::Settings => settings_screen(s, k),
     };
-    col().key("shell").w_full().h_full().padding(16.0).gap(12.0).child(head).child(status_bar(s, k)).child(
+    col().key("shell").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(10.0).child(head).child(el().w_full().h(1.0).fill(theme::line()).mt(-10.0)).child(status_bar(s, k)).child(
         col().key(format!("screen-{}", sel.unwrap_or(0))).w_full().gap(10.0).child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0),
     )
 }
@@ -462,7 +557,6 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         .child(spacer())
         .child(
             Button::new(t("업데이트 확인", "Check updates"))
-                .variant(ButtonVariant::Ghost)
                 .on_press(|s: &mut App| {
                     let (Some(g), ps) = (s.game(), s.providers()) else { return };
                     s.job(t("업데이트 확인 중", "Checking updates"), move || {
@@ -481,7 +575,6 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         )
         .child(
             Button::new(t("바닐라로 실행", "Play vanilla"))
-                .variant(ButtonVariant::Ghost)
                 .on_press(|s: &mut App| s.change(t("실행", "Launch"), |g| Adofai.launch(g, true).map(|()| t("모드 없이 실행했습니다", "Started without mods").into())))
                 .build(k),
         )
@@ -566,7 +659,8 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                     let key = key.clone();
                     s.change(t("켜기/끄기", "Toggle"), move |g| ops::set_enabled(g, &key, !on).map(outcome));
                 }).build(k))
-                .child(label(k, m.name.clone()))
+                // NeoUMM: a mod's name is bright when it is on, muted when off.
+                .child(text(m.name.clone()).font(k.ty.ui).color(if on { theme::text_strong() } else { theme::text2() }))
                 .child(muted(k, version));
             if let Some(i) = managed {
                 r = r.child(Badge::new(i.provider.clone()).build(k));
@@ -631,7 +725,7 @@ fn explore_screen(s: &App, k: &Kit) -> El {
                 s.load_remote();
             }).build(k))
             .child(spacer())
-            .child(Button::new(t("새로고침", "Refresh")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.load_remote()).build(k)),
+            .child(Button::new(t("새로고침", "Refresh")).on_press(|s: &mut App| s.load_remote()).build(k)),
     );
     for e in &s.remote_errors {
         out = out.child(text(e.clone()).font(k.ty.small).color(k.c.danger.fg).wrap());
@@ -871,8 +965,9 @@ fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
         Wizard::Preview => wizard_preview(s, k),
         Wizard::Done => wizard_done(s, k),
     };
-    col().key("wizard").w_full().h_full().padding(24.0).gap(14.0)
-        .child(text(t("NeoUMM 설치", "Set up NeoUMM")).font(k.ty.body_medium).color(k.c.text_strong))
+    col().key("wizard").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(12.0)
+        .child(row().h(40.0).center_y().child(title(k)).child(muted(k, t("설치", "setup")).pl(8.0)))
+        .child(el().w_full().h(1.0).fill(theme::line()).mt(-12.0))
         .child(progress)
         .child(status_bar(s, k))
         .child(col().key(format!("wizard-{at}")).w_full().gap(12.0).child(body).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0))
@@ -998,8 +1093,8 @@ fn demo_scan() -> Scan {
         m("Mods/Quartz", ModKind::Umm, "Quartz", "2.1.1", true),
         m("Mods/StutterFix", ModKind::Umm, "Stutter Fix", "2.8.1", true),
         m("Mods/TUFReplay", ModKind::Umm, "TUFReplay", "1.2.2", true),
-        m("Mods/Overlayer.dll", ModKind::Melon, "Overlayer", "", true),
-        m("Mods/Potassium.dll", ModKind::Melon, "Potassium", "", false),
+        m("Mods/Overlayer", ModKind::Melon, "Overlayer", "", true),
+        m("Mods/Potassium", ModKind::Melon, "Potassium", "", false),
     ];
     let inst = |slug: &str, name: &str, version: &str, provider: &str, files: &[&str]| state::Installed {
         slug: slug.into(),
@@ -1015,16 +1110,17 @@ fn demo_scan() -> Scan {
         beta: false,
     };
     let mut st = state::State::default();
-    st.mods = vec![inst("quartz", "Quartz", "2.1.1", "modlist", &["Mods/Quartz/Info.json"]), inst("tufreplay", "TUFReplay", "1.2.2", "tuf", &["Mods/TUFReplay/Info.json"]), inst("overlayer", "Overlayer", "5.9.1", "modlist", &["Mods/Overlayer.dll"])];
+    st.mods = vec![inst("quartz", "Quartz", "2.1.1", "modlist", &["Mods/Quartz/Info.json"]), inst("tufreplay", "TUFReplay", "1.2.2", "tuf", &["Mods/TUFReplay/Info.json"]), inst("overlayer", "Overlayer", "5.9.1", "modlist", &["Mods/Overlayer/Overlayer.dll"])];
     st.profiles.insert("casual".into(), vec![]);
-    st.profiles.insert("tournament".into(), vec!["Mods/Overlayer.dll".into(), "Mods/TUFReplay".into()]);
+    st.profiles.insert("tournament".into(), vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into()]);
     st.active_profile = Some("casual".into());
     let plan = MigrationPlan {
         steps: vec![
             Step::Remove { path: "MelonLoader".into(), why: t("MelonLoader; NeoUMM이 MelonLoader 모드를 직접 실행합니다", "MelonLoader; NeoUMM runs MelonLoader mods itself").into() },
             Step::Remove { path: "Plugins/UMMBridge.dll".into(), why: t("UMMBridge; NeoUMM이 UMM 모드를 직접 실행합니다", "UMMBridge; NeoUMM runs UMM mods itself").into() },
             Step::Move { from: "UMMMods/Quartz".into(), to: "Mods/Quartz".into(), why: t("NeoUMM에서 UMM 모드는 Mods/에 있습니다", "UMM mods live in Mods/ under NeoUMM").into() },
-            Step::Disable { key: "Mods/Quartz.Bootstrap.dll".into(), why: t("Mods/Quartz와 같은 모드라 하나만 남깁니다", "the same mod as Mods/Quartz, which is kept").into() },
+            Step::Move { from: "Mods/Overlayer.dll".into(), to: "Mods/Overlayer/Overlayer.dll".into(), why: t("NeoUMM은 MelonLoader 모드를 Mods/ 안의 자기 폴더에서 로드합니다", "NeoUMM loads MelonLoader mods from their own folder in Mods/").into() },
+            Step::Disable { key: "Mods/Quartz.Bootstrap".into(), why: t("Mods/Quartz와 같은 모드라 하나만 남깁니다", "the same mod as Mods/Quartz, which is kept").into() },
         ],
         kept: vec!["Mods".into(), "UserLibs".into(), "UserData".into(), "Mods/StutterFix/Settings.xml".into()],
         warnings: vec![format!("{} ./run.sh %command%", t("Steam 실행 옵션을 이렇게 설정하세요:", "Set the Steam launch option to:"))],

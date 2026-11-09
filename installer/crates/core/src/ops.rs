@@ -54,7 +54,15 @@ pub fn stage(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool) -> R
         bail!("{slug}: the download's sha256 {sha256} is not the {expected} the provider lists");
     }
     let file_name = final_url.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or(slug).to_string();
-    let ex = crate::archive::extract(&bytes, &file_name, &data_prefix(g))?;
+    let mut ex = crate::archive::extract(&bytes, &file_name, &data_prefix(g))?;
+    if ex.loader == "melonloader" {
+        // Its own folder in Mods/, unless a UMM mod has that name (a mod with both builds): then a separate one.
+        let mut folder = crate::archive::folder_name(&m.name, &m.slug);
+        if layout::is_umm_folder(&join(&g.root, &format!("Mods/{folder}"))) {
+            folder = format!("{folder} (MelonLoader)");
+        }
+        crate::archive::into_folder(&mut ex.files, &folder);
+    }
     if ex.files.iter().any(|(f, _)| f.starts_with(crate::DATA_DIR) || f.starts_with("UnityModManager/")) {
         bail!("{slug}: the archive writes into the loader's own folders");
     }
@@ -310,12 +318,25 @@ pub fn updates(g: &GameInstall, providers: &[ProviderConfig], game_id: &str) -> 
     out
 }
 
+/// Where a recorded file is after the transaction's moves, whether it was on or off (`.disabled`) when moved.
+fn follow(tx: &Tx, f: &str) -> String {
+    let off = format!("{f}{DISABLED}");
+    match tx.follow(&off) {
+        moved if moved != off => moved.strip_suffix(DISABLED).unwrap_or(&moved).to_string(),
+        _ => tx.follow(f),
+    }
+}
+
 /// Adopts the mods the modlist.org app recorded in `modlist_installed.json`, so they can be updated and removed
-/// here. Paths the migration moved (`UMMMods/` → `Mods/`) are followed; files that are gone are dropped.
+/// here. Paths the migration moved (`UMMMods/` → `Mods/`, `Mods/X.dll` → `Mods/X/X.dll`) are followed, in
+/// `state.lock` too; files that are gone are dropped.
 pub fn adopt_flutter(tx: &mut Tx) -> Result<()> {
     let root = tx.root().to_path_buf();
-    let Ok(list) = fsx::read_json::<Vec<serde_json::Value>>(&root.join("modlist_installed.json")) else { return Ok(()) };
     let mut st = state::load(&root)?;
+    for m in &mut st.mods {
+        m.files = m.files.iter().map(|f| follow(tx, f)).collect();
+    }
+    let list = fsx::read_json::<Vec<serde_json::Value>>(&root.join("modlist_installed.json")).unwrap_or_default();
     for m in list {
         let slug = m["slug"].as_str().unwrap_or_default().to_lowercase();
         if slug.is_empty() || st.find(&slug).is_some() {
@@ -326,7 +347,7 @@ pub fn adopt_flutter(tx: &mut Tx) -> Result<()> {
             .into_iter()
             .flatten()
             .filter_map(|f| fsx::safe_rel(f.as_str()?).ok())
-            .map(|f| f.strip_prefix("UMMMods/").map(|r| format!("Mods/{r}")).unwrap_or(f))
+            .map(|f| follow(tx, &f))
             .filter(|f| join(&root, f).is_file() || join(&root, &format!("{f}{DISABLED}")).is_file())
             .collect();
         if files.is_empty() {

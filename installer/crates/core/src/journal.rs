@@ -101,6 +101,21 @@ impl Tx {
         &self.record.id
     }
 
+    /// Where a path is after the moves this transaction made (a file, or a file inside a moved folder).
+    pub fn follow(&self, rel: &str) -> String {
+        let mut p = rel.to_string();
+        for e in &self.record.entries {
+            if let Entry::Move { from, to } = e {
+                if p == *from {
+                    p = to.clone();
+                } else if let Some(rest) = p.strip_prefix(&format!("{from}/")) {
+                    p = format!("{to}/{rest}");
+                }
+            }
+        }
+        p
+    }
+
     fn save(&self) -> Result<()> {
         fsx::write_json(&self.dir.join("journal.json"), &self.record)
     }

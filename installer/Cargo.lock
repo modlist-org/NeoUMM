@@ -1845,6 +1845,7 @@ dependencies = [
  "dirs",
  "neoumm-core",
  "neoumm-payload",
+ "serde_json",
  "tempfile",
 ]
 

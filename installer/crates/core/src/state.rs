@@ -53,6 +53,7 @@ impl Installed {
     /// The mods (layout keys) this install provides.
     pub fn keys(&self) -> Vec<String> {
         let mut k: Vec<String> = self.files.iter().filter_map(|f| crate::layout::key_of(f)).collect();
+        k.sort();
         k.dedup();
         k
     }

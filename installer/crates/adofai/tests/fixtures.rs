@@ -66,6 +66,7 @@ fn melonloader(r: &Path) {
     put(r, "MelonLoader.Bootstrap.so", "ml bootstrap");
     put(r, "setup_helper.sh", "#!/bin/sh");
     put(r, "Mods/Beta.dll", "beta");
+    put(r, "Mods/Beta.pdb", "beta symbols");
     put(r, "Mods/Gamma.dll.disabled", "gamma");
     put(r, "Plugins/Plug.dll", "plug");
     put(r, "UserLibs/Lib.dll", "lib");
@@ -81,7 +82,7 @@ fn ml_ummbridge(r: &Path) {
         "modlist_installed.json",
         r#"[{"slug":"ummbridge","name":"UMMBridge","version":"1.3.0","installedFiles":["Plugins/UMMBridge.dll"]},
             {"slug":"alpha","name":"Alpha","version":"1.0.0","installedFiles":["UMMMods/Alpha/Info.json","UMMMods/Alpha/Alpha.dll"]},
-            {"slug":"beta","name":"Beta","version":"2.0","isBeta":true,"installedFiles":["Mods/Beta.dll"]}]"#,
+            {"slug":"beta","name":"Beta Mod","version":"2.0","isBeta":true,"installedFiles":["Mods/Beta.dll"]}]"#,
     );
 }
 
@@ -137,6 +138,9 @@ fn check_migrated(g: &GameInstall) {
     assert_eq!(kinds, ["neoumm"], "{:?}", s.loaders);
     assert!(s.neoumm_current);
     assert!(!g.root.join("UMMMods").exists());
+    // NeoUMM loads MelonLoader mods only from their own folder.
+    let loose: Vec<String> = fsx::files_under(&g.root.join("Mods")).into_iter().filter(|f| !f.contains('/') && f.to_lowercase().contains(".dll")).collect();
+    assert!(loose.is_empty(), "{loose:?}");
     for m in &s.mods {
         assert!(["Mods/", "Plugins/", "BepInEx/plugins/"].iter().any(|p| m.key.starts_with(p)), "{}", m.key);
     }
@@ -224,7 +228,7 @@ fn melonloader_alone() {
     for gone in ["MelonLoader", "MelonLoader.Bootstrap.so", "setup_helper.sh"] {
         assert!(!t.path().join(gone).exists(), "{gone}");
     }
-    for kept in ["Mods/Beta.dll", "Mods/Gamma.dll.disabled", "Plugins/Plug.dll", "UserLibs/Lib.dll", "UserData/MelonPreferences.cfg"] {
+    for kept in ["Mods/Beta/Beta.dll", "Mods/Beta/Beta.pdb", "Mods/Gamma/Gamma.dll.disabled", "Plugins/Plug.dll", "UserLibs/Lib.dll", "UserData/MelonPreferences.cfg"] {
         assert!(t.path().join(kept).exists(), "{kept}");
     }
 }
@@ -241,7 +245,11 @@ fn melonloader_with_ummbridge() {
     let st = neoumm_core::state::load(t.path()).unwrap();
     let alpha = st.find("alpha").unwrap();
     assert_eq!(alpha.files, ["Mods/Alpha/Info.json", "Mods/Alpha/Alpha.dll"]);
-    assert!(st.find("beta").unwrap().beta);
+    let beta = st.find("beta").unwrap();
+    assert!(beta.beta);
+    // The modlist.org app's ML mod went into a folder named after it, and the record followed it.
+    assert_eq!(beta.files, ["Mods/Beta Mod/Beta.dll"]);
+    assert!(t.path().join("Mods/Beta Mod/Beta.dll").is_file() && t.path().join("Mods/Gamma/Gamma.dll.disabled").is_file());
     assert!(st.find("ummcompat").is_none(), "UMMBridge was removed, so it isn't adopted");
 }
 
@@ -254,7 +262,11 @@ fn duplicate_installs_keep_one() {
     let plan = Adofai.migrate(&g, &Adofai.scan_existing(&g));
     let disabled: Vec<&str> = plan.steps.iter().filter_map(|s| if let Step::Disable { key, .. } = s { Some(key.as_str()) } else { None }).collect();
     // Alpha 1.1.0 in Mods/ beats 1.0.0 from UMMMods; Quartz's UMM build beats its ML bootstrap.
-    assert_eq!(disabled, ["Mods/Alpha (UMMMods)", "Mods/Quartz.Bootstrap.dll"]);
+    assert_eq!(disabled, ["Mods/Alpha (UMMMods)", "Mods/Quartz.Bootstrap"]);
+    migrate(t.path());
+    let mods = neoumm_core::layout::scan(t.path());
+    let on = |k: &str| mods.iter().find(|m| m.key == k).unwrap().enabled;
+    assert!(on("Mods/Quartz") && !on("Mods/Quartz.Bootstrap"));
 }
 
 #[test]

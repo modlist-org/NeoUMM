@@ -390,6 +390,10 @@ fn main() -> Result<()> {
                 (false, true) => println!("NeoUMM: another version is installed; `neoumm runtime` installs {}", boot.version),
                 _ => println!("NeoUMM: not installed; run `neoumm migrate`"),
             }
+            let loose = m.migrate(&g, &e).steps.iter().filter(|s| matches!(s, Step::Move { from, .. } if from.starts_with("Mods/"))).count();
+            if loose > 0 {
+                println!("{loose} loose file(s) in Mods/ that NeoUMM won't load; `neoumm migrate` moves them into folders");
+            }
             if let Some(opt) = &boot.launch_option {
                 let set = boot.launch_option_ok(e.launch_option.as_deref());
                 println!("launch option: {}", if set { "ok".into() } else { format!("set it in Steam to `{opt}` (now: {})", e.launch_option.as_deref().unwrap_or("none")) });

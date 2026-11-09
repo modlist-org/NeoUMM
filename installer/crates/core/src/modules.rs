@@ -124,10 +124,26 @@ pub fn index_url(settings: &Settings) -> String {
     std::env::var("NEOUMM_MODULE_INDEX").ok().or_else(|| Some(settings.module_index.clone()).filter(|s| !s.is_empty())).unwrap_or_else(|| DEFAULT_INDEX.into())
 }
 
+/// The index and modules this build shipped with, used when the default index can't be reached (offline, or
+/// before it is published). Module bytes are still checked against the index's sha256.
+const SHIPPED: &[(&str, &[u8])] = &[("index.json", include_bytes!("../../../modules/index.json")), ("tuf.json", include_bytes!("../../../modules/tuf.json"))];
+
 fn get(url: &str) -> Result<Vec<u8>> {
-    match url.strip_prefix("file://") {
+    get_or_shipped(url, DEFAULT_INDEX.rsplit_once('/').map_or("", |(b, _)| b))
+}
+
+fn get_or_shipped(url: &str, shipped_base: &str) -> Result<Vec<u8>> {
+    let fetched = match url.strip_prefix("file://") {
         Some(path) => std::fs::read(path).with_context(|| format!("read {path}")),
-        None => Ok(crate::provider::fetch(url)?.0),
+        None => crate::provider::fetch(url).map(|r| r.0),
+    };
+    let shipped = url.strip_prefix(shipped_base).and_then(|r| r.strip_prefix('/')).and_then(|name| SHIPPED.iter().find(|(n, _)| *n == name));
+    match (fetched, shipped) {
+        (Err(e), Some((_, bytes))) => {
+            eprintln!("modules: {e:#}; using the copy built into the installer");
+            Ok(bytes.to_vec())
+        }
+        (r, _) => r,
     }
 }
 
@@ -193,6 +209,20 @@ mod tests {
             let m: Module = serde_json::from_slice(&bytes).unwrap();
             assert_eq!((m.id.as_str(), m.version.as_str(), &m.games), (e.id.as_str(), e.version.as_str(), &e.games));
         }
+    }
+
+    #[test]
+    fn an_unreachable_default_index_falls_back_to_the_shipped_copy() {
+        let base = "https://127.0.0.1:1/modules";
+        let index: Index = serde_json::from_slice(&get_or_shipped(&format!("{base}/index.json"), base).unwrap()).unwrap();
+        let tuf = index.modules.iter().find(|e| e.id == "tuf").unwrap();
+        let bytes = get_or_shipped(&format!("{base}/{}", tuf.url), base).unwrap();
+        assert_eq!(crate::hash::sha256_bytes(&bytes), tuf.sha256);
+        // Only the default index's own files fall back; any other address fails as it is.
+        assert!(get_or_shipped("https://127.0.0.1:1/other/index.json", base).is_err());
+        assert!(get_or_shipped(&format!("{base}/nope.json"), base).is_err());
+        // The real default address works now, published or not.
+        assert_eq!(fetch_index(DEFAULT_INDEX).unwrap().modules.len(), index.modules.len());
     }
 
     #[test]

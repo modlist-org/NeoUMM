@@ -271,6 +271,18 @@ impl GameModule for Adofai {
             }
             remove("UMMMods", "empty once its mods are in Mods/", &mut steps);
         }
+        // NeoUMM loads MelonLoader mods only from their own folder in Mods/.
+        let taken: Vec<String> = fs_names(&r.join("Mods")).into_iter().chain(moved.values().filter_map(|t| t.strip_prefix("Mods/").map(str::to_string))).collect();
+        for (folder, files) in loose_melons(r, taken) {
+            for f in files {
+                let to = format!("Mods/{folder}/{f}");
+                let dll = f.strip_suffix(layout::DISABLED).unwrap_or(&f);
+                if dll.to_ascii_lowercase().ends_with(".dll") {
+                    moved.insert(format!("Mods/{dll}"), format!("Mods/{folder}"));
+                }
+                steps.push(Step::Move { from: format!("Mods/{f}"), to, why: "NeoUMM loads MelonLoader mods from their own folder in Mods/".into() });
+            }
+        }
         if has("bepinex") {
             for f in ["BepInEx/core", ".doorstop_version", "doorstop_libs", "run_bepinex.sh", "changelog.txt"] {
                 remove(f, "BepInEx; NeoUMM loads BepInEx plugins itself", &mut steps);
@@ -369,6 +381,48 @@ impl GameModule for Adofai {
         cmd.spawn()?;
         Ok(())
     }
+}
+
+/// Loose MelonLoader mods in `Mods/` and the folder each goes to: the files the modlist.org app recorded for a
+/// mod go together into a folder named after it; any other DLL takes the files named like it (`X.dll`, `X.pdb`,
+/// `X.xml`) into a folder named after it. A name in `taken` (a UMM mod's folder) gets ` (MelonLoader)` added.
+fn loose_melons(r: &Path, mut taken: Vec<String>) -> Vec<(String, Vec<String>)> {
+    let mut loose: Vec<String> = fs_names(&r.join("Mods")).into_iter().filter(|n| r.join("Mods").join(n).is_file()).collect();
+    loose.sort();
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    let recorded = fsx::read_json::<Vec<serde_json::Value>>(&r.join("modlist_installed.json")).unwrap_or_default();
+    for m in &recorded {
+        let files: Vec<String> = m["installedFiles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f.as_str()?.strip_prefix("Mods/").filter(|f| !f.contains('/')))
+            .flat_map(|f| [f.to_string(), format!("{f}{}", layout::DISABLED)])
+            .filter(|f| loose.contains(f))
+            .collect();
+        if files.iter().any(|f| f.to_ascii_lowercase().contains(".dll")) {
+            loose.retain(|f| !files.contains(f));
+            let name = m["name"].as_str().or(m["slug"].as_str()).unwrap_or("Mod");
+            groups.push((neoumm_core::archive::folder_name(name, "Mod"), files));
+        }
+    }
+    let dlls: Vec<String> = loose.iter().filter(|f| f.to_ascii_lowercase().strip_suffix(layout::DISABLED).unwrap_or(&f.to_ascii_lowercase()).ends_with(".dll")).cloned().collect();
+    for dll in dlls {
+        let stem = dll.split(".dll").next().unwrap_or(&dll).to_string();
+        let files: Vec<String> = loose.iter().filter(|f| **f == dll || (!f.to_ascii_lowercase().contains(".dll") && f.strip_prefix(&format!("{stem}.")).is_some())).cloned().collect();
+        loose.retain(|f| !files.contains(f));
+        groups.push((neoumm_core::archive::folder_name(&stem, "Mod"), files));
+    }
+    for (folder, _) in &mut groups {
+        let base = folder.clone();
+        let mut n = 1;
+        while taken.iter().any(|t| t.eq_ignore_ascii_case(folder)) {
+            *folder = if n == 1 { format!("{base} (MelonLoader)") } else { format!("{base} (MelonLoader {n})") };
+            n += 1;
+        }
+        taken.push(folder.clone());
+    }
+    groups
 }
 
 /// The loader's summary line and the mods that didn't load.
