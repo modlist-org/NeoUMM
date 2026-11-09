@@ -8,7 +8,8 @@ namespace UnityModManagerNet
         public partial class UI
         {
             // The window's text in other languages, keyed by its English text; anything missing shows in English. Logs stay
-            // English. Pretendard has Latin and Hangul; Unity draws other scripts, like Chinese, from an OS font that has them.
+            // English. Pretendard has Latin and Hangul; a Chinese window draws with Noto Sans SC instead (LoadFonts). Anything
+            // neither has comes from an OS font that has it.
             static readonly Dictionary<string, Dictionary<string, string>> translations = new Dictionary<string, Dictionary<string, string>>
             {
                 ["ko"] = new Dictionary<string, string>
@@ -129,7 +130,7 @@ namespace UnityModManagerNet
                     ["Apply size"] = "应用尺寸",
                     ["Appearance"] = "外观",
                     ["Font"] = "字体",
-                    ["Pretendard (built-in)"] = "Pretendard（内置）",
+                    ["Pretendard (built-in)"] = "Noto Sans SC（内置）",
                     ["Scale"] = "缩放",
                     ["Apply scale"] = "应用缩放",
                     ["Mod hotkeys"] = "模组快捷键",
@@ -147,13 +148,25 @@ namespace UnityModManagerNet
             static string languageCode = "";
             static Dictionary<string, string> language;
 
+            // The language chosen in Settings, or the system's.
+            static string CurrentLanguage
+            {
+                get
+                {
+                    // Read on first use: OnGUI runs on the main thread, where Unity answers.
+                    if (systemLanguage == null)
+                    {
+                        var system = Application.systemLanguage;
+                        systemLanguage = system == SystemLanguage.Korean ? "ko"
+                            : system == SystemLanguage.ChineseSimplified || system == SystemLanguage.Chinese ? "zh-CN" : "en";
+                    }
+                    return Params.Language ?? systemLanguage;
+                }
+            }
+
             internal static string T(string text)
             {
-                // Read on first use: OnGUI runs on the main thread, where Unity answers.
-                var system = Application.systemLanguage;
-                systemLanguage = systemLanguage ?? (system == SystemLanguage.Korean ? "ko"
-                    : system == SystemLanguage.ChineseSimplified || system == SystemLanguage.Chinese ? "zh-CN" : "en");
-                var code = Params.Language ?? systemLanguage;
+                var code = CurrentLanguage;
                 if (code != languageCode)
                 {
                     languageCode = code;

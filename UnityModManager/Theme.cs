@@ -321,9 +321,14 @@ namespace UnityModManagerNet
             private void LoadFonts()
             {
                 var name = Params.UIFont ?? "";
-                if (regularFont != null && name == loadedFont)
+                // Pretendard has no Chinese, so a Chinese window draws with Noto Sans SC.
+                var files = name.Length == 0 && CurrentLanguage == "zh-CN"
+                    ? new[] { "NotoSansSC-Regular.otf", "NotoSansSC-Medium.otf" }
+                    : new[] { "Pretendard-Regular.otf", "Pretendard-SemiBold.otf" };
+                var key = name.Length > 0 ? name : files[0];
+                if (regularFont != null && key == loadedFont)
                     return;
-                loadedFont = name;
+                loadedFont = key;
                 if (name.Length > 0)
                 {
                     regularFont = strongFont = Font.CreateDynamicFontFromOSFont(name, Scale(globalFontSize));
@@ -331,17 +336,17 @@ namespace UnityModManagerNet
                     return;
                 }
                 var dir = Path.GetDirectoryName(typeof(UI).Assembly.Location);
-                var regular = Path.Combine(dir, "Pretendard-Regular.otf");
-                var semibold = Path.Combine(dir, "Pretendard-SemiBold.otf");
-                if (canLoadFontFiles && File.Exists(regular) && File.Exists(semibold))
+                var regular = Path.Combine(dir, files[0]);
+                var strong = Path.Combine(dir, files[1]);
+                if (canLoadFontFiles && File.Exists(regular) && File.Exists(strong))
                 {
                     // A font loaded from a file has no default size, so every style sets one.
                     regularFont = new Font(regular);
-                    strongFont = new Font(semibold);
+                    strongFont = new Font(strong);
                     strongStyle = FontStyle.Normal;
                     return;
                 }
-                Logger.Error("Can't load the Pretendard fonts next to UnityModManager.dll, using Unity's default font.");
+                Logger.Error($"Can't load {files[0]} and {files[1]} next to UnityModManager.dll, using Unity's default font.");
                 regularFont = strongFont = mSkin.font;
                 strongStyle = FontStyle.Bold;
             }

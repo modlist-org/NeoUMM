@@ -69,7 +69,7 @@
       <UmmFiles Include="$(TargetDir)UnityModManager.dll;$(TargetDir)UnityModManager.xml;$(TargetDir)0Harmony.dll;$(TargetDir)MelonLoader.dll;$(TargetDir)BepInEx.dll;$(TargetDir)0Harmony.ILManipulators.dll;$(TargetDir)MonoMod.Utils.dll;$(TargetDir)Mono.Cecil.dll;$(TargetDir)dnlib.dll;$(LibDir)Harmony/1.2/*.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(UmmFiles)" DestinationFolder="$(DistDir)UnityModManager" />
-    <Copy SourceFiles="$(LibDir)Pretendard/Pretendard-Regular.otf;$(LibDir)Pretendard/Pretendard-SemiBold.otf;$(LibDir)Pretendard/Pretendard-OFL.txt;$(LibDir)Lucide/Lucide.ttf;$(LibDir)Lucide/Lucide-LICENSE.txt" DestinationFolder="$(DistDir)UnityModManager" />
+    <Copy SourceFiles="$(LibDir)Pretendard/Pretendard-Regular.otf;$(LibDir)Pretendard/Pretendard-SemiBold.otf;$(LibDir)Pretendard/Pretendard-OFL.txt;$(LibDir)NotoSansSC/NotoSansSC-Regular.otf;$(LibDir)NotoSansSC/NotoSansSC-Medium.otf;$(LibDir)NotoSansSC/NotoSansSC-OFL.txt;$(LibDir)Lucide/Lucide.ttf;$(LibDir)Lucide/Lucide-LICENSE.txt" DestinationFolder="$(DistDir)UnityModManager" />
     <Copy SourceFiles="$(LibDir)winhttp_x64.dll" DestinationFiles="$(DistDir)winhttp.dll" />
     <Copy SourceFiles="$(LibDir)libdoorstop_x64.so" DestinationFiles="$(DistDir)libdoorstop.so" />
     <Copy SourceFiles="$(LibDir)libdoorstop.dylib;$(LibDir)run.sh;$(LibDir)doorstop_config.ini" DestinationFolder="$(DistDir)" />

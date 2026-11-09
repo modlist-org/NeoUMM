@@ -854,6 +854,8 @@ namespace UnityModManagerNet
                         {
                             Params.Language = languageCodes[i];
                             mLanguageListOpen = false;
+                            // Chinese has its own font: restyle with it.
+                            mUIScaleChanged = true;
                         }
                     }
                 }, "", dropdownList, GUILayout.MinWidth(Mathf.Max(b.width, Scale(160))));
