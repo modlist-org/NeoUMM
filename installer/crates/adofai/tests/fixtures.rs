@@ -382,7 +382,10 @@ fn profiles_hold_different_mods_and_settings() {
     let main = snapshot(t.path());
     let has = |k: &str| t.path().join(k).exists();
     let read = |k: &str| fs::read_to_string(t.path().join(k)).unwrap();
-    ops::profile_save(&g, "main").unwrap();
+    // Every game folder starts with "main".
+    assert!(matches!(ops::ensure_profile(&g).unwrap(), Outcome::Done(_)));
+    assert_eq!(ops::ensure_profile(&g).unwrap(), Outcome::Nothing);
+    assert_eq!(state::load(t.path()).unwrap().active_profile.as_deref(), Some(ops::MAIN_PROFILE));
     // Main saved; now remove its mods, add another, change settings, and save that as "together".
     ops::uninstall(&g, "Mods/Alpha").unwrap();
     ops::uninstall(&g, "bar").unwrap();

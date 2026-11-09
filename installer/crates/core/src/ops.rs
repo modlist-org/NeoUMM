@@ -310,6 +310,18 @@ pub fn profile_save(g: &GameInstall, name: &str) -> Result<Outcome> {
     Ok(out)
 }
 
+/// The profile a game folder starts with.
+pub const MAIN_PROFILE: &str = "main";
+
+/// Saves the mod folders as the profile `main` when there is no profile yet. `Nothing` otherwise, and while the
+/// game runs.
+pub fn ensure_profile(g: &GameInstall) -> Result<Outcome> {
+    if g.running() || !state::load(&g.root)?.profiles.is_empty() {
+        return Ok(Outcome::Nothing);
+    }
+    profile_save(g, MAIN_PROFILE)
+}
+
 // The active profile's snapshot, whose hashes spare rehashing unchanged files.
 fn cached(root: &Path, st: &State) -> Option<snapshot::Manifest> {
     let id = st.active_profile.as_ref().and_then(|a| st.profiles.get(a)).and_then(|p| p.snapshot.as_ref())?;

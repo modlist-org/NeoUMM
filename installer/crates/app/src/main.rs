@@ -356,7 +356,13 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.wizard = Some(Wizard::Preview);
                 }
                 let queued = x.pending > 0 && !x.running;
+                let unprofiled = !foreign && !queued && !x.running && x.st.profiles.is_empty();
                 s.scan = Some(*x);
+                if unprofiled && !s.running {
+                    s.change(t("기본 프로필 만드는 중", "Making the main profile"), |g| {
+                        ops::ensure_profile(g).map(|_| format!("{} {}", t("기본 프로필을 만들었습니다:", "Made the main profile:"), ops::MAIN_PROFILE))
+                    });
+                }
                 // Changes queued while the game ran, and it isn't running now (it closed while the app was shut).
                 if queued && !s.running && !s.pending_tried {
                     s.pending_tried = true;
