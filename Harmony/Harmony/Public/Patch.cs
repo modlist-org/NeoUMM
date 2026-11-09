@@ -158,7 +158,7 @@ namespace HarmonyLib
 #endif
 		public Patch[] finalizers = [];
 
-		/// <summary>HarmonyX IL manipulators; always empty</summary>
+		/// <summary>HarmonyX IL manipulators; always empty, as they are kept in <see cref="transpilers"/></summary>
 		///
 		public Patch[] ilmanipulators = [];
 
@@ -278,6 +278,15 @@ namespace HarmonyLib
 				? []
 				: [.. current.Where(patch => patch.owner != owner)];
 		}
+
+		/// <summary>Removes HarmonyX IL manipulators, which are kept in <see cref="transpilers"/></summary>
+		/// <param name="owner">The owner of the IL manipulators, or <c>*</c> for all</param>
+		///
+		public void RemoveILManipulator(string owner) => RemoveTranspilers(owner, true);
+
+		// Removes either the real transpilers or the IL manipulators kept with them.
+		internal void RemoveTranspilers(string owner, bool manipulators) =>
+			transpilers = [.. transpilers.Where(p => (owner != "*" && p.owner != owner) || ILManipulation.Is(p.PatchMethod) != manipulators)];
 	}
 
 	/// <summary>A serializable patch</summary>

@@ -385,8 +385,11 @@ namespace HarmonyLib
 			// pass2 - filter through all processors
 			//
 			var codeTranspiler = new CodeTranspiler(ilInstructions);
-			transpilers.Do(codeTranspiler.Add);
+			transpilers.DoIf(transpiler => !ILManipulation.Is(transpiler), codeTranspiler.Add);
 			var codeInstructions = codeTranspiler.GetResult(generator, method);
+			var manipulators = transpilers.FindAll(ILManipulation.Is);
+			if (manipulators.Count > 0)
+				codeInstructions = ILManipulation.Apply(method, generator, variables, codeInstructions, manipulators);
 
 			if (emitter is null)
 				return codeInstructions;

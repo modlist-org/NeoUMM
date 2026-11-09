@@ -10,6 +10,8 @@ Extract the release into the game folder (next to the game executable). Mods go 
 - **Linux / macOS**: launch through `run.sh`. On Steam set the launch options to `./run.sh %command%`.
 - **Apple Silicon**: games run natively (arm64). The one gap: Harmony can't patch `InternalCall` methods (engine methods with no IL) on arm64, and says so when a mod tries.
 
+HarmonyX IL manipulators (`[HarmonyILManipulator]`, MonoMod's `ILContext`) work too. They run after the transpilers and see only the original method's code, not the prefixes and postfixes.
+
 An optional `UnityModManager/Config.xml` can still override `ModsDirectory`, `StartingPoint`, `UIStartingPoint`, `SessionStartPoint`, `SessionStopPoint` and `GameVersionPoint`.
 
 ### Build
@@ -17,6 +19,7 @@ An optional `UnityModManager/Config.xml` can still override `ModsDirectory`, `St
 
 ### Libraries used in the project.
 - [Harmony](https://github.com/pardeike/Harmony)
+- [MonoMod](https://github.com/MonoMod/MonoMod) and [Mono.Cecil](https://github.com/jbevain/cecil)
 - [UnityDoorstop](https://github.com/NeighTools/UnityDoorstop)
 - [dnlib](https://github.com/0xd4d/dnlib)
 - [TinyJson](https://github.com/zanders3/json)

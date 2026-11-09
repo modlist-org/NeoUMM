@@ -18,6 +18,7 @@ namespace HarmonyLib
 		HarmonyMethod postfix;
 		HarmonyMethod transpiler;
 		HarmonyMethod finalizer;
+		HarmonyMethod ilmanipulator;
 
 		internal static readonly object locker = new();
 
@@ -143,6 +144,7 @@ namespace HarmonyLib
 				patchInfo.AddPostfixes(instance.Id, postfix);
 				patchInfo.AddTranspilers(instance.Id, transpiler);
 				patchInfo.AddFinalizers(instance.Id, finalizer);
+				patchInfo.AddTranspilers(instance.Id, ilmanipulator);
 
 				var replacement = PatchFunctions.UpdateWrapper(original, patchInfo);
 
@@ -167,8 +169,10 @@ namespace HarmonyLib
 					patchInfo.RemovePrefix(harmonyID);
 				if (type == HarmonyPatchType.All || type == HarmonyPatchType.Postfix)
 					patchInfo.RemovePostfix(harmonyID);
-				if (type == HarmonyPatchType.All || type == HarmonyPatchType.Transpiler)
+				if (type == HarmonyPatchType.All)
 					patchInfo.RemoveTranspiler(harmonyID);
+				if (type == HarmonyPatchType.Transpiler || type == HarmonyPatchType.ILManipulator)
+					patchInfo.RemoveTranspilers(harmonyID, type == HarmonyPatchType.ILManipulator);
 				if (type == HarmonyPatchType.All || type == HarmonyPatchType.Finalizer)
 					patchInfo.RemoveFinalizer(harmonyID);
 				var replacement = PatchFunctions.UpdateWrapper(original, patchInfo);
@@ -323,6 +327,26 @@ namespace HarmonyLib
 		{
 			return MethodBodyReader.GetInstructions(generator, method)
 				.Select(instr => new KeyValuePair<OpCode, object>(instr.opcode, instr.operand));
+		}
+
+		/// <summary>Adds a HarmonyX IL manipulator, which runs after the transpilers</summary>
+		/// <param name="ilmanipulator">The IL manipulator as a <see cref="HarmonyMethod"/></param>
+		/// <returns>A <see cref="PatchProcessor"/> for chaining calls</returns>
+		///
+		public PatchProcessor AddILManipulator(HarmonyMethod ilmanipulator)
+		{
+			this.ilmanipulator = ilmanipulator;
+			return this;
+		}
+
+		/// <summary>Adds a HarmonyX IL manipulator, which runs after the transpilers</summary>
+		/// <param name="fixMethod">The IL manipulator method</param>
+		/// <returns>A <see cref="PatchProcessor"/> for chaining calls</returns>
+		///
+		public PatchProcessor AddILManipulator(MethodInfo fixMethod)
+		{
+			ilmanipulator = new HarmonyMethod(fixMethod);
+			return this;
 		}
 	}
 }

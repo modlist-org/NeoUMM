@@ -247,6 +247,19 @@ namespace UnityModManagerNet
             {
                 filename = "0Harmony.dll";
             }
+            else
+            {
+                // HarmonyX IL manipulators: the runner and the MonoMod.Utils/Mono.Cecil that HarmonyX mods compile against.
+                // Any version already loaded serves every mod, so they all share one set of types.
+                var name = args.Name.Split(',')[0];
+                if (name == "0Harmony.ILManipulators" || name == "MonoMod.Utils" || name == "Mono.Cecil")
+                {
+                    assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == name);
+                    if (assembly != null)
+                        return assembly;
+                    filename = name + ".dll";
+                }
+            }
 
             if (filename != null)
             {

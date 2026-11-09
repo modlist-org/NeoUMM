@@ -30,6 +30,7 @@ namespace HarmonyLib
 						postfixes.Add(patch.info);
 						break;
 					case HarmonyPatchType.Transpiler:
+					case HarmonyPatchType.ILManipulator:
 						transpilers.Add(patch.info);
 						break;
 					case HarmonyPatchType.Finalizer:
@@ -75,6 +76,7 @@ namespace HarmonyLib
 			HarmonyPatchType.Transpiler,
 			HarmonyPatchType.Finalizer,
 			HarmonyPatchType.ReversePatch,
+			HarmonyPatchType.ILManipulator,
 		];
 
 		internal HarmonyMethod info;
@@ -134,11 +136,7 @@ namespace HarmonyLib
 		{
 			var single = Create(patch);
 			if (single is null)
-			{
-				if (patch.Name == "ILManipulator" || patch.GetCustomAttributes(true).Any(attr => attr is HarmonyILManipulator))
-					HarmonyLib.Tools.Logger.LogText(HarmonyLib.Tools.Logger.LogChannel.Error, $"IL manipulator {patch.FullDescription()} is ignored: it needs HarmonyX");
 				return [];
-			}
 
 			var infos = patch.GetCustomAttributes(true)
 				.Where(attr => attr.GetType().BaseType.FullName == PatchTools.harmonyAttributeFullName)

@@ -327,36 +327,40 @@ namespace HarmonyLib
 		///
 		public void PatchAll(Type type) => CreateClassProcessor(type, true).Patch();
 
-		/// <summary>The HarmonyX overload of Patch with an IL manipulator, which is not supported</summary>
+		/// <summary>The HarmonyX overload of Patch with an IL manipulator</summary>
 		/// <param name="original">The original method/constructor</param>
 		/// <param name="prefix">An optional prefix method wrapped in a <see cref="HarmonyMethod"/> object</param>
 		/// <param name="postfix">An optional postfix method wrapped in a <see cref="HarmonyMethod"/> object</param>
 		/// <param name="transpiler">An optional transpiler method wrapped in a <see cref="HarmonyMethod"/> object</param>
 		/// <param name="finalizer">An optional finalizer method wrapped in a <see cref="HarmonyMethod"/> object</param>
-		/// <param name="ilmanipulator">Must be null: IL manipulators are not supported</param>
+		/// <param name="ilmanipulator">An optional IL manipulator wrapped in a <see cref="HarmonyMethod"/> object</param>
 		/// <returns>The replacement method that was created to patch the original method</returns>
 		///
 		[HarmonyXOverload]
 		public MethodInfo Patch(MethodBase original, HarmonyMethod prefix, HarmonyMethod postfix, HarmonyMethod transpiler, HarmonyMethod finalizer, HarmonyMethod ilmanipulator)
 		{
-			if (ilmanipulator?.method is not null)
-				throw new NotSupportedException($"IL manipulator {ilmanipulator.method.FullDescription()} needs HarmonyX; use a transpiler instead");
-			return Patch(original, prefix, postfix, transpiler, finalizer);
+			var processor = CreateProcessor(original);
+			_ = processor.AddPrefix(prefix);
+			_ = processor.AddPostfix(postfix);
+			_ = processor.AddTranspiler(transpiler);
+			_ = processor.AddFinalizer(finalizer);
+			_ = processor.AddILManipulator(ilmanipulator);
+			return processor.Patch();
 		}
 
-		/// <summary>The HarmonyX overload of ReversePatch with an IL manipulator, which is not supported</summary>
+		/// <summary>The HarmonyX overload of ReversePatch with an IL manipulator</summary>
 		/// <param name="original">The original method/constructor you want to duplicate</param>
 		/// <param name="standin">Your stub method as <see cref="HarmonyMethod"/> that will become the original</param>
 		/// <param name="transpiler">An optional transpiler that will be applied during the process</param>
-		/// <param name="ilmanipulator">Must be null: IL manipulators are not supported</param>
+		/// <param name="ilmanipulator">An optional IL manipulator; a reverse patch can have it or a transpiler, not both</param>
 		/// <returns>The replacement method that was created to patch the stub method</returns>
 		///
 		[HarmonyXOverload]
 		public static MethodInfo ReversePatch(MethodBase original, HarmonyMethod standin, MethodInfo transpiler, MethodInfo ilmanipulator)
 		{
-			if (ilmanipulator is not null)
-				throw new NotSupportedException($"IL manipulator {ilmanipulator.FullDescription()} needs HarmonyX; use a transpiler instead");
-			return ReversePatch(original, standin, transpiler);
+			if (transpiler is not null && ilmanipulator is not null)
+				throw new NotSupportedException($"Reverse patch {standin?.method.FullDescription()} has both a transpiler and an IL manipulator; this Harmony supports one of them");
+			return ReversePatch(original, standin, transpiler ?? ilmanipulator);
 		}
 
 		/// <summary>Creates a Harmony instance and applies the patches of one class (HarmonyX)</summary>

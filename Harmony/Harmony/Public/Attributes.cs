@@ -55,7 +55,7 @@ namespace HarmonyLib
 		Finalizer,
 		/// <summary>A reverse patch</summary>
 		ReversePatch,
-		/// <summary>An IL manipulator (HarmonyX; not supported)</summary>
+		/// <summary>A HarmonyX IL manipulator</summary>
 		ILManipulator
 	}
 
@@ -699,7 +699,7 @@ namespace HarmonyLib
 		public HarmonyEmitIL(string dir) => info.debugEmitPath = dir;
 	}
 
-	/// <summary>Marks a HarmonyX IL manipulator, which this Harmony does not run</summary>
+	/// <summary>Marks a HarmonyX IL manipulator</summary>
 	///
 	[AttributeUsage(AttributeTargets.Method)]
 	public class HarmonyILManipulator : Attribute

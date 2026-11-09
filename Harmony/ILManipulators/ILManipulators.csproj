@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!-- Runs HarmonyX IL manipulators; 0Harmony loads it by name the first time a patch has one. -->
+	<PropertyGroup>
+		<TargetFramework>net35</TargetFramework>
+		<LangVersion>latest</LangVersion>
+		<AssemblyName>0Harmony.ILManipulators</AssemblyName>
+		<RootNamespace>HarmonyLib</RootNamespace>
+		<Version>$(HarmonyVersion)</Version>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+		<!-- What MelonLoader 0.7.3 ships (with Mono.Cecil 0.10.4); mods built against HarmonyX bind to these. -->
+		<PackageReference Include="MonoMod.Utils" Version="22.7.31.1" />
+		<ProjectReference Include="..\Harmony\Harmony.csproj" SetConfiguration="Configuration=ReleaseFat" SetTargetFramework="TargetFramework=net35" Private="false" />
+	</ItemGroup>
+
+</Project>

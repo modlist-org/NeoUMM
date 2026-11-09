@@ -24,9 +24,9 @@ namespace HarmonyLib
 		/// 
 		public readonly ReadOnlyCollection<Patch> Finalizers;
 
-		/// <summary>HarmonyX IL manipulators; always empty</summary>
+		/// <summary>A collection of HarmonyX IL manipulator <see cref="Patch"/></summary>
 		///
-		public readonly ReadOnlyCollection<Patch> ILManipulators = new List<Patch>().AsReadOnly();
+		public readonly ReadOnlyCollection<Patch> ILManipulators;
 
 		/// <summary>Gets all owners (Harmony IDs) or all known patches</summary>
 		/// <value>The patch owners</value>
@@ -40,6 +40,7 @@ namespace HarmonyLib
 				result.UnionWith(Postfixes.Select(p => p.owner));
 				result.UnionWith(Transpilers.Select(p => p.owner));
 				result.UnionWith(Finalizers.Select(p => p.owner));
+				result.UnionWith(ILManipulators.Select(p => p.owner));
 				return result.ToList().AsReadOnly();
 			}
 		}
@@ -59,7 +60,9 @@ namespace HarmonyLib
 
 			Prefixes = prefixes.ToList().AsReadOnly();
 			Postfixes = postfixes.ToList().AsReadOnly();
-			Transpilers = transpilers.ToList().AsReadOnly();
+			// IL manipulators are stored with the transpilers
+			Transpilers = transpilers.Where(p => !ILManipulation.Is(p.PatchMethod)).ToList().AsReadOnly();
+			ILManipulators = transpilers.Where(p => ILManipulation.Is(p.PatchMethod)).ToList().AsReadOnly();
 			Finalizers = finalizers.ToList().AsReadOnly();
 		}
 	}

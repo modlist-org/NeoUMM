@@ -36,7 +36,10 @@ namespace HarmonyLib
 
 			standin.reversePatchType = type;
 			var transpiler = GetTranspiler(standin.method);
-			return PatchFunctions.ReversePatch(standin, original, transpiler);
+			var manipulator = GetManipulator(standin.method);
+			if (transpiler is not null && manipulator is not null)
+				throw new NotSupportedException($"Reverse patch {standin.method.FullDescription()} has both a transpiler and an IL manipulator; this Harmony supports one of them");
+			return PatchFunctions.ReversePatch(standin, original, transpiler ?? manipulator);
 		}
 
 		internal static MethodInfo GetTranspiler(MethodInfo method)
@@ -51,5 +54,9 @@ namespace HarmonyLib
 				return m.Name.StartsWith($"<{methodName}>");
 			});
 		}
+
+		// HarmonyX: a local function of the stand-in that takes an ILContext.
+		internal static MethodInfo GetManipulator(MethodInfo method) => AccessTools.GetDeclaredMethods(method.DeclaringType)
+			.FirstOrDefault(m => m.Name.StartsWith($"<{method.Name}>") && m.GetParameters().Any(p => p.ParameterType.FullName == "MonoMod.Cil.ILContext"));
 	}
 }
