@@ -81,6 +81,8 @@ namespace UnityModManagerNet
         /// Time since the Doorstop entry. Null when started by an injected game assembly.
         /// </summary>
         internal static System.Diagnostics.Stopwatch bootClock;
+        static System.Threading.Thread mainThread;
+        // Boot first: the main thread waits for it before the first assembly it loads.
         static System.Threading.Thread[] prepareThreads;
         static string hookAssembly;
         static int countMods;
@@ -94,24 +96,49 @@ namespace UnityModManagerNet
             bootClock = System.Diagnostics.Stopwatch.StartNew();
             Logger.Clear();
             AppDomain.CurrentDomain.AssemblyResolve += CurrentDomain_AssemblyResolve;
-            Config = GameInfo.Load();
-            if (Config == null)
-                return;
-
-            hookAssembly = Injector.ResolveStartingPoint();
-            AppDomain.CurrentDomain.AssemblyLoad += OnLoad;
-
-            // Unity spends about half a second initializing the engine before loading game assemblies; prepare in parallel.
-            prepareThreads = new[] { new System.Threading.Thread(Prepare), new System.Threading.Thread(ParseMods), new System.Threading.Thread(WarmUpHarmony) };
+            // Unity waits for this method, then spends about half a second initializing the engine before loading game
+            // assemblies. Everything else happens in parallel, even reading the config (~75 ms of first-use XML, JSON and Regex).
+            mainThread = System.Threading.Thread.CurrentThread;
+            prepareThreads = new[] { new System.Threading.Thread(Boot), new System.Threading.Thread(Prepare), new System.Threading.Thread(WarmUpHarmony) };
             foreach (var thread in prepareThreads)
             {
                 thread.IsBackground = true;
                 thread.Start();
             }
+            AppDomain.CurrentDomain.AssemblyLoad += OnLoad;
+        }
+
+        static void Boot()
+        {
+            try
+            {
+                Config = GameInfo.Load();
+                if (Config == null)
+                    return;
+
+                hookAssembly = Injector.ResolveStartingPoint();
+            }
+            catch (Exception e)
+            {
+                // An exception escaping a thread would end the game; without a config, mods just don't start.
+                Logger.LogException("Boot", e);
+                Config = null;
+                return;
+            }
+            ParseMods();
         }
 
         static void OnLoad(object sender, AssemblyLoadEventArgs args)
         {
+            // Unity loads the hook assembly on its main thread; other threads (the boot thread included) never need to wait.
+            if (System.Threading.Thread.CurrentThread != mainThread)
+                return;
+            prepareThreads[0].Join();
+            if (Config == null)
+            {
+                AppDomain.CurrentDomain.AssemblyLoad -= OnLoad;
+                return;
+            }
             if (args.LoadedAssembly.ManifestModule.Name != hookAssembly)
                 return;
 
