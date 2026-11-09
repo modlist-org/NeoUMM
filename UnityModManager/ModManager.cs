@@ -296,6 +296,35 @@ namespace UnityModManagerNet
             }
         }
 
+        // Mods allocate a lot while loading, mostly in Harmony, and the GC would run dozens of times over it. It is off
+        // from the first mod to the last, through Unity's GarbageCollector (2018.3+), if nothing else set the mode.
+        private static PropertyInfo gcMode;
+
+        private static bool PauseGC()
+        {
+            try
+            {
+                gcMode = (Type.GetType("UnityEngine.Scripting.GarbageCollector, UnityEngine.CoreModule") ?? Type.GetType("UnityEngine.Scripting.GarbageCollector, UnityEngine"))?.GetProperty("GCMode");
+                if (gcMode == null || Convert.ToInt32(gcMode.GetValue(null, null)) != 1) // Enabled
+                    return false;
+                gcMode.SetValue(null, Enum.ToObject(gcMode.PropertyType, 0), null); // Disabled
+                return true;
+            }
+            catch (Exception e)
+            {
+                Logger.Log($"Could not pause the GC while loading: {e.Message}");
+                return false;
+            }
+        }
+
+        private static void ResumeGC()
+        {
+            // A mod that set the mode meanwhile keeps its setting.
+            if (Convert.ToInt32(gcMode.GetValue(null, null)) == 0)
+                gcMode.SetValue(null, Enum.ToObject(gcMode.PropertyType, 1), null);
+            Logger.Log($"GC was paused while loading; heap {GC.GetTotalMemory(false) >> 20} MB.");
+        }
+
         private static void _Start()
         {
             if (!Initialize())
@@ -315,27 +344,36 @@ namespace UnityModManagerNet
 
             GameScripts.OnBeforeLoadMods();
 
-            Melons.StartPlugins();
-
-            if (modEntries.Count > 0)
+            var gcPaused = PauseGC();
+            try
             {
-                Logger.Log($"Loading mods.");
-                foreach (var mod in modEntries)
+                Melons.StartPlugins();
+
+                if (modEntries.Count > 0)
                 {
-                    if (!mod.Enabled)
+                    Logger.Log($"Loading mods.");
+                    foreach (var mod in modEntries)
                     {
-                        mod.Logger.Log("To skip (disabled).");
-                    }
-                    else
-                    {
-                        mod.Active = true;
+                        if (!mod.Enabled)
+                        {
+                            mod.Logger.Log("To skip (disabled).");
+                        }
+                        else
+                        {
+                            mod.Active = true;
+                        }
                     }
                 }
+
+                Melons.StartMods();
+
+                BepInExPlugins.Start();
             }
-
-            Melons.StartMods();
-
-            BepInExPlugins.Start();
+            finally
+            {
+                if (gcPaused)
+                    ResumeGC();
+            }
 
             //ApplySkins();
 
