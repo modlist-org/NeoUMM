@@ -139,7 +139,7 @@ pub struct Download {
     pub beta: bool,
 }
 
-const UA: &str = concat!("neoumm-installer/", env!("CARGO_PKG_VERSION"), " (+https://git.yunizun.org/square3ang/NeoUMM)");
+const UA: &str = concat!("neoumm-installer/", env!("CARGO_PKG_VERSION"), " (+https://github.com/modlist-org/NeoUMM)");
 const CACHE_TTL: Duration = Duration::from_secs(600);
 const MAX_DOWNLOAD: u64 = 1 << 30;
 

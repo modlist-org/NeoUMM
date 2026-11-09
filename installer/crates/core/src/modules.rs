@@ -45,7 +45,7 @@ const BASE: &str = include_str!("../modules/base.json");
 
 /// The index of downloadable modules. `NEOUMM_MODULE_INDEX` (or the setting) points elsewhere, including a local
 /// `file://` index for development.
-pub const DEFAULT_INDEX: &str = "https://git.yunizun.org/square3ang/NeoUMM/raw/branch/master/installer/modules/index.json";
+pub const DEFAULT_INDEX: &str = "https://raw.githubusercontent.com/modlist-org/NeoUMM/master/installer/modules/index.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexEntry {
