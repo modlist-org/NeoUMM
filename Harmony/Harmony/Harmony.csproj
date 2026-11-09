@@ -41,7 +41,6 @@
 		<PackageOutputPath>../packages</PackageOutputPath>
 		<RestoreAdditionalProjectSources>
 			https://api.nuget.org/v3/index.json;
-			$(MSBuildThisFileDirectory)../packages;
 		</RestoreAdditionalProjectSources>
 	</PropertyGroup>
 

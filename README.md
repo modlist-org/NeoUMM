@@ -8,6 +8,7 @@ Extract the release into the game folder (next to the game executable). Mods go 
 
 - **Windows**: nothing else to do. 32-bit games need the x86 `winhttp.dll` from [UnityDoorstop](https://github.com/NeighTools/UnityDoorstop).
 - **Linux / macOS**: launch through `run.sh`. On Steam set the launch options to `./run.sh %command%`.
+- **Apple Silicon**: games run natively (arm64). The one gap: Harmony can't patch `InternalCall` methods (engine methods with no IL) on arm64, and says so when a mod tries.
 
 An optional `UnityModManager/Config.xml` can still override `ModsDirectory`, `StartingPoint`, `UIStartingPoint`, `SessionStartPoint`, `SessionStopPoint` and `GameVersionPoint`.
 
