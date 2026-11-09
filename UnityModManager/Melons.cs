@@ -76,7 +76,7 @@ namespace UnityModManagerNet
                 foreach (var melon in MelonLoader.MelonBase.RegisteredMelons)
                 {
                     var kind = melon is MelonLoader.MelonPlugin ? "Plugin" : "Mod";
-                    UI.externalMods.Add(new UI.ExternalMod("MelonLoader", melon.Info.Name, melon.Info.Version, string.IsNullOrEmpty(melon.Info.Author) ? kind : $"{kind} by {melon.Info.Author}", null));
+                    UI.externalMods.Add(new UI.ExternalMod("MelonLoader", melon.Info.Name, melon.Info.Version, kind, null, string.IsNullOrEmpty(melon.Info.Author) ? null : melon.Info.Author));
                 }
             }
 

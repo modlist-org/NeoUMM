@@ -12,6 +12,8 @@ Extract the release into the game folder (next to the game executable). Mods go 
 
 HarmonyX IL manipulators (`[HarmonyILManipulator]`, MonoMod's `ILContext`) work too. They run after the transpilers and see only the original method's code, not the prefixes and postfixes.
 
+The window is in English or Korean, following the system language; Settings > Language changes it.
+
 An optional `UnityModManager/Config.xml` can still override `ModsDirectory`, `StartingPoint`, `UIStartingPoint`, `SessionStartPoint`, `SessionStopPoint` and `GameVersionPoint`.
 
 ### Build
@@ -24,6 +26,7 @@ An optional `UnityModManager/Config.xml` can still override `ModsDirectory`, `St
 - [dnlib](https://github.com/0xd4d/dnlib)
 - [TinyJson](https://github.com/zanders3/json)
 - [Pretendard](https://github.com/orioncactus/pretendard) (the window's font)
+- [Lucide](https://lucide.dev) (the window's icons)
 
 ### License
-NeoUMM is licensed under the [GNU AGPL v3](LICENSE). It is based on Unity Mod Manager by newman55, used under the MIT license ([LICENSE-UMM](LICENSE-UMM)). The bundled Pretendard fonts are under the SIL Open Font License 1.1 (`Pretendard-OFL.txt`).
+NeoUMM is licensed under the [GNU AGPL v3](LICENSE). It is based on Unity Mod Manager by newman55, used under the MIT license ([LICENSE-UMM](LICENSE-UMM)). The bundled Pretendard fonts are under the SIL Open Font License 1.1 (`Pretendard-OFL.txt`), and the bundled Lucide icons under the ISC license (`Lucide-LICENSE.txt`).

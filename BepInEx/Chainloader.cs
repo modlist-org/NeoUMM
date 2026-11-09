@@ -41,8 +41,8 @@ namespace BepInEx.Bootstrap
 
         public static GameObject ManagerObject { get; private set; }
 
-        // Plugins that did not load and why, for NeoUMM's mod list.
-        internal static readonly List<KeyValuePair<PluginInfo, string>> Failed = new List<KeyValuePair<PluginInfo, string>>();
+        // Plugins that did not load and why, for NeoUMM's mod list: an English format with its {0}, translated when drawn.
+        internal static readonly List<KeyValuePair<PluginInfo, string[]>> Failed = new List<KeyValuePair<PluginInfo, string[]>>();
 
         internal static void Run()
         {
@@ -89,7 +89,7 @@ namespace BepInEx.Bootstrap
                     var message = $"Could not load [{info}] because it is incompatible with: {string.Join(", ", incompatible)}";
                     DependencyErrors.Add(message);
                     Logger.LogError(message);
-                    Failed.Add(new KeyValuePair<PluginInfo, string>(info, "Incompatible with " + string.Join(", ", incompatible)));
+                    Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "Incompatible with {0}", string.Join(", ", incompatible) }));
                 }
 
                 var emptyDependencies = new string[0];
@@ -122,7 +122,7 @@ namespace BepInEx.Bootstrap
                         var message = $"Skipping [{info}] because it has a dependency that was not loaded. See previous errors for details.";
                         DependencyErrors.Add(message);
                         Logger.LogWarning(message);
-                        Failed.Add(new KeyValuePair<PluginInfo, string>(info, "A dependency did not load"));
+                        Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "A dependency did not load", null }));
                         continue;
                     }
                     if (missing.Count != 0)
@@ -131,7 +131,8 @@ namespace BepInEx.Bootstrap
                         var message = $"Could not load [{info}] because it has missing dependencies: {string.Join(", ", names)}";
                         DependencyErrors.Add(message);
                         Logger.LogError(message);
-                        Failed.Add(new KeyValuePair<PluginInfo, string>(info, "Missing " + string.Join(", ", names)));
+                        var shortNames = missing.Select(s => IsEmptyVersion(s.MinimumVersion) ? s.DependencyGUID : $"{s.DependencyGUID} v{s.MinimumVersion}+");
+                        Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "Missing {0}", string.Join(", ", shortNames.ToArray()) }));
                         invalidPlugins.Add(guid);
                         continue;
                     }
@@ -149,7 +150,7 @@ namespace BepInEx.Bootstrap
                         PluginInfos.Remove(guid);
                         Logger.LogError($"Error loading [{info}] : {ex.Message}");
                         Logger.LogDebug(ex);
-                        Failed.Add(new KeyValuePair<PluginInfo, string>(info, ex.Message));
+                        Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "{0}", ex.Message }));
                     }
                 }
             }

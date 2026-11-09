@@ -497,6 +497,9 @@ namespace UnityModManagerNet
                 DrawKeybindingSmart(key, title, onChange, false, style, option);
             }
 
+            // KeyBinding.ToString stays English for mods; an unset key reads "None" in the window's language.
+            static string KeyName(KeyBinding key) => key.keyCode == KeyCode.None && key.modifiers == 0 ? T("None") : key.ToString();
+
             /// <summary>
             /// [0.27.5]
             /// </summary>
@@ -514,7 +517,7 @@ namespace UnityModManagerNet
                     }
                 }
 
-                if (GUILayout.Button(key.ToString(), style ?? GUI.skin.button, option))
+                if (GUILayout.Button(KeyName(key), style ?? GUI.skin.button, option))
                 {
                     var newKey = new KeyBinding();
                     newKey.Change(key.keyCode, key.modifiers);
@@ -576,14 +579,14 @@ namespace UnityModManagerNet
                                 newKey.modifiers = 0;
                             }
                         }
-                        GUILayout.Label($"{(changing ? "Press key..." : newKey)}", GUI.skin.box, GUILayout.ExpandWidth(true));
+                        GUILayout.Label(changing ? T("Press key...") : KeyName(newKey), GUI.skin.box, GUILayout.ExpandWidth(true));
                         GUILayout.BeginHorizontal();
-                        if (GUILayout.Button("Assign", button))
+                        if (IconButton(Icon.Key, T("Assign"), button))
                         {
                             newKey.Change(KeyCode.None, 0);
                             changing = true;
                         }
-                        if (GUILayout.Button("Save", button))
+                        if (IconButton(Icon.Save, T("Save"), button))
                         {
                             if (key.keyCode != newKey.keyCode || key.modifiers != newKey.modifiers)
                             {
@@ -592,7 +595,7 @@ namespace UnityModManagerNet
                             }
                             window.Close();
                         }
-                        if (GUILayout.Button("Close", button))
+                        if (IconButton(Icon.Close, T("Close"), button))
                         {
                             window.Close();
                         }

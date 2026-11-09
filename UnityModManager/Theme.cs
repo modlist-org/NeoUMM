@@ -60,6 +60,7 @@ namespace UnityModManagerNet
             private void ScaleGUI()
             {
                 LoadFonts();
+                LoadIconFont();
                 var body = globalFontSize;
                 var small = body - 1;
                 int r6 = Scale(6), r8 = Scale(8), r10 = Scale(10);

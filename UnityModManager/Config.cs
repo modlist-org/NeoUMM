@@ -33,6 +33,8 @@ namespace UnityModManagerNet
             /// <summary>An OS font name; null uses the bundled Pretendard. Stored as Font so stock UMM's automatic UIFont choice is not carried over.</summary>
             [XmlElement("Font")]
             public string UIFont = null;
+            /// <summary>The window's language code (en, ko); null follows the system language.</summary>
+            public string Language = null;
             public DateTime LastUpdateCheck;
 
             public List<Mod> ModParams = new List<Mod>();

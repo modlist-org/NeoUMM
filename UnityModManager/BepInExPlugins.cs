@@ -49,7 +49,7 @@ namespace UnityModManagerNet
                 foreach (var info in BepInEx.Bootstrap.Chainloader.PluginInfos.Values)
                     UI.externalMods.Add(new UI.ExternalMod("BepInEx", info.Metadata.Name, info.Metadata.Version.ToString(), info.Metadata.GUID, null));
                 foreach (var failed in BepInEx.Bootstrap.Chainloader.Failed)
-                    UI.externalMods.Add(new UI.ExternalMod("BepInEx", failed.Key.Metadata.Name, failed.Key.Metadata.Version.ToString(), failed.Key.Metadata.GUID, failed.Value));
+                    UI.externalMods.Add(new UI.ExternalMod("BepInEx", failed.Key.Metadata.Name, failed.Key.Metadata.Version.ToString(), failed.Key.Metadata.GUID, failed.Value[0], null, failed.Value[1]));
             }
         }
     }
