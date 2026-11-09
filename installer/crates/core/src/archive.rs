@@ -7,7 +7,7 @@
 //! - A bare `.dll` goes into `Mods/`.
 //!
 //! NeoUMM loads MelonLoader mods only from their own folder, so [`into_folder`] then moves the files an ML mod puts
-//! straight into `Mods/` into `Mods/<mod name>/`.
+//! straight into `Mods/`, `UserLibs/` or `Plugins/` into `Mods/<mod name>/`.
 
 use crate::fsx::safe_rel;
 use anyhow::{Context, Result, bail};
@@ -26,10 +26,12 @@ pub fn folder_name(name: &str, fallback: &str) -> String {
     if n.is_empty() { fallback.to_string() } else { n.to_string() }
 }
 
-/// Moves the files directly in `Mods/` into `Mods/<folder>/`. Folders in `Mods/` stay as they are.
+/// Moves the files directly in `Mods/`, and everything in `UserLibs/` and `Plugins/`, into `Mods/<folder>/`: NeoUMM
+/// loads a MelonLoader mod's plugins, mods and libraries only from its own folder. Folders in `Mods/` stay as they are.
 pub fn into_folder(files: &mut [(String, Vec<u8>)], folder: &str) {
     for (rel, _) in files.iter_mut() {
-        if let Some(f) = rel.strip_prefix("Mods/").filter(|f| !f.contains('/')) {
+        let inner = rel.strip_prefix("Mods/").filter(|f| !f.contains('/')).or(rel.strip_prefix("UserLibs/")).or(rel.strip_prefix("Plugins/"));
+        if let Some(f) = inner {
             *rel = format!("Mods/{folder}/{f}");
         }
     }
@@ -157,6 +159,6 @@ mod tests {
         assert!(extract(&zip(&[("../evil.dll", "")]), "e.zip", "G").is_err());
         let mut e = extract(&zip(&[("Mods/X.dll", ""), ("Mods/X.pdb", ""), ("Mods/Sub/manifest.json", ""), ("UserLibs/L.dll", "")]), "x.zip", "G").unwrap();
         into_folder(&mut e.files, &folder_name("X: the mod.", "x"));
-        assert_eq!(names(&e), ["Mods/Sub/manifest.json", "Mods/X the mod/X.dll", "Mods/X the mod/X.pdb", "UserLibs/L.dll"]);
+        assert_eq!(names(&e), ["Mods/Sub/manifest.json", "Mods/X the mod/L.dll", "Mods/X the mod/X.dll", "Mods/X the mod/X.pdb"]);
     }
 }

@@ -74,6 +74,35 @@ namespace MelonLoader
             return result;
         }
 
+        /// <summary>
+        /// The folder in Mods/ of the MelonLoader mod that called into MelonLoader (the first frame outside it), or null
+        /// when the caller isn't one. Mods unpack their libraries to UserLibsDirectory; under NeoUMM that is their folder.
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static string CallerFolder()
+        {
+            if (BaseDirectory == null)
+                return null;
+            var ours = typeof(Host).Assembly;
+            foreach (var frame in new System.Diagnostics.StackTrace(1, false).GetFrames() ?? new System.Diagnostics.StackFrame[0])
+            {
+                var assembly = frame.GetMethod()?.DeclaringType?.Assembly;
+                if (assembly == null || assembly == ours)
+                    continue;
+                string location;
+                try { location = assembly.Location; } catch (Exception) { return null; }
+                if (string.IsNullOrEmpty(location))
+                    return null;
+                var mods = Path.GetFullPath(MelonEnvironment.ModsDirectory) + Path.DirectorySeparatorChar;
+                var full = Path.GetFullPath(location);
+                if (!full.StartsWith(mods, StringComparison.OrdinalIgnoreCase))
+                    return null;
+                var rest = full.Substring(mods.Length).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                return rest.Length > 1 ? Path.Combine(MelonEnvironment.ModsDirectory, rest[0]) : null;
+            }
+            return null;
+        }
+
         /// <summary>A UMM mod's folder: it has an Info.json, on or off.</summary>
         internal static bool IsUmmFolder(string dir)
             => Directory.GetFiles(dir).Any(f => { var n = Path.GetFileName(f).ToLowerInvariant(); return n == "info.json" || n == "info.json.disabled"; });
@@ -86,16 +115,19 @@ namespace MelonLoader
             Sink = sink;
             MelonLogger.Msg($"MelonLoader API {Properties.BuildInfo.Version} for NeoUMM. Base directory: {BaseDirectory}");
 
-            var plugins = Folders(MelonEnvironment.PluginsDirectory);
+            // Everything a MelonLoader mod brings (plugins, mods, libraries) is in its own folder in Mods/.
+            foreach (var old in new[] { MelonEnvironment.PluginsDirectory, MelonEnvironment.UserLibsDirectory })
+                if (Directory.Exists(old) && Directory.GetFiles(old, "*.dll", SearchOption.AllDirectories).Length > 0)
+                    MelonLogger.Warning($"{Path.GetFileName(old)}/ is not loaded: NeoUMM loads MelonLoader plugins, mods and their libraries from the mod's own folder in Mods/ (the NeoUMM installer moves them there).");
             var mods = ModFolders(MelonEnvironment.ModsDirectory);
             modFolders = mods;
-            searchDirectories.AddRange(Folders(MelonEnvironment.UserLibsDirectory).Concat(plugins).Concat(mods));
+            searchDirectories.AddRange(mods);
             // Where an installed MelonLoader keeps the libraries mods use (Mono.Cecil, Newtonsoft.Json, Tomlet, MonoMod).
             searchDirectories.Add(MelonEnvironment.OurRuntimeDirectory);
             AppDomain.CurrentDomain.AssemblyResolve += Resolve;
 
             MelonPreferences.Load();
-            MelonBase.RegisterSorted(LoadMelons<MelonPlugin>(plugins));
+            MelonBase.RegisterSorted(LoadMelons<MelonPlugin>(mods));
             MelonEvents.MelonHarmonyEarlyInit.Invoke();
             MelonEvents.OnPreInitialization.Invoke();
             MelonEvents.OnApplicationEarlyStart.Invoke();
@@ -123,7 +155,7 @@ namespace MelonLoader
         {
             // Like MelonLoader, the newest version of each assembly name wins.
             var found = new Dictionary<string, KeyValuePair<Version, string>>();
-            foreach (var file in directories.SelectMany(dir => Directory.GetFiles(dir, "*.dll")))
+            foreach (var file in directories.SelectMany(dir => Directory.GetFiles(dir, "*.dll")).Distinct())
             {
                 AssemblyName name;
                 try
@@ -156,7 +188,9 @@ namespace MelonLoader
                     MelonLogger.Error($"Failed to load Melon Assembly from '{path}':\n{ex}");
                     continue;
                 }
-                if (!assembly.IsDefined(typeof(MelonInfoAttribute), false))
+                // Plugins and mods share the folders: each pass loads only its kind.
+                var info = (MelonInfoAttribute)Attribute.GetCustomAttribute(assembly, typeof(MelonInfoAttribute), false);
+                if (info == null || !typeof(T).IsAssignableFrom(info.SystemType))
                     continue;
                 var melonAssembly = MelonAssembly.LoadMelonAssembly(path, assembly, false);
                 melonAssembly.LoadMelons();

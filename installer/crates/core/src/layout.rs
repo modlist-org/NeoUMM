@@ -4,7 +4,8 @@
 //!   folder; its main DLL (named like the folder, else the first) is off when it ends in `.disabled`;
 //! - `Mods/*.dll`: a MelonLoader mod left loose by another installer. NeoUMM doesn't load it; a migration moves it
 //!   into a folder;
-//! - `Plugins/*.dll`: MelonLoader plugins (off when they end in `.disabled`);
+//! - `Plugins/*.dll`: a MelonLoader plugin left there by another installer. NeoUMM doesn't load `Plugins/` or
+//!   `UserLibs/`; a migration moves them into mod folders;
 //! - `BepInEx/plugins/**/*.dll`: BepInEx plugins;
 //! - `UMMMods/<folder>/Info.json`: UMMBridge's folder, read so a migration can move it.
 //!

@@ -65,11 +65,15 @@ fn melonloader(r: &Path) {
     put(r, "MelonLoader/Latest.log", "log");
     put(r, "MelonLoader.Bootstrap.so", "ml bootstrap");
     put(r, "setup_helper.sh", "#!/bin/sh");
-    put(r, "Mods/Beta.dll", "beta");
+    // Beta references the assembly Lib; Gamma imports the native library gamma_native.
+    put(r, "Mods/Beta.dll", "beta\0Lib\0");
     put(r, "Mods/Beta.pdb", "beta symbols");
-    put(r, "Mods/Gamma.dll.disabled", "gamma");
+    put(r, "Mods/Gamma.dll.disabled", "gamma\0gamma_native\0");
     put(r, "Plugins/Plug.dll", "plug");
     put(r, "UserLibs/Lib.dll", "lib");
+    put(r, "UserLibs/libgamma_native.so", "native");
+    put(r, "UserLibs/Orphan.dll", "nobody uses this");
+    put(r, "UserLibs/BetaData.bin", "beta data");
     put(r, "UserData/MelonPreferences.cfg", "[Beta]\nx = 1\n");
 }
 
@@ -82,7 +86,7 @@ fn ml_ummbridge(r: &Path) {
         "modlist_installed.json",
         r#"[{"slug":"ummbridge","name":"UMMBridge","version":"1.3.0","installedFiles":["Plugins/UMMBridge.dll"]},
             {"slug":"alpha","name":"Alpha","version":"1.0.0","installedFiles":["UMMMods/Alpha/Info.json","UMMMods/Alpha/Alpha.dll"]},
-            {"slug":"beta","name":"Beta Mod","version":"2.0","isBeta":true,"installedFiles":["Mods/Beta.dll"]}]"#,
+            {"slug":"beta","name":"Beta Mod","version":"2.0","isBeta":true,"installedFiles":["Mods/Beta.dll","UserLibs/BetaData.bin"]}]"#,
     );
 }
 
@@ -228,9 +232,12 @@ fn melonloader_alone() {
     for gone in ["MelonLoader", "MelonLoader.Bootstrap.so", "setup_helper.sh"] {
         assert!(!t.path().join(gone).exists(), "{gone}");
     }
-    for kept in ["Mods/Beta/Beta.dll", "Mods/Beta/Beta.pdb", "Mods/Gamma/Gamma.dll.disabled", "Plugins/Plug.dll", "UserLibs/Lib.dll", "UserData/MelonPreferences.cfg"] {
+    // Everything of a MelonLoader mod is in its folder: plugins, and the libraries its DLL names.
+    for kept in ["Mods/Beta/Beta.dll", "Mods/Beta/Beta.pdb", "Mods/Beta/Lib.dll", "Mods/Gamma/Gamma.dll.disabled", "Mods/Gamma/libgamma_native.so", "Mods/Plug/Plug.dll", "UserData/MelonPreferences.cfg"] {
         assert!(t.path().join(kept).exists(), "{kept}");
     }
+    // What no mod uses went to the journal with the folders NeoUMM doesn't load.
+    assert!(!t.path().join("UserLibs").exists() && !t.path().join("Plugins").exists());
 }
 
 #[test]
@@ -248,7 +255,7 @@ fn melonloader_with_ummbridge() {
     let beta = st.find("beta").unwrap();
     assert!(beta.beta);
     // The modlist.org app's ML mod went into a folder named after it, and the record followed it.
-    assert_eq!(beta.files, ["Mods/Beta Mod/Beta.dll"]);
+    assert_eq!(beta.files, ["Mods/Beta Mod/Beta.dll", "Mods/Beta Mod/BetaData.bin"]);
     assert!(t.path().join("Mods/Beta Mod/Beta.dll").is_file() && t.path().join("Mods/Gamma/Gamma.dll.disabled").is_file());
     assert!(st.find("ummcompat").is_none(), "UMMBridge was removed, so it isn't adopted");
 }

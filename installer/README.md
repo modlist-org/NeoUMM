@@ -33,7 +33,11 @@ macOS from Linux: `cargo check --target aarch64-apple-darwin` (or `x86_64-apple-
 - `<game>/NeoUMM/state.lock` lists what the installer put there: version, source and the sha256 of every download.
 
 ### MelonLoader mods
-NeoUMM loads MelonLoader mods only from their own folder in `Mods/`. The installer puts each one in `Mods/<mod name>/`. A migration moves loose ones there: the files the modlist.org app recorded for a mod (`modlist_installed.json`) go together, and every other DLL gets a folder named after it. `Plugins/`, `UserLibs/` and `UserData/` stay as they are.
+NeoUMM loads a MelonLoader mod (its plugins, mods and libraries) only from its own folder in `Mods/`; it doesn't load `Plugins/` or `UserLibs/`. A mod that asks MelonLoader for `UserLibsDirectory` gets its folder, so libraries it unpacks at runtime land there too. The installer puts each mod's files in `Mods/<mod name>/`. A migration moves existing ones there:
+- the files the modlist.org app recorded for a mod (`modlist_installed.json`) go to that mod's folder;
+- any other loose DLL in `Mods/` or `Plugins/` gets a folder named after it;
+- a file in `UserLibs/` or `Plugins/` goes to the mod whose DLL names it (the file name, a `DllImport`, an assembly reference);
+- what no installed mod uses goes into the journal with `UserLibs/` and `Plugins/` (revert puts it back).
 
 ### Providers and modules
 Providers are data: a format and an address. The base module is built in and holds modlist.org. Other modules come from `modules/index.json`; each names the games it is for and is downloaded only when one of them is installed. TUF (`modules/tuf.json`) is for ADOFAI.

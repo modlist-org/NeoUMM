@@ -271,8 +271,9 @@ namespace MelonLoader.Utils
         public static string CompatibilityLayerDirectory => Path.Combine(DependenciesDirectory, "CompatibilityLayers");
         public static string Il2CppAssemblyGeneratorDirectory => Path.Combine(DependenciesDirectory, "Il2CppAssemblyGenerator");
         public static string ModsDirectory => Path.Combine(MelonBaseDirectory, "Mods");
-        public static string PluginsDirectory => Path.Combine(MelonBaseDirectory, "Plugins");
-        public static string UserLibsDirectory => Path.Combine(MelonBaseDirectory, "UserLibs");
+        // NeoUMM keeps everything of a MelonLoader mod in its own folder in Mods/: a mod asking for these gets that folder.
+        public static string PluginsDirectory => Host.CallerFolder() ?? Path.Combine(MelonBaseDirectory, "Plugins");
+        public static string UserLibsDirectory => Host.CallerFolder() ?? Path.Combine(MelonBaseDirectory, "UserLibs");
         public static string UserDataDirectory => Path.Combine(MelonBaseDirectory, "UserData");
         public static string MelonLoaderLogsDirectory => Path.Combine(MelonLoaderDirectory, "Logs");
         public static string OurRuntimeDirectory => Path.Combine(MelonLoaderDirectory, "net35");
