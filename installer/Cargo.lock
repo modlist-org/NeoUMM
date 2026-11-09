@@ -1859,6 +1859,7 @@ dependencies = [
  "neoumm-payload",
  "rune",
  "rune-kit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

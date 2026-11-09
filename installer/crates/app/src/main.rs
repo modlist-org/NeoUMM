@@ -4,6 +4,9 @@
 //! Headless: `neoumm-installer --snap out.png --scene mods` (scenes: wizard, preview, mods, explore, profiles,
 //! settings) renders a screen with sample data.
 
+#[cfg(windows)]
+mod win;
+
 use neoumm_adofai::Adofai;
 use neoumm_core::game::{ExistingSetup, GameInstall, GameModule, LoadReport, MigrationPlan, Step};
 use neoumm_core::journal::{Transaction, TxStatus};
@@ -97,7 +100,10 @@ struct App {
 fn init() -> App {
     let (tx, rx) = channel();
     let settings = settings::load();
-    let lang = if settings.locale.is_empty() { std::env::var("LANG").unwrap_or_default() } else { settings.locale.clone() };
+    let system = std::env::var("LANG").unwrap_or_default();
+    #[cfg(windows)]
+    let system = if system.is_empty() { win::locale() } else { system };
+    let lang = if settings.locale.is_empty() { system } else { settings.locale.clone() };
     i18n::set_korean(lang.starts_with("ko") || lang.is_empty());
     let demo = std::env::args().any(|a| a == "--snap" || a == "--script");
     App {
@@ -1214,15 +1220,30 @@ fn fonts() -> &'static [&'static [u8]] {
 }
 
 fn main() {
-    rune::run(AppSpec {
-        scenes: SCENES,
-        fonts: fonts(),
-        families: ("Pretendard", "ui-monospace"),
-        setup: Some(setup),
-        poll: Some(poll),
-        min_size: Some((760.0, 520.0)),
-        ..AppSpec::new("NeoUMM Installer", (980.0, 680.0), init, view)
+    #[cfg(windows)]
+    if let Some(code) = win::restart_under_wine_without_d3d12() {
+        std::process::exit(code);
+    }
+    let run = std::panic::catch_unwind(|| {
+        rune::run(AppSpec {
+            scenes: SCENES,
+            fonts: fonts(),
+            families: ("Pretendard", "ui-monospace"),
+            setup: Some(setup),
+            poll: Some(poll),
+            min_size: Some((760.0, 520.0)),
+            ..AppSpec::new("NeoUMM Installer", (980.0, 680.0), init, view)
+        })
     });
+    if let Err(e) = run {
+        // The window couldn't start (a GPU or driver problem): say so instead of vanishing.
+        let why = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+        let msg = format!("{}\n\n{why}\n\n{}", t("설치기 창을 열지 못했습니다 (그래픽 문제).", "The installer window couldn't open (a graphics problem)."), t("명령줄 설치기 neoumm으로도 같은 작업을 할 수 있습니다.", "The command-line installer, neoumm, does the same things."));
+        eprintln!("{msg}");
+        #[cfg(windows)]
+        win::error_box(&msg);
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]

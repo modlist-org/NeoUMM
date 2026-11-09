@@ -19,7 +19,7 @@ Windows from Linux, with [zig](https://ziglang.org) and `cargo install cargo-zig
 ```sh
 cargo zigbuild --release --target x86_64-pc-windows-gnu -p neoumm-cli -p neoumm-app
 ```
-The Windows build doesn't use sysinfo (its winapi import libraries don't link with zig); it lists processes with ToolHelp.
+Under Wine, the app turns d3d12 off for itself (`HKCU\Software\Wine\AppDefaults\neoumm-installer.exe\DllOverrides`) and starts again: rune's DX12 swapchain needs DirectComposition, which Wine lacks, and Vulkan works. If the window can't open anyway, an error box says so. The Windows build doesn't use sysinfo (its winapi import libraries don't link with zig); it lists processes with ToolHelp.
 
 ### How changes are kept safe
 - Each change to a game folder is a transaction under `<game>/NeoUMM/journal/`. The installer writes each step down before it makes it.
