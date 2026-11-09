@@ -59,9 +59,10 @@ namespace UnityModManagerNet
                 }
             }
 
-            // MelonLoader loads the DLLs in the folder and in subfolders with a manifest.json; UMM mods sit in plain subfolders.
+            // Plugins: DLLs in the folder and in subfolders with a manifest.json. Mods: each MelonLoader mod has its own
+            // folder (UMM mods' folders have an Info.json); loose DLLs count too, so the loader can say they aren't loaded.
             static bool HasMelons(string dir)
-                => Directory.Exists(dir) && (Directory.GetFiles(dir, "*.dll").Length > 0 || Directory.GetDirectories(dir).Any(d => File.Exists(Path.Combine(d, "manifest.json"))));
+                => Directory.Exists(dir) && (Directory.GetFiles(dir, "*.dll").Length > 0 || Directory.GetDirectories(dir).Any(d => File.Exists(Path.Combine(d, "manifest.json")) || (!Directory.GetFiles(d).Any(f => Path.GetFileName(f).ToLowerInvariant().StartsWith("info.json")) && Directory.GetFiles(d, "*.dll").Length > 0)));
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             static void StartPlugins(string baseDirectory, string gameRoot) => MelonLoader.Host.StartPlugins(baseDirectory, gameRoot, Log);

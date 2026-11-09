@@ -23,6 +23,7 @@ namespace MelonLoader
         internal static HostComponent component;
 
         static readonly List<string> searchDirectories = new List<string>();
+        static List<string> modFolders = new List<string>();
 
         internal static void Log(int kind, string section, string text)
         {
@@ -51,6 +52,32 @@ namespace MelonLoader
             return result;
         }
 
+        /// <summary>
+        /// Folders NeoUMM loads MelonLoader mods from: each mod has its own folder in Mods/ (one without Info.json, which
+        /// is a UMM mod), with its subfolders that have a manifest.json. DLLs straight in Mods/ aren't loaded: the
+        /// NeoUMM installer moves them into folders.
+        /// </summary>
+        internal static List<string> ModFolders(string root)
+        {
+            var result = new List<string>();
+            if (!Directory.Exists(root))
+                return result;
+            foreach (var dll in Directory.GetFiles(root, "*.dll"))
+                MelonLogger.Warning($"Mods/{Path.GetFileName(dll)} is not loaded: NeoUMM loads MelonLoader mods from their own folder. Move it to Mods/{Path.GetFileNameWithoutExtension(dll)}/ (the NeoUMM installer does this).");
+            foreach (var dir in Directory.GetDirectories(root))
+            {
+                var name = Path.GetFileName(dir);
+                if (name.StartsWith("~") || name.StartsWith(".") || name == "Broken" || name == "Retired" || name == "Disabled" || IsUmmFolder(dir))
+                    continue;
+                result.AddRange(Folders(dir));
+            }
+            return result;
+        }
+
+        /// <summary>A UMM mod's folder: it has an Info.json, on or off.</summary>
+        internal static bool IsUmmFolder(string dir)
+            => Directory.GetFiles(dir).Any(f => { var n = Path.GetFileName(f).ToLowerInvariant(); return n == "info.json" || n == "info.json.disabled"; });
+
         /// <summary>MelonLoader's startup up to the plugins' OnApplicationEarlyStart. Runs before the UMM mods load.</summary>
         internal static void StartPlugins(string baseDirectory, string gameRootDirectory, Action<int, string, string> sink)
         {
@@ -60,7 +87,8 @@ namespace MelonLoader
             MelonLogger.Msg($"MelonLoader API {Properties.BuildInfo.Version} for NeoUMM. Base directory: {BaseDirectory}");
 
             var plugins = Folders(MelonEnvironment.PluginsDirectory);
-            var mods = Folders(MelonEnvironment.ModsDirectory);
+            var mods = ModFolders(MelonEnvironment.ModsDirectory);
+            modFolders = mods;
             searchDirectories.AddRange(Folders(MelonEnvironment.UserLibsDirectory).Concat(plugins).Concat(mods));
             // Where an installed MelonLoader keeps the libraries mods use (Mono.Cecil, Newtonsoft.Json, Tomlet, MonoMod).
             searchDirectories.Add(MelonEnvironment.OurRuntimeDirectory);
@@ -77,7 +105,7 @@ namespace MelonLoader
         internal static void StartMods()
         {
             MelonEvents.OnPreModsLoaded.Invoke();
-            MelonBase.RegisterSorted(LoadMelons<MelonMod>(Folders(MelonEnvironment.ModsDirectory)));
+            MelonBase.RegisterSorted(LoadMelons<MelonMod>(modFolders));
             MelonEvents.OnPreSupportModule.Invoke();
             HostComponent.Create();
             SceneManager.sceneLoaded += (scene, mode) => HostComponent.SceneLoaded(scene);

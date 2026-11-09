@@ -4,7 +4,7 @@ A faster, drop-in replacement for [Unity Mod Manager](https://github.com/newman5
 No per-game configuration: mods start right before the game's first `[RuntimeInitializeOnLoadMethod(BeforeSceneLoad)]` method, or with the first scene if the game has none.
 
 ### Install
-Extract the release into the game folder (next to the game executable). Mods go into `Mods/<ModName>/`.
+Extract the release into the game folder (next to the game executable). Mods go into `Mods/<ModName>/`. That includes MelonLoader mods: each goes in its own folder (`Mods/Overlayer/Overlayer.dll`); a DLL straight in `Mods/` isn't loaded, and the log says so. The [installer](installer/) moves existing ones into folders.
 
 - **Windows**: nothing else to do. 32-bit games need the x86 `winhttp.dll` from [UnityDoorstop](https://github.com/NeighTools/UnityDoorstop).
 - **Linux / macOS**: launch through `run.sh`. On Steam set the launch options to `./run.sh %command%`.
