@@ -59,6 +59,7 @@
   "profile.off": "{{count}} off",
   "profile.active": "Active",
   "profile.use": "Use",
+  "profile.update": "Save current mods here",
   "profile.name": "Profile name",
   "profile.save": "Save current mods",
   "settings.game": "Game",

@@ -59,6 +59,7 @@
   "profile.off": "{{count}} 个已关闭",
   "profile.active": "使用中",
   "profile.use": "使用",
+  "profile.update": "用当前状态覆盖",
   "profile.name": "配置名称",
   "profile.save": "保存当前状态",
   "settings.game": "游戏",

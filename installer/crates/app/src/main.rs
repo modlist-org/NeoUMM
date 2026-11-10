@@ -685,6 +685,7 @@ fn footer(s: &App, k: &Kit) -> El {
             .child(Button::new(t!("updates.check")).icon(&icons::UPDATE).on_press(check_updates).build(k))
             .child(
                 Button::new(t!("play.vanilla")).icon(&icons::PLAY)
+                    .disabled(s.running)
                     .on_press(|s: &mut App| s.change(t!("job.launching"), |g| module_of(g).launch(g, true).map(|()| t!("play.vanilla_started").into())))
                     .build(k),
             )
@@ -1095,7 +1096,10 @@ fn profiles_screen(s: &App, k: &Kit) -> El {
         }));
         r = r.child(spacer());
         if active {
-            r = r.child(tag(k, t!("profile.active"), "success"));
+            r = r.child(tag(k, t!("profile.active"), "success")).child(Button::new(t!("profile.update")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
+                let n = n1.clone();
+                s.change(t!("job.saving_profile"), move |g| ops::profile_save(g, &n).map(outcome));
+            }).build(k));
         } else {
             r = r
                 .child(Button::new(t!("profile.use")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
@@ -1243,7 +1247,8 @@ fn settings_screen(s: &App, k: &Kit) -> El {
                     });
                 }).build(k));
             } else {
-                r = r.child(muted(k, t!("history.reverted")));
+                // The Mini button's 8 point padding: its text and this one end on one line.
+                r = r.child(muted(k, t!("history.reverted")).pr(8.0));
             }
             hc = hc.child(r);
         }

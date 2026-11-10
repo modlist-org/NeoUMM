@@ -59,6 +59,7 @@
   "profile.off": "{{count}}개 꺼짐",
   "profile.active": "사용 중",
   "profile.use": "적용",
+  "profile.update": "지금 상태로 덮어쓰기",
   "profile.name": "프로필 이름",
   "profile.save": "지금 상태로 저장",
   "settings.game": "게임",
