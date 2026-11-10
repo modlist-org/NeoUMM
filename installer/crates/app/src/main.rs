@@ -378,6 +378,10 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 if foreign && s.wizard.is_none() && s.migrated.is_none() {
                     s.wizard = Some(if s.scan.is_none() { Wizard::Detect } else { Wizard::Preview });
                 }
+                // A game picked that already runs NeoUMM has nothing to preview: straight to its mods.
+                if !foreign && s.wizard == Some(Wizard::Preview) {
+                    s.wizard = None;
+                }
                 let queued = x.pending > 0 && !x.running;
                 let unprofiled = !foreign && !queued && !x.running && x.st.profiles.is_empty();
                 // Which installed mods have branches to choose from (the providers' lists, cached).
@@ -710,7 +714,24 @@ fn shell(s: &App, k: &Kit) -> El {
     // NeoUMM's header: the title with the version beside it, then tabs that are text with an accent underline.
     let mut head = row().key("head").w_full().h(40.0).gap(0.0).center_y().child(title(k)).child(muted(k, format!("installer {}", env!("CARGO_PKG_VERSION"))).pl(8.0));
     if let Some(x) = &s.scan {
-        head = head.child(muted(k, format!("· {} {}", x.game.name, x.game.version)).pl(8.0));
+        // The game in use, and the way to another one.
+        head = head.child(
+            row()
+                .role("button")
+                .label(t!("settings.another_game"))
+                .focusable(true)
+                .ml(8.0)
+                .px(6.0)
+                .py(3.0)
+                .gap(6.0)
+                .radius(6.0)
+                .center_y()
+                .cursor(rune::Cursor::Pointer)
+                .hover(k.c.surface_raised)
+                .on_press(|s: &mut App| s.wizard = Some(Wizard::Detect))
+                .child(muted(k, format!("{} {}", x.game.name, x.game.version)))
+                .child(rune::icon(&icons::RELOAD, 13.0).color(k.c.text_muted)),
+        );
         if s.running {
             head = head.child(el().pl(8.0).child(tag(k, t!("game.running"), "success")));
         }
@@ -1275,7 +1296,7 @@ fn pick_game(s: &mut App, g: GameInstall) {
     (s.remote, s.updates, s.branches) = Default::default();
     s.save_settings();
     s.wizard = Some(Wizard::Preview);
-    s.consent = false;
+    (s.consent, s.migrated) = (false, None);
     s.rescan(g);
 }
 
