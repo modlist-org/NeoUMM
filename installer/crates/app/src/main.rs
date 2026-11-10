@@ -1493,7 +1493,7 @@ const SCENES: &[(&str, fn(&mut App))] = &[
 
 fn fonts() -> &'static [&'static [u8]] {
     static F: OnceLock<Vec<&'static [u8]>> = OnceLock::new();
-    F.get_or_init(|| ["UnityModManager/Pretendard-Regular.otf", "UnityModManager/Pretendard-SemiBold.otf"].iter().filter_map(|f| neoumm_payload::file(f)).collect())
+    F.get_or_init(|| ["UnityModManager/Pretendard-Regular.otf", "UnityModManager/Pretendard-SemiBold.otf", "UnityModManager/NotoSansSC-Regular.otf", "UnityModManager/NotoSansSC-Medium.otf"].iter().filter_map(|f| neoumm_payload::file(f)).collect())
 }
 
 fn main() {
@@ -1518,7 +1518,8 @@ fn main() {
         rune::App::new(AppSpec {
             scenes: SCENES,
             fonts: fonts(),
-            families: ("Pretendard", "ui-monospace"),
+            // Pretendard has no Chinese: Noto Sans SC, as in the in-game window, instead of whatever the system has.
+            families: ("Pretendard, Noto Sans SC", "ui-monospace"),
             setup: Some(setup),
             poll: Some(poll),
             min_size: Some((760.0, 520.0)),
