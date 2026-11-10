@@ -53,6 +53,8 @@ enum Msg {
     Branches(Vec<(String, String, Vec<Branch>)>),
     Modules(Vec<Module>, Vec<IndexEntry>),
     Running(bool),
+    /// The game's queue changed outside the app (the in-game Explore, or the game applying it as it starts).
+    Queue,
     Done(Result<String, String>),
     Migrated(Result<String, String>),
 }
@@ -301,12 +303,22 @@ fn setup(s: &mut App, waker: Waker) {
     if s.demo {
         return;
     }
-    // The watcher: is the game running? Pending changes are applied when it closes.
+    // The watcher: is the game running? Pending changes are applied when it closes. And did the queue change?
     let (tx, watch) = (s.tx.clone(), s.watch.clone());
     std::thread::spawn(move || {
-        let mut last = None;
+        let (mut last, mut queue) = (None, None);
         loop {
             let g = watch.lock().unwrap().clone();
+            let stamp = g.as_ref().map(|g| (g.root.clone(), std::fs::metadata(g.root.join(pending::FILE)).and_then(|m| m.modified()).ok()));
+            // Only a change within one game: the first look, or another game picked, is no news.
+            let changed = matches!((&queue, &stamp), (Some((a, x)), Some((b, y))) if a == b && x != y);
+            queue = stamp;
+            if changed {
+                if tx.send(Msg::Queue).is_err() {
+                    return;
+                }
+                waker();
+            }
             let now = g.is_some_and(|g| g.running());
             if last != Some(now) {
                 last = Some(now);
@@ -347,12 +359,18 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 if r {
                     s.pending_tried = false;
                 }
-                if closed && s.scan.as_ref().is_some_and(|x| x.pending > 0) {
+                // From the folder, not the last read of it: the game may have queued more since.
+                if closed && s.game().is_some_and(|g| !pending::load(&g.root).ops.is_empty()) {
                     s.change(t!("job.applying_pending"), |g| {
                         ops::apply_pending(g, &|| module_of(g).bootstrap(g), false).map(|n| t!("pending.applied", count = n))
                     });
                 }
                 continue;
+            }
+            Msg::Queue => {
+                if let Some(g) = s.game() {
+                    s.rescan(g);
+                }
             }
             Msg::Detected(v) => {
                 s.busy.pop();
@@ -783,10 +801,14 @@ fn shell(s: &App, k: &Kit) -> El {
         Screen::Profiles => profiles_screen(s, k),
         Screen::Settings => settings_screen(s, k),
     };
-    col().key("shell").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(10.0).child(head).child(el().w_full().h(1.0).fill(theme::line()).mt(-10.0)).child(
+    let mut out = col().key("shell").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(10.0).child(head).child(el().w_full().h(1.0).fill(theme::line()).mt(-10.0)).child(
         col().key(format!("screen-{}", sel.unwrap_or(0))).w_full().pr(10.0).gap(10.0).child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)),
-    )
-    .child(footer(s, k))
+    );
+    // Explore's pages stay under the list, outside its scroll.
+    if s.screen == Screen::Explore && (s.remote_page > 1 || s.remote_more) {
+        out = out.child(pager(s, k));
+    }
+    out.child(footer(s, k))
 }
 
 fn mods_screen(s: &App, k: &Kit) -> El {
@@ -1018,9 +1040,6 @@ fn explore_screen(s: &App, k: &Kit) -> El {
     out = out.child(rows("remote", found));
     if s.remote.is_empty() && s.busy.is_empty() {
         out = out.child(muted(k, t!("explore.empty")));
-    }
-    if s.remote_page > 1 || s.remote_more {
-        out = out.child(pager(s, k));
     }
     out
 }

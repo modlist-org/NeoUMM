@@ -106,6 +106,79 @@ namespace MelonLoader
             return null;
         }
 
+        const string OldSuffix = ".neoumm-old";
+
+        /// <summary>
+        /// A mod that updates itself the MelonLoader way (Overlayer) writes Mods/&lt;its&gt;.dll and its libraries to
+        /// UserLibs/, where NeoUMM doesn't load them, and the installer would offer to migrate them. They are moved into
+        /// the mod's folder: a file straight in Mods/ named like a file of exactly one MelonLoader mod folder, when its
+        /// version isn't older, with the UserLibs/ files written at the same time (one update, one zip's times). Runs at
+        /// start, before the melons load, and at quit.
+        /// </summary>
+        internal static void AdoptUpdates()
+        {
+            try
+            {
+                if (ModsDirectory == null || !Directory.Exists(ModsDirectory))
+                    return;
+                var libs = Path.Combine(BaseDirectory, "UserLibs");
+                var folders = Directory.GetDirectories(ModsDirectory).Where(d => !IsUmmFolder(d) && !bepInExFolders.Contains(d)).ToList();
+                foreach (var folder in folders)
+                    foreach (var old in Directory.GetFiles(folder, "*" + OldSuffix))
+                        try { File.Delete(old); } catch (Exception) { }
+                foreach (var file in Directory.GetFiles(ModsDirectory, "*.dll"))
+                {
+                    var name = Path.GetFileName(file);
+                    var owners = folders.Where(d => File.Exists(Path.Combine(d, name))).ToList();
+                    if (owners.Count != 1 || !NotOlder(file, Path.Combine(owners[0], name)))
+                        continue;
+                    var stamp = File.GetLastWriteTimeUtc(file);
+                    MoveInto(file, owners[0]);
+                    var moved = 1;
+                    if (Directory.Exists(libs))
+                        foreach (var lib in Directory.GetFiles(libs).Where(l => File.GetLastWriteTimeUtc(l) == stamp))
+                        {
+                            MoveInto(lib, owners[0]);
+                            moved++;
+                        }
+                    if (Directory.Exists(libs) && Directory.GetFileSystemEntries(libs).Length == 0)
+                        Directory.Delete(libs);
+                    MelonLogger.Msg($"Moved an update of {name} ({moved} file(s)) into Mods/{Path.GetFileName(owners[0])}/, where NeoUMM loads it.");
+                }
+            }
+            catch (Exception e)
+            {
+                MelonLogger.Warning("Could not move a mod's own update into its folder: " + e.Message);
+            }
+        }
+
+        static bool NotOlder(string file, string current)
+        {
+            try
+            {
+                return AssemblyName.GetAssemblyName(file).Version >= AssemblyName.GetAssemblyName(current).Version;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        static void MoveInto(string file, string folder)
+        {
+            var to = Path.Combine(folder, Path.GetFileName(file));
+            if (File.Exists(to))
+            {
+                // A loaded assembly can be renamed but not deleted on Windows: such an old copy goes at the next start.
+                var old = to + OldSuffix;
+                if (File.Exists(old))
+                    File.Delete(old);
+                File.Move(to, old);
+                try { File.Delete(old); } catch (Exception) { }
+            }
+            File.Move(file, to);
+        }
+
         /// <summary>A UMM mod's folder: it has an Info.json, on or off.</summary>
         internal static bool IsUmmFolder(string dir)
             => Directory.GetFiles(dir).Any(f => { var n = Path.GetFileName(f).ToLowerInvariant(); return n == "info.json" || n == "info.json.disabled"; });
@@ -119,6 +192,7 @@ namespace MelonLoader
             bepInExFolders = bepInExModFolders;
             Sink = sink;
             MelonLogger.Msg($"MelonLoader API {Properties.BuildInfo.Version} for NeoUMM. Base directory: {BaseDirectory}");
+            AdoptUpdates();
 
             // Everything a MelonLoader mod brings (plugins, mods, libraries) is in its own folder in Mods/.
             foreach (var old in new[] { MelonEnvironment.PluginsDirectory, MelonEnvironment.UserLibsDirectory })
@@ -147,12 +221,13 @@ namespace MelonLoader
             HostComponent.Create();
             SceneManager.sceneLoaded += (scene, mode) => HostComponent.SceneLoaded(scene);
             SceneManager.sceneUnloaded += scene => MelonEvents.OnSceneWasUnloaded.Invoke(scene.buildIndex, scene.name);
-            // MelonLoader starts before the first scene; here it may have loaded already.
+            MelonEvents.MelonHarmonyInit.Invoke();
+            MelonEvents.OnApplicationStart.Invoke();
+            // MelonLoader starts before the first scene; here it may have loaded already. Told after OnApplicationStart,
+            // which runs the mods' OnInitializeMelon: as in MelonLoader, a mod is set up before its first scene.
             var active = SceneManager.GetActiveScene();
             if (active.isLoaded)
                 HostComponent.SceneLoaded(active);
-            MelonEvents.MelonHarmonyInit.Invoke();
-            MelonEvents.OnApplicationStart.Invoke();
             MelonLogger.Msg($"{MelonTypeBase<MelonPlugin>.RegisteredMelons.Count} plugin(s), {MelonTypeBase<MelonMod>.RegisteredMelons.Count} mod(s) loaded.");
         }
 
@@ -194,7 +269,18 @@ namespace MelonLoader
                     continue;
                 }
                 // Plugins and mods share the folders: each pass loads only its kind.
-                var info = (MelonInfoAttribute)Attribute.GetCustomAttribute(assembly, typeof(MelonInfoAttribute), false);
+                MelonInfoAttribute info;
+                try
+                {
+                    info = (MelonInfoAttribute)Attribute.GetCustomAttribute(assembly, typeof(MelonInfoAttribute), false);
+                }
+                catch (Exception ex)
+                {
+                    // Reading the attributes loads what they reference: a library built for a newer .NET can miss one.
+                    // Only that file is skipped.
+                    MelonLogger.Warning($"Skipped '{path}': can't read its attributes ({ex.GetType().Name}: {ex.Message})");
+                    continue;
+                }
                 if (info == null || !typeof(T).IsAssignableFrom(info.SystemType))
                     continue;
                 var melonAssembly = MelonAssembly.LoadMelonAssembly(path, assembly, false);
@@ -294,6 +380,7 @@ namespace MelonLoader
         {
             quitting = true;
             MelonEvents.OnApplicationQuit.Invoke();
+            Host.AdoptUpdates();
         }
 
         void OnDestroy()

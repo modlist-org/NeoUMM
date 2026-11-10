@@ -424,6 +424,9 @@ namespace UnityModManagerNet
             {
                 if (Event.current.type == EventType.Repaint)
                     mTooltip = null;
+                // Unity's scroll views move 20px a notch, whatever the UI scale: every one in the window takes three times that.
+                if (Event.current.type == EventType.ScrollWheel)
+                    Event.current.delta *= Scale(3f);
 
                 // A drag area takes every mouse press inside it from the controls after it: with Ctrl, the whole window
                 // drags; otherwise the header does, registered after the tabs so they still get clicked.

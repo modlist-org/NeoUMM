@@ -515,17 +515,17 @@ fn melon_folders(r: &Path, mut taken: Vec<String>, removed: &[String]) -> MelonF
         give(&folder, &files, &mut moves);
     }
 
-    // Libraries: to the mod whose DLL names them. DLLs are read from where they are now.
-    let mut readers: Vec<(String, Vec<u8>)> = Vec::new();
+    // Libraries: to the mod whose DLL names them. DLLs are read from where they are now, once, as `text`.
+    let mut readers: Vec<(String, String)> = Vec::new();
     for (n, dlls) in &folders {
         for d in dlls {
-            readers.push((n.clone(), std::fs::read(r.join("Mods").join(n).join(d)).unwrap_or_default()));
+            readers.push((n.clone(), text(&std::fs::read(r.join("Mods").join(n).join(d)).unwrap_or_default())));
         }
     }
     for (from, to) in &moves {
         if is_dll(from) && from.matches('/').count() == 1 && !from.starts_with("UserLibs/") {
             let folder = to.split('/').nth(1).unwrap_or_default().to_string();
-            readers.push((folder, std::fs::read(join(r, from)).unwrap_or_default()));
+            readers.push((folder, text(&std::fs::read(join(r, from)).unwrap_or_default())));
         }
     }
     for lib in libs {
@@ -537,20 +537,25 @@ fn melon_folders(r: &Path, mut taken: Vec<String>, removed: &[String]) -> MelonF
     MelonFolders { moves }
 }
 
-/// Whether a mod's DLL names a library: its file name in the DLL's text (ASCII or UTF-16), or its name without
-/// `lib`, the extension and `.disabled` as a whole metadata string (a `DllImport` or an assembly reference).
-fn names(dll: &[u8], lib: &str) -> bool {
+/// A DLL as `names` searches it: lowercased, and lossy UTF-8 so `str::contains` (a linear-time search) applies. The
+/// needles are ASCII and NUL, which a lossy conversion keeps byte for byte. A byte-by-byte case-insensitive scan of
+/// every window took minutes on mods with tens of MB of DLLs (Overlayer).
+fn text(dll: &[u8]) -> String {
+    String::from_utf8_lossy(&dll.to_ascii_lowercase()).into_owned()
+}
+
+/// Whether a mod's DLL (its `text`) names a library: its file name in the DLL's text (ASCII or UTF-16), or its name
+/// without `lib`, the extension and `.disabled` as a whole metadata string (a `DllImport` or an assembly reference).
+fn names(dll: &str, lib: &str) -> bool {
     let file = lib.rsplit('/').next().unwrap_or(lib);
     let file = file.strip_suffix(layout::DISABLED).unwrap_or(file);
     let lower = file.to_ascii_lowercase();
     let stem = ["dll", "so", "dylib"].iter().find_map(|e| lower.strip_suffix(&format!(".{e}"))).unwrap_or(&lower);
     let stem = stem.split(".so.").next().unwrap_or(stem);
     let bare = stem.strip_prefix("lib").filter(|b| !b.is_empty()).unwrap_or(stem);
-    let utf16 = |s: &str| s.bytes().flat_map(|b| [b, 0]).collect::<Vec<u8>>();
-    let has = |needle: &[u8]| needle.len() > 3 && dll.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle));
-    has(lower.as_bytes())
-        || has(&utf16(&lower))
-        || [stem, bare].iter().any(|n| has(&[&[0u8][..], n.as_bytes(), &[0u8][..]].concat()))
+    let utf16 = |s: &str| s.chars().flat_map(|c| [c, '\0']).collect::<String>();
+    let has = |needle: &str| needle.len() > 3 && dll.contains(needle);
+    has(&lower) || has(&utf16(&lower)) || [stem, bare].iter().any(|n| has(&format!("\0{n}\0")))
 }
 
 /// `CFBundleExecutable` of an XML `Info.plist` (Unity writes XML ones).

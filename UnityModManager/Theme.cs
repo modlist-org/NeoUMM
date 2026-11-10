@@ -38,7 +38,7 @@ namespace UnityModManagerNet
 
             static GUIStyle title, versionLabel, tab, divider, hint, detail, muted, inlineMuted, inlineWarn, inlineDanger, inlineAccent,
                 modName, modNameOff, link, chip, primary, option, search, placeholder, toggleSwitch, row, panel, logLine, logError,
-                section, settingLabel, valueLabel, sliderRow, dropdownList;
+                section, settingLabel, valueLabel, sliderRow, dropdownList, chipPrimary, segments, segment, page, fit, badge, tagWarn, tagDanger;
 
             static Color32 Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
             static string Html(Color32 c) => $"#{c.r:X2}{c.g:X2}{c.b:X2}";
@@ -256,6 +256,45 @@ namespace UnityModManagerNet
 
                 primary = new GUIStyle(button);
                 Button(primary, body, accent, accentHover, accent, cOnAccent, accent, accentHover, cOnAccent);
+                chipPrimary = new GUIStyle(chip);
+                Button(chipPrimary, small, accent, accentHover, accent, cOnAccent, accent, accentHover, cOnAccent);
+
+                // The installer's segmented control: one track, the picked segment dark on it.
+                var inset = Scale(2);
+                // A group stretches when its style or any child does, whatever ExpandWidth says: these don't.
+                segments = new GUIStyle { border = Slice(r6), padding = RectOffset(inset), margin = Pad(4, 8, 3, 3), stretchWidth = false };
+                fit = new GUIStyle { stretchWidth = false };
+                Background(segments, control);
+                segment = new GUIStyle(chip);
+                Text(segment, small, cText2);
+                Background(segment, null);
+                segment.hover.textColor = cText;
+                var picked = Rounded(cField, cLine, r6);
+                foreach (var on in new[] { segment.onNormal, segment.onHover, segment.onActive, segment.onFocused })
+                    Look(on, picked, cTextStrong);
+                segment.fixedHeight = Scale(line) - inset * 2;
+                segment.padding = Pad(12, 12, 0, 0);
+                segment.margin = new RectOffset();
+                // A page number: a segment without a track, as tall as a chip.
+                page = new GUIStyle(segment) { fixedHeight = Scale(line), padding = Pad(9, 9, 0, 0), margin = Pad(1, 1, 3, 3) };
+
+                // Tags after a mod's name: where it comes from, and what is wrong with it.
+                int tagHeight = Scale(22), r4 = Scale(4);
+                Func<Color32, Color32, Color32, GUIStyle> tag = (text, fill, border) =>
+                {
+                    var t = Label(small, text, true);
+                    Background(t, Rounded(fill, border, r4));
+                    t.border = Slice(r4);
+                    t.fixedHeight = tagHeight;
+                    t.alignment = TextAnchor.MiddleLeft;
+                    t.wordWrap = false;
+                    t.padding = Pad(6, 6, 0, 0);
+                    t.margin = new RectOffset(Scale(4), Scale(4), Scale(3) + (Scale(line) - tagHeight) / 2, 0);
+                    return t;
+                };
+                badge = tag(cText2, cControl, cControl);
+                tagWarn = tag(cWarn, Color32.Lerp(cWindow, cWarn, 0.15f), Color32.Lerp(cWindow, cWarn, 0.5f));
+                tagDanger = tag(cDanger, Color32.Lerp(cWindow, cDanger, 0.15f), Color32.Lerp(cWindow, cDanger, 0.5f));
 
                 option = new GUIStyle(s.button);
                 Background(option, null);

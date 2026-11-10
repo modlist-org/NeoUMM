@@ -387,8 +387,9 @@ pub fn run() -> Result<()> {
                 let st = state::load(&g.root)?;
                 let queued: Vec<String> = pending::load(&g.root).ops.into_iter().filter_map(|o| if let pending::Op::Install { record, .. } = o { Some(record.slug) } else { None }).collect();
                 let (mut more, mut pages, mut errors) = (false, None, Vec::new());
-                for p in modules::providers(&s, gid).into_iter().filter(|p| p.enabled && pid.as_deref().is_none_or(|id| id == p.id)) {
-                    match provider::list_page(&p, gid, query.as_deref().unwrap_or(""), *page) {
+                let ps: Vec<ProviderConfig> = modules::providers(&s, gid).into_iter().filter(|p| p.enabled).collect();
+                for p in ps.iter().filter(|p| pid.as_deref().is_none_or(|id| id == p.id)) {
+                    match provider::list_page(p, gid, query.as_deref().unwrap_or(""), *page) {
                         Ok(v) => {
                             more |= v.more;
                             pages = pages.max(v.pages);
@@ -412,7 +413,9 @@ pub fn run() -> Result<()> {
                         r,
                     })
                     .collect();
-                return print_json(&serde_json::json!({ "mods": mods, "more": more, "pages": pages.unwrap_or(0), "errors": errors }));
+                // The enabled providers, picked or not: the game's Explore offers them.
+                let providers: Vec<_> = ps.iter().map(|p| serde_json::json!({ "id": p.id, "name": p.name })).collect();
+                return print_json(&serde_json::json!({ "mods": mods, "more": more, "pages": pages.unwrap_or(0), "errors": errors, "providers": providers }));
             }
             for p in modules::providers(&s, gid).into_iter().filter(|p| p.enabled && pid.as_deref().is_none_or(|id| id == p.id)) {
                 match provider::list(&p, gid, query.as_deref().unwrap_or("")) {
