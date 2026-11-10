@@ -301,15 +301,19 @@ fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value) -> RemoteMod {
     {
         game_versions.push(g.to_string());
     }
-    let author = &m["authorId"];
+    // Everyone behind the mod at once: its organization, then the author and the collaborators.
+    let person = |u: &Value| u["globalName"].as_str().or(u["username"].as_str()).map(str::to_string);
+    let mut authors: Vec<String> = m["organization"]["name"].as_str().map(str::to_string).into_iter().collect();
+    authors.extend(person(&m["authorId"]));
+    authors.extend(m["collaboratorIds"].as_array().into_iter().flatten().filter_map(person));
+    authors.dedup();
     RemoteMod {
         provider: cfg.id.clone(),
         slug: s(m, "slug"),
         name: s(m, "name"),
         version: s(latest, "version"),
         summary: s(m, "summary"),
-        // An organization's mod is the organization's, not the member's who uploaded it.
-        author: m["organization"]["name"].as_str().or(author["globalName"].as_str()).or(author["username"].as_str()).unwrap_or_default().to_string(),
+        author: authors.join(", "),
         downloads: m["downloads"].as_u64().unwrap_or(0),
         deps: m["dependencies"]
             .as_array()
