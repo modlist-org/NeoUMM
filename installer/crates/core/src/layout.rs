@@ -1,7 +1,8 @@
 //! Reads the mods in a game folder the way the in-game NeoUMM finds them:
 //! - `Mods/<folder>/Info.json`: a UMM mod (off when it is `Info.json.disabled`);
-//! - `Mods/<folder>/` without `Info.json`: a MelonLoader mod. NeoUMM loads MelonLoader mods only from their own
-//!   folder; its main DLL (named like the folder, else the first) is off when it ends in `.disabled`;
+//! - `Mods/<folder>/` without `Info.json`: a MelonLoader mod, or a BepInEx plugin when its main DLL names
+//!   `BepInPlugin`. NeoUMM loads both only from their own folder; the main DLL (named like the folder, else the
+//!   first) is off when it ends in `.disabled`;
 //! - `Mods/*.dll`: a MelonLoader mod left loose by another installer. NeoUMM doesn't load it; a migration moves it
 //!   into a folder;
 //! - `Plugins/*.dll`: a MelonLoader plugin left there by another installer. NeoUMM doesn't load `Plugins/` or
@@ -70,7 +71,9 @@ pub fn scan(root: &Path) -> Vec<FoundMod> {
             } else {
                 if let Some(main) = melon_main(&path).filter(|_| base == "Mods") {
                     let stem = main.strip_suffix(".dll").unwrap_or(&main).to_string();
-                    out.push(FoundMod { key: format!("Mods/{name}"), kind: ModKind::Melon, id: stem, name: name.clone(), version: String::new(), enabled: path.join(&main).is_file() });
+                    let file = if path.join(&main).is_file() { path.join(&main) } else { path.join(format!("{main}{DISABLED}")) };
+                    let kind = if is_bepinex_plugin(&file) { ModKind::Bepinex } else { ModKind::Melon };
+                    out.push(FoundMod { key: format!("Mods/{name}"), kind, id: stem, name: name.clone(), version: String::new(), enabled: path.join(&main).is_file() });
                 }
                 continue;
             };
@@ -98,6 +101,11 @@ pub fn scan(root: &Path) -> Vec<FoundMod> {
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.key.cmp(&b.key)));
     out
+}
+
+/// A DLL that names BepInEx's plugin attribute (the in-game loader's test too).
+fn is_bepinex_plugin(dll: &Path) -> bool {
+    fs::read(dll).is_ok_and(|b| b.windows(12).any(|w| w == b"BepInPlugin\0"))
 }
 
 fn push_dll(out: &mut Vec<FoundMod>, rel: &str, kind: ModKind) {

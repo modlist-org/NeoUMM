@@ -67,7 +67,7 @@ namespace MelonLoader
             foreach (var dir in Directory.GetDirectories(root))
             {
                 var name = Path.GetFileName(dir);
-                if (name.StartsWith("~") || name.StartsWith(".") || name == "Broken" || name == "Retired" || name == "Disabled" || IsUmmFolder(dir))
+                if (name.StartsWith("~") || name.StartsWith(".") || name == "Broken" || name == "Retired" || name == "Disabled" || IsUmmFolder(dir) || IsBepInExFolder(dir))
                     continue;
                 result.AddRange(Folders(dir));
             }
@@ -101,6 +101,25 @@ namespace MelonLoader
                 return rest.Length > 1 ? Path.Combine(MelonEnvironment.ModsDirectory, rest[0]) : null;
             }
             return null;
+        }
+
+        /// <summary>A BepInEx plugin's folder (a DLL in it names BepInPlugin): NeoUMM's BepInEx loads it.</summary>
+        internal static bool IsBepInExFolder(string dir)
+        {
+            var marker = System.Text.Encoding.ASCII.GetBytes("BepInPlugin\0");
+            return Directory.GetFiles(dir, "*.dll", SearchOption.AllDirectories).Any(f =>
+            {
+                var data = File.ReadAllBytes(f);
+                for (var i = 0; i + marker.Length <= data.Length; i++)
+                {
+                    var j = 0;
+                    while (j < marker.Length && data[i + j] == marker[j])
+                        j++;
+                    if (j == marker.Length)
+                        return true;
+                }
+                return false;
+            });
         }
 
         /// <summary>A UMM mod's folder: it has an Info.json, on or off.</summary>

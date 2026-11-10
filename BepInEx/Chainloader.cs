@@ -22,6 +22,12 @@ namespace BepInEx.Bootstrap
         static readonly Regex allowedGuidRegex = new Regex(@"^[a-zA-Z0-9\._\-]+$");
         static readonly byte[] pluginMarker = Encoding.ASCII.GetBytes("BepInPlugin\0");
 
+        // Plugins NeoUMM installed in their own folder in Mods/, beside BepInEx/plugins/.
+        internal static List<string> ModFolders = new List<string>();
+
+        /// <summary>Whether a DLL names BepInEx's plugin attribute, without loading it.</summary>
+        internal static bool IsPlugin(string dll) => IndexOf(File.ReadAllBytes(dll), pluginMarker) >= 0;
+
         public static Dictionary<string, PluginInfo> PluginInfos { get; } = new Dictionary<string, PluginInfo>();
 
         [Obsolete("Use PluginInfos instead")]
@@ -171,11 +177,12 @@ namespace BepInEx.Bootstrap
         static List<PluginInfo> FindPlugins()
         {
             var result = new List<PluginInfo>();
-            foreach (var file in Directory.GetFiles(Path.GetFullPath(Paths.PluginPath), "*.dll", SearchOption.AllDirectories))
+            var folders = new[] { Path.GetFullPath(Paths.PluginPath) }.Where(Directory.Exists).Concat(ModFolders);
+            foreach (var file in folders.SelectMany(dir => Directory.GetFiles(dir, "*.dll", SearchOption.AllDirectories)))
             {
                 try
                 {
-                    if (IndexOf(File.ReadAllBytes(file), pluginMarker) < 0)
+                    if (!IsPlugin(file))
                         continue;
                     var assembly = Assembly.LoadFile(file);
                     Type[] types;
@@ -276,7 +283,7 @@ namespace BepInEx.Bootstrap
 
         static readonly List<string> searchDirectories = new List<string>();
 
-        internal static void Start(string bepinRoot, string gameRoot, string managed, Action<int, string, string> sink)
+        internal static void Start(string bepinRoot, string gameRoot, string managed, List<string> modFolders, Action<int, string, string> sink)
         {
             Sink = sink;
             var executable = Environment.GetEnvironmentVariable("DOORSTOP_PROCESS_PATH") ?? Process.GetCurrentProcess().MainModule.FileName;
@@ -285,7 +292,11 @@ namespace BepInEx.Bootstrap
             Logger.LogMessage($"BepInEx API 5.4.23.6 for NeoUMM. BepInEx folder: {Paths.BepInExRootPath}");
 
             // BepInEx's preloader resolves from core, patchers and plugins, each with its subfolders.
-            foreach (var dir in new[] { Paths.BepInExAssemblyDirectory, Paths.PatcherPluginPath, Paths.PluginPath })
+            // A plugin's own folder in Mods/ is its plugins/ folder and, for its native libraries, its game folder.
+            Chainloader.ModFolders = modFolders;
+            foreach (var dir in modFolders)
+                Native.Prepare(dir);
+            foreach (var dir in new[] { Paths.BepInExAssemblyDirectory, Paths.PatcherPluginPath, Paths.PluginPath }.Concat(modFolders))
                 if (Directory.Exists(dir))
                 {
                     searchDirectories.Add(dir);
@@ -319,6 +330,85 @@ namespace BepInEx.Bootstrap
                 }
             }
             return null;
+        }
+    }
+
+    // A plugin installed in Mods/<folder>/ brings the native libraries a hand install puts in the game folder, where
+    // nothing looks in the folder. Windows searches PATH, so the folder joins it. Linux reads LD_LIBRARY_PATH only at
+    // start: the folder's libraries are loaded ahead (each then satisfies the others by name), and Mono's dll map sends
+    // a plugin's [DllImport("x")] to the folder's x.so. Qt looks for its plugins (platforms/) beside the executable
+    // unless QT_PLUGIN_PATH says otherwise.
+    internal static class Native
+    {
+        [System.Runtime.InteropServices.DllImport("libdl.so.2")]
+        static extern IntPtr dlopen(string file, int mode);
+
+        [System.Runtime.InteropServices.DllImport("libdl.so.2")]
+        static extern IntPtr dlsym(IntPtr handle, string symbol);
+
+        const int RTLD_LAZY = 1, RTLD_NOLOAD = 4, RTLD_GLOBAL = 0x100;
+
+        // mono_dllmap_insert(image, dll, func, target dll, target func); a null image maps for every assembly.
+        delegate void DllMapInsert(IntPtr image, string dll, string func, string targetDll, string targetFunc);
+
+        static DllMapInsert dllMap;
+
+        // The Mono runtime Unity loaded: in the process's global scope, else its file in the game's data folder.
+        static DllMapInsert DllMap()
+        {
+            if (dllMap != null)
+                return dllMap;
+            var f = dlsym(dlopen(null, RTLD_LAZY), "mono_dllmap_insert");
+            if (f == IntPtr.Zero)
+                foreach (var file in Directory.GetFiles(Path.Combine(Application.dataPath, "MonoBleedingEdge"), "libmono*-2.0.so", SearchOption.AllDirectories))
+                    if ((f = dlsym(dlopen(file, RTLD_LAZY | RTLD_NOLOAD), "mono_dllmap_insert")) != IntPtr.Zero)
+                        break;
+            if (f == IntPtr.Zero)
+                throw new Exception("Mono's mono_dllmap_insert isn't there");
+            return dllMap = (DllMapInsert)System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer(f, typeof(DllMapInsert));
+        }
+
+        internal static void Prepare(string dir)
+        {
+            try
+            {
+                if (Directory.Exists(Path.Combine(dir, "platforms")))
+                    Prepend("QT_PLUGIN_PATH", dir);
+                if (Application.platform == RuntimePlatform.WindowsPlayer)
+                    Prepend("PATH", dir);
+                else if (Application.platform == RuntimePlatform.LinuxPlayer)
+                    Preload(dir);
+            }
+            catch (Exception e)
+            {
+                Logger.LogWarning($"Native libraries in {dir}: {e.Message}");
+            }
+        }
+
+        static void Prepend(string name, string dir)
+        {
+            var value = Environment.GetEnvironmentVariable(name);
+            Environment.SetEnvironmentVariable(name, string.IsNullOrEmpty(value) ? dir : dir + Path.PathSeparator + value);
+        }
+
+        // A versioned library (libQt6Core.so.6) is another's dependency, found by name once loaded: those load ahead, a
+        // library whose own dependencies aren't loaded yet again once another one has. An unversioned one
+        // (multiwindow_unity.so) is what a plugin calls: the dll map sends [DllImport("multiwindow_unity")] to it, and
+        // it loads at that first call, as from the game folder.
+        static void Preload(string dir)
+        {
+            var left = Directory.GetFiles(dir).Where(f => Path.GetFileName(f).Contains(".so.")).ToList();
+            while (left.Count > 0)
+            {
+                var loaded = left.Where(f => dlopen(f, RTLD_LAZY | RTLD_GLOBAL) != IntPtr.Zero).ToList();
+                if (loaded.Count == 0)
+                    break;
+                left.RemoveAll(loaded.Contains);
+            }
+            foreach (var f in left)
+                Logger.LogWarning($"Can't load {Path.GetFileName(f)}: a library it needs is missing.");
+            foreach (var f in Directory.GetFiles(dir, "*.so"))
+                DllMap()(IntPtr.Zero, Path.GetFileNameWithoutExtension(f), null, f, null);
         }
     }
 }

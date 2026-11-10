@@ -5,7 +5,8 @@
 //! - Otherwise it is a MelonLoader mod: an archive laid out as `Mods/`, `Plugins/`, `UserLibs/` or with
 //!   `__gamename__` paths goes to the game folder as is; anything else goes into `Mods/`.
 //! - An archive laid out from the game folder (with `BepInEx/` or `<game>_Data/`) goes to the game folder as is,
-//!   files at its root included; one with `BepInEx/plugins/` is a BepInEx plugin.
+//!   files at its root included; one with `BepInEx/plugins/` is a BepInEx plugin, which [`bepinex_into_folder`]
+//!   then gives its own folder in `Mods/`, as a MelonLoader mod has.
 //! - A bare `.dll` goes into `Mods/`.
 //!
 //! NeoUMM loads MelonLoader mods only from their own folder, so [`into_folder`] then moves the files an ML mod puts
@@ -35,6 +36,22 @@ pub fn into_folder(files: &mut [(String, Vec<u8>)], folder: &str) {
         let inner = rel.strip_prefix("Mods/").filter(|f| !f.contains('/')).or(rel.strip_prefix("UserLibs/")).or(rel.strip_prefix("Plugins/"));
         if let Some(f) = inner {
             *rel = format!("Mods/{folder}/{f}");
+        }
+    }
+}
+
+/// Moves a BepInEx plugin's files into `Mods/<folder>/`, where NeoUMM loads it from: its `BepInEx/plugins/` and what
+/// lies at the game folder's root (native libraries, Qt's `platforms/`). `<game>_Data/` stays: Unity starts a native
+/// plugin (`UnityPluginLoad`) only from its own `Plugins/` there. So do its settings in `BepInEx/config/`.
+pub fn bepinex_into_folder(files: &mut [(String, Vec<u8>)], folder: &str, game_name: &str) {
+    let data = format!("{game_name}_Data/");
+    for (rel, _) in files.iter_mut() {
+        let inner = rel.strip_prefix("BepInEx/plugins/");
+        let loose = !rel.starts_with("BepInEx/") && !rel.starts_with(data.as_str()) && !rel.starts_with("Mods/") && !rel.starts_with("UserData/");
+        if let Some(f) = inner {
+            *rel = format!("Mods/{folder}/{f}");
+        } else if loose {
+            *rel = format!("Mods/{folder}/{rel}");
         }
     }
 }
@@ -176,5 +193,8 @@ mod tests {
         let e = extract(&zip(&[("libQt6Core.so.6", ""), ("platforms/libqxcb.so", ""), ("bepinex/plugins/W.dll", ""), ("Rhythm Doctor_Data/Plugins/w.so", "")]), "w.zip", "Rhythm Doctor").unwrap();
         assert_eq!(e.loader, "bepinex");
         assert_eq!(names(&e), ["BepInEx/plugins/W.dll", "Rhythm Doctor_Data/Plugins/w.so", "libQt6Core.so.6", "platforms/libqxcb.so"]);
+        let mut e = extract(&zip(&[("libQt6Core.so.6", ""), ("platforms/libqxcb.so", ""), ("BepInEx/plugins/W.dll", ""), ("BepInEx/config/w.cfg", ""), ("Rhythm Doctor_Data/Plugins/w.so", ""), ("Rhythm Doctor_Data/StreamingAssets/a", "")]), "w.zip", "Rhythm Doctor").unwrap();
+        bepinex_into_folder(&mut e.files, "W", "Rhythm Doctor");
+        assert_eq!(names(&e), ["BepInEx/config/w.cfg", "Mods/W/W.dll", "Mods/W/libQt6Core.so.6", "Mods/W/platforms/libqxcb.so", "Rhythm Doctor_Data/Plugins/w.so", "Rhythm Doctor_Data/StreamingAssets/a"]);
     }
 }

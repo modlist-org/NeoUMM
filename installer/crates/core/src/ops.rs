@@ -77,13 +77,17 @@ pub fn stage(g: &GameInstall, cfg: &ProviderConfig, slug: &str, branch: &Pick) -
 /// Puts an extracted mod into `NeoUMM/staging/<id>`, laid out as it goes into the game folder. Nothing in the game
 /// folder changes yet.
 fn unpack(g: &GameInstall, mut ex: crate::archive::Extracted, name: &str, slug: &str) -> Result<(String, crate::archive::Extracted)> {
-    if ex.loader == "melonloader" {
+    if ex.loader == "melonloader" || ex.loader == "bepinex" {
         // Its own folder in Mods/, unless a UMM mod has that name (a mod with both builds): then a separate one.
         let mut folder = crate::archive::folder_name(name, slug);
         if layout::is_umm_folder(&join(&g.root, &format!("Mods/{folder}"))) {
-            folder = format!("{folder} (MelonLoader)");
+            folder = format!("{folder} ({})", if ex.loader == "bepinex" { "BepInEx" } else { "MelonLoader" });
         }
-        crate::archive::into_folder(&mut ex.files, &folder);
+        if ex.loader == "bepinex" {
+            crate::archive::bepinex_into_folder(&mut ex.files, &folder, &data_prefix(g));
+        } else {
+            crate::archive::into_folder(&mut ex.files, &folder);
+        }
     }
     if ex.files.iter().any(|(f, _)| f.starts_with(crate::DATA_DIR) || f.starts_with("UnityModManager/")) {
         bail!("{slug}: the archive writes into the loader's own folders");
