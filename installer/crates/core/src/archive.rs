@@ -4,6 +4,8 @@
 //!   `Info.json` is at the archive root).
 //! - Otherwise it is a MelonLoader mod: an archive laid out as `Mods/`, `Plugins/`, `UserLibs/` or with
 //!   `__gamename__` paths goes to the game folder as is; anything else goes into `Mods/`.
+//! - An archive laid out from the game folder (with `BepInEx/` or `<game>_Data/`) goes to the game folder as is,
+//!   files at its root included; one with `BepInEx/plugins/` is a BepInEx plugin.
 //! - A bare `.dll` goes into `Mods/`.
 //!
 //! NeoUMM loads MelonLoader mods only from their own folder, so [`into_folder`] then moves the files an ML mod puts
@@ -14,7 +16,7 @@ use anyhow::{Context, Result, bail};
 use std::io::Read;
 
 pub struct Extracted {
-    /// `umm` or `melonloader`.
+    /// `umm`, `melonloader` or `bepinex`.
     pub loader: String,
     pub files: Vec<(String, Vec<u8>)>,
 }
@@ -86,10 +88,11 @@ pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extract
         return Ok(Extracted { loader: "umm".into(), files });
     }
 
-    let structured = entries.iter().any(|(n, _)| {
-        let first = n.split('/').next().unwrap_or("");
-        n.contains('/') && (["mods", "plugins", "userlibs", "userdata"].contains(&first.to_ascii_lowercase().as_str()) || first.contains("__gamename__"))
-    });
+    let first_dir = |n: &str| n.split_once('/').map(|(f, _)| f.to_ascii_lowercase());
+    let data = format!("{}_data", game_name.to_ascii_lowercase());
+    // Unpacked into the game folder by hand, as BepInEx plugins and native libraries are.
+    let from_root = entries.iter().any(|(n, _)| first_dir(n).is_some_and(|f| f == "bepinex" || f == data || f.contains("__gamename__")));
+    let structured = from_root || entries.iter().any(|(n, _)| first_dir(n).is_some_and(|f| ["mods", "plugins", "userlibs", "userdata"].contains(&f.as_str())));
     let mut files = Vec::new();
     for (name, data) in entries {
         let rel = if structured {
@@ -99,15 +102,21 @@ pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extract
                 "plugins" => "Plugins".to_string(),
                 "userlibs" => "UserLibs".to_string(),
                 "userdata" => "UserData".to_string(),
+                "bepinex" => "BepInEx".to_string(),
                 _ => first.replace("__gamename__", game_name),
             };
-            if first.is_empty() { format!("Mods/{rest}") } else { format!("{first}/{rest}") }
+            match first.as_str() {
+                "" if from_root => rest.to_string(),
+                "" => format!("Mods/{rest}"),
+                _ => format!("{first}/{rest}"),
+            }
         } else {
             format!("Mods/{name}")
         };
         files.push((safe_rel(&rel)?, data));
     }
-    Ok(Extracted { loader: "melonloader".into(), files })
+    let bepinex = files.iter().any(|(n, _)| n.starts_with("BepInEx/plugins/"));
+    Ok(Extracted { loader: if bepinex { "bepinex" } else { "melonloader" }.into(), files })
 }
 
 fn info_id(bytes: &[u8]) -> Option<String> {
@@ -160,5 +169,12 @@ mod tests {
         let mut e = extract(&zip(&[("Mods/X.dll", ""), ("Mods/X.pdb", ""), ("Mods/Sub/manifest.json", ""), ("UserLibs/L.dll", "")]), "x.zip", "G").unwrap();
         into_folder(&mut e.files, &folder_name("X: the mod.", "x"));
         assert_eq!(names(&e), ["Mods/Sub/manifest.json", "Mods/X the mod/L.dll", "Mods/X the mod/X.dll", "Mods/X the mod/X.pdb"]);
+    }
+
+    #[test]
+    fn game_folder_archives_go_to_the_game_folder() {
+        let e = extract(&zip(&[("libQt6Core.so.6", ""), ("platforms/libqxcb.so", ""), ("bepinex/plugins/W.dll", ""), ("Rhythm Doctor_Data/Plugins/w.so", "")]), "w.zip", "Rhythm Doctor").unwrap();
+        assert_eq!(e.loader, "bepinex");
+        assert_eq!(names(&e), ["BepInEx/plugins/W.dll", "Rhythm Doctor_Data/Plugins/w.so", "libQt6Core.so.6", "platforms/libqxcb.so"]);
     }
 }

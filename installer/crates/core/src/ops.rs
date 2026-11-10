@@ -230,7 +230,9 @@ fn remove_files(tx: &mut Tx, st: &State, files: &[String], slug: &str) -> Result
         tx.remove(f)?;
         tx.remove(&format!("{f}{DISABLED}"))?;
         let mut p = Path::new(f).parent();
-        while let Some(d) = p.filter(|d| d.components().count() > 1) {
+        // A loader's own top-level folders stay; one a mod brought (Qt's `platforms/`) goes once empty.
+        let kept = |d: &Path| d.components().count() == 1 && { let n = d.to_string_lossy(); ["Mods", "UMMMods", "Plugins", "UserLibs", "UserData", "BepInEx"].contains(&n.as_ref()) || n.ends_with("_Data") };
+        while let Some(d) = p.filter(|d| !d.as_os_str().is_empty() && !kept(d)) {
             dirs.push(d.to_string_lossy().replace('\\', "/"));
             p = d.parent();
         }
