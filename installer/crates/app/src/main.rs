@@ -730,7 +730,7 @@ fn shell(s: &App, k: &Kit) -> El {
                 .hover(k.c.surface_raised)
                 .on_press(|s: &mut App| s.wizard = Some(Wizard::Detect))
                 .child(muted(k, format!("{} {}", x.game.name, x.game.version)))
-                .child(rune::icon(&icons::RELOAD, 13.0).color(k.c.text_muted)),
+                .child(rune::icon(&icons::SWITCH, 14.0).color(k.c.text_muted)),
         );
         if s.running {
             head = head.child(el().pl(8.0).child(tag(k, t!("game.running"), "success")));
