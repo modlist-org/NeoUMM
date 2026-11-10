@@ -1348,9 +1348,7 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
     if !p.kept.is_empty() {
         out = out.child(card(k, "kept").child(heading(k, t!("wizard.kept"))).child(text(p.kept.join(", ")).font(k.ty.small).color(k.c.text_muted).wrap()));
     }
-    for w in &p.warnings {
-        out = out.child(row().gap(8.0).center_y().child(tag(k, t!("note"), "warning")).child(text(w.clone()).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0)));
-    }
+    // The plan's note about the Steam launch option is left to the last step, where it can be copied.
     out = out.child(muted(k, t!("wizard.journal")));
     if let Some(b) = &p.blocked {
         out = out.child(card(k, "blocked").child(tag(k, t!("wizard.blocked"), "danger")).child(text(b.clone()).font(k.ty.small).color(k.c.text_base).wrap()));

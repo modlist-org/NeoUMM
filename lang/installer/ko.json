@@ -103,7 +103,6 @@
   "step.disable": "끄기 {{key}}",
   "wizard.install_runtime": "NeoUMM {{version}} 설치 (파일 {{count}}개)",
   "wizard.kept": "그대로 두는 것 (설정 포함)",
-  "note": "확인",
   "wizard.journal": "지우는 파일은 모두 저널에 보관되어 설정에서 언제든 원래대로 되돌릴 수 있어요.",
   "wizard.blocked": "옮길 수 없어요",
   "wizard.consent": "위 변경 내용을 확인했고 동의해요",

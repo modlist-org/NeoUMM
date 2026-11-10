@@ -103,7 +103,6 @@
   "step.disable": "关闭 {{key}}",
   "wizard.install_runtime": "安装 NeoUMM {{version}}（{{count}} 个文件）",
   "wizard.kept": "保持不变的内容（包括设置）",
-  "note": "注意",
   "wizard.journal": "删除的文件都会保存在日志中，随时可以在设置里还原。",
   "wizard.blocked": "无法迁移",
   "wizard.consent": "我已阅读上述更改并同意",

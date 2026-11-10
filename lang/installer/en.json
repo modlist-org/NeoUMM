@@ -103,7 +103,6 @@
   "step.disable": "Turn off {{key}}",
   "wizard.install_runtime": "Install NeoUMM {{version}} ({{count}} files)",
   "wizard.kept": "Left as they are (settings included)",
-  "note": "Note",
   "wizard.journal": "Everything removed is kept in the journal; Settings can put it back at any time.",
   "wizard.blocked": "Can't migrate",
   "wizard.consent": "I've read the changes above and agree",
