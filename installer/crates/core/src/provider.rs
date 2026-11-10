@@ -308,7 +308,8 @@ fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value) -> RemoteMod {
         name: s(m, "name"),
         version: s(latest, "version"),
         summary: s(m, "summary"),
-        author: author["globalName"].as_str().or(author["username"].as_str()).unwrap_or_default().to_string(),
+        // An organization's mod is the organization's, not the member's who uploaded it.
+        author: m["organization"]["name"].as_str().or(author["globalName"].as_str()).or(author["username"].as_str()).unwrap_or_default().to_string(),
         downloads: m["downloads"].as_u64().unwrap_or(0),
         deps: m["dependencies"]
             .as_array()
