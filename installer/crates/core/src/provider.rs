@@ -301,22 +301,24 @@ fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value) -> RemoteMod {
     {
         game_versions.push(g.to_string());
     }
-    // Everyone behind the mod at once: its organization or, without one, its author, then the collaborators.
-    // (modlist.org drops `authorId` from an organization's mod.)
+    // Who is behind the mod, as modlist.org's own cards put it: the organization, then the collaborators who aren't
+    // its members, or without an organization the author and the collaborators; past three, the rest are a count.
     let person = |u: &Value| u["globalName"].as_str().or(u["username"].as_str()).map(str::to_string);
-    let mut authors: Vec<String> = m["organization"]["name"].as_str().map(str::to_string).into_iter().collect();
+    let org = &m["organization"];
+    let member = |u: &&Value| org["memberIds"].as_array().is_some_and(|ids| ids.contains(&u["_id"]));
+    let mut authors: Vec<String> = org["name"].as_str().map(str::to_string).into_iter().collect();
     if authors.is_empty() {
         authors.extend(person(&m["authorId"]));
     }
-    authors.extend(m["collaboratorIds"].as_array().into_iter().flatten().filter_map(person));
-    authors.dedup();
+    authors.extend(m["collaboratorIds"].as_array().into_iter().flatten().filter(|u| !member(u)).filter_map(person));
+    let author = if authors.len() > 3 { format!("{} +{}", authors[..3].join(", "), authors.len() - 3) } else { authors.join(", ") };
     RemoteMod {
         provider: cfg.id.clone(),
         slug: s(m, "slug"),
         name: s(m, "name"),
         version: s(latest, "version"),
         summary: s(m, "summary"),
-        author: authors.join(", "),
+        author,
         downloads: m["downloads"].as_u64().unwrap_or(0),
         deps: m["dependencies"]
             .as_array()
