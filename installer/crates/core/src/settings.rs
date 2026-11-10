@@ -14,6 +14,9 @@ pub struct Settings {
     /// Game module id → game folder.
     #[serde(default)]
     pub games: BTreeMap<String, String>,
+    /// The game last picked (a key of `games`); empty for the first one saved.
+    #[serde(default)]
+    pub current: String,
     /// Providers the user added (module providers come from [`crate::modules`]).
     #[serde(default)]
     pub providers: Vec<ProviderConfig>,
@@ -42,6 +45,7 @@ pub fn load() -> Settings {
     fsx::read_json(&dir().join("settings.json")).unwrap_or(Settings {
         schema: crate::SCHEMA,
         games: BTreeMap::new(),
+        current: String::new(),
         providers: Vec::new(),
         disabled_providers: Vec::new(),
         module_index: String::new(),

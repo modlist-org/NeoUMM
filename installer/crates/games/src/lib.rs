@@ -1,5 +1,7 @@
-//! The A Dance of Fire and Ice module: finding the game, the NeoUMM files it needs, and moving an existing UMM,
-//! MelonLoader, UMMBridge or BepInEx setup over to NeoUMM.
+//! The game modules: the Unity games modlist.org lists. A game is its id there, its name and its Steam app; the rest
+//! is read from the folder (the executable, the data folder, the log's place), so one module does every game:
+//! finding it, the NeoUMM files it needs, and moving an existing UMM, MelonLoader, UMMBridge or BepInEx setup over
+//! to NeoUMM.
 
 use anyhow::{Result, bail};
 use neoumm_core::fsx::{self, join};
@@ -10,37 +12,55 @@ use neoumm_core::{hash, steam, version};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub const APPID: &str = "977950";
-
-pub struct Adofai;
-
-/// Data folders Unity uses for this game, by platform.
-fn data_dir(root: &Path, platform: Platform) -> Option<String> {
-    let candidates: Vec<String> = match platform {
-        Platform::Mac => fs_names(root).into_iter().filter(|n| n.ends_with(".app")).map(|a| format!("{a}/Contents/Resources/Data")).chain(["Contents/Resources/Data".into()]).collect(),
-        Platform::Linux => vec!["ADanceOfFireAndIce_Data".into()],
-        _ => vec!["A Dance of Fire and Ice_Data".into(), "ADanceOfFireAndIce_Data".into()],
-    };
-    candidates.into_iter().find(|d| join(root, d).join("globalgamemanagers").is_file())
+pub struct Game {
+    /// The game's id on modlist.org (`?game=`).
+    pub id: &'static str,
+    pub name: &'static str,
+    pub appid: &'static str,
 }
+
+pub const ADOFAI: Game = Game { id: "adofai", name: "A Dance of Fire and Ice", appid: "977950" };
+pub const RHYTHM_DOCTOR: Game = Game { id: "rhythm-doctor", name: "Rhythm Doctor", appid: "774181" };
+pub const DANCING_LINE: Game = Game { id: "dancing-line", name: "Dancing Line", appid: "4395300" };
+
+/// Every game modlist.org lists.
+pub static ALL: [&dyn GameModule; 3] = [&ADOFAI, &RHYTHM_DOCTOR, &DANCING_LINE];
 
 fn fs_names(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()
 }
 
-const WIN_EXES: [&str; 2] = ["A Dance of Fire and Ice.exe", "ADanceOfFireAndIce.exe"];
+/// A Unity player in a folder.
+struct Unity {
+    platform: Platform,
+    /// The data folder, relative to the game folder (`Rhythm Doctor_Data`).
+    data: String,
+    /// The executable without its extension (`Rhythm Doctor`); on a Mac, the bundle without `.app`.
+    exe: String,
+}
 
-fn platform_of(root: &Path) -> Option<Platform> {
-    if cfg!(target_os = "macos") && fs_names(root).iter().any(|n| n.ends_with(".app")) {
-        return Some(Platform::Mac);
+/// The Unity player in a game folder: a data folder with `globalgamemanagers`, and the executable named like it. A
+/// native Linux build wins over a Windows one beside it.
+fn unity(root: &Path) -> Option<Unity> {
+    let names = fs_names(root);
+    if cfg!(target_os = "macos") {
+        let app = names.iter().find(|n| n.ends_with(".app") && root.join(n).join("Contents/Resources/Data/globalgamemanagers").is_file())?;
+        return Some(Unity { platform: Platform::Mac, data: format!("{app}/Contents/Resources/Data"), exe: app.trim_end_matches(".app").into() });
     }
-    if !cfg!(windows) && root.join("ADanceOfFireAndIce").is_file() {
-        return Some(Platform::Linux);
-    }
-    if WIN_EXES.iter().any(|e| root.join(e).is_file()) {
-        return Some(if cfg!(windows) { Platform::Windows } else { Platform::Proton });
-    }
-    None
+    let mut stems: Vec<&str> = names.iter().filter_map(|n| n.strip_suffix("_Data")).filter(|s| root.join(format!("{s}_Data/globalgamemanagers")).is_file()).collect();
+    stems.sort();
+    let found = |platform, s: &str| Unity { platform, data: format!("{s}_Data"), exe: s.into() };
+    let linux = stems.iter().find(|s| !cfg!(windows) && root.join(s).is_file()).map(|s| found(Platform::Linux, s));
+    linux.or_else(|| stems.iter().find(|s| root.join(format!("{s}.exe")).is_file()).map(|s| found(if cfg!(windows) { Platform::Windows } else { Platform::Proton }, s)))
+}
+
+fn data_dir(root: &Path) -> Option<String> {
+    unity(root).map(|u| u.data)
+}
+
+// `A Dance of Fire and Ice` and `ADanceOfFireAndIce` are one name.
+fn plain(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 /// The game's own version from `globalgamemanagers`: the first standalone `x.y.z` string (Unity's `6000.3.25f1`
@@ -93,30 +113,10 @@ const ML_FILES: [&str; 11] = [
 const UMM_PATCHED: [&str; 2] = ["UnityEngine.CoreModule.dll", "UnityEngine.dll"];
 const BACKUP_SUFFIXES: [&str; 4] = [".original_", ".backup_", ".original", ".bak"];
 
-impl GameModule for Adofai {
-    fn id(&self) -> &str {
-        "adofai"
-    }
-
-    fn name(&self) -> &str {
-        "A Dance of Fire and Ice"
-    }
-
-    fn detect(&self) -> Vec<GameInstall> {
-        steam::find_app(APPID)
-            .into_iter()
-            .filter_map(|a| {
-                let mut g = self.open(a.dir).ok()?;
-                g.store = "steam".into();
-                g.branch = a.branch;
-                Some(g)
-            })
-            .collect()
-    }
-
-    fn open(&self, root: PathBuf) -> Result<GameInstall> {
-        let Some(platform) = platform_of(&root) else { bail!("{} is not an A Dance of Fire and Ice folder", root.display()) };
-        let Some(data) = data_dir(&root, platform) else { bail!("{}: the game's data folder is missing", root.display()) };
+impl Game {
+    /// `named`: the folder must hold this game by name. Steam's own folder for the app needs no such check.
+    fn open_as(&self, root: PathBuf, named: bool) -> Result<GameInstall> {
+        let Some(Unity { platform, data, exe }) = unity(&root).filter(|u| !named || plain(&u.exe) == plain(self.name)) else { bail!("{} is not a {} folder", root.display(), self.name) };
         let version = find_version(&read(&root, &format!("{data}/globalgamemanagers"))).unwrap_or_default();
         let runtime = if exists(&root, &format!("{data}/Managed/Assembly-CSharp.dll")) {
             Runtime::Mono
@@ -128,25 +128,47 @@ impl GameModule for Adofai {
         // A folder in a Steam library is a Steam install even when opened by path.
         let store = if root.ancestors().any(|a| a.file_name().is_some_and(|n| n == "steamapps")) { "steam" } else { "manual" };
         Ok(GameInstall {
-            module: self.id().into(),
-            name: self.name().into(),
-            root: root.clone(),
+            module: self.id.into(),
+            name: self.name.into(),
             store: store.into(),
             branch: None,
             platform,
             version,
             runtime,
             processes: match platform {
-                Platform::Linux => vec!["ADanceOfFireAndIce".into()],
+                Platform::Linux => vec![exe],
                 // The process is the bundle's executable, named in its Info.plist.
-                Platform::Mac => {
-                    let mut v: Vec<String> = fs_names(&root).iter().filter(|n| n.ends_with(".app")).filter_map(|a| bundle_executable(&read(&root, &format!("{a}/Contents/Info.plist")))).collect();
-                    v.extend(["A Dance of Fire and Ice".into(), "ADanceOfFireAndIce".into()]);
-                    v
-                }
-                _ => WIN_EXES.iter().map(|s| s.to_string()).collect(),
+                Platform::Mac => bundle_executable(&read(&root, &format!("{exe}.app/Contents/Info.plist"))).into_iter().chain([exe]).collect(),
+                _ => vec![format!("{exe}.exe")],
             },
+            root,
         })
+    }
+}
+
+impl GameModule for Game {
+    fn id(&self) -> &str {
+        self.id
+    }
+
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn detect(&self) -> Vec<GameInstall> {
+        steam::find_app(self.appid)
+            .into_iter()
+            .filter_map(|a| {
+                let mut g = self.open_as(a.dir, false).ok()?;
+                g.store = "steam".into();
+                g.branch = a.branch;
+                Some(g)
+            })
+            .collect()
+    }
+
+    fn open(&self, root: PathBuf) -> Result<GameInstall> {
+        self.open_as(root, true)
     }
 
     fn bootstrap(&self, g: &GameInstall) -> BootstrapPlan {
@@ -173,7 +195,7 @@ impl GameModule for Adofai {
 
     fn scan_existing(&self, g: &GameInstall) -> ExistingSetup {
         let r = &g.root;
-        let data = data_dir(r, g.platform).unwrap_or_default();
+        let data = data_dir(r).unwrap_or_default();
         let mut loaders = Vec::new();
         let mut add = |kind: &str, detail: String| loaders.push(Loader { kind: kind.into(), detail });
         let ours = neoumm_payload::file("UnityModManager/UnityModManager.dll").map(hash::sha256_bytes);
@@ -206,14 +228,14 @@ impl GameModule for Adofai {
             mods,
             loaders,
             neoumm_current,
-            launch_option: if g.store == "steam" { steam::launch_option(APPID) } else { None },
+            launch_option: if g.store == "steam" { steam::launch_option(self.appid) } else { None },
         }
     }
 
     fn migrate(&self, g: &GameInstall, s: &ExistingSetup) -> MigrationPlan {
         let r = &g.root;
         let has = |k: &str| s.loaders.iter().any(|l| l.kind == k);
-        let data = data_dir(r, g.platform).unwrap_or_default();
+        let data = data_dir(r).unwrap_or_default();
         let boot = self.bootstrap(g);
         let mut steps = Vec::new();
         let mut warnings = Vec::new();
@@ -344,14 +366,17 @@ impl GameModule for Adofai {
     }
 
     fn log_paths(&self, g: &GameInstall) -> Vec<PathBuf> {
-        let tail = "7th Beat Games/A Dance of Fire and Ice/Player.log";
         let mut v = vec![g.root.join("UnityModManager/Log.txt")];
+        // Unity's own log is under the company and product names, which `app.info` holds.
+        let info = String::from_utf8_lossy(&read(&g.root, &format!("{}/app.info", data_dir(&g.root).unwrap_or_default()))).into_owned();
+        let (Some(company), Some(product)) = (info.lines().next(), info.lines().nth(1)) else { return v };
+        let tail = format!("{}/{}/Player.log", company.trim(), product.trim());
         let home = dirs::home_dir().unwrap_or_default();
         v.push(match g.platform {
             Platform::Linux => home.join(".config/unity3d").join(tail),
             Platform::Mac => home.join("Library/Logs").join(tail),
             Platform::Windows => home.join("AppData/LocalLow").join(tail),
-            Platform::Proton => g.root.join("../../compatdata").join(APPID).join("pfx/drive_c/users/steamuser/AppData/LocalLow").join(tail),
+            Platform::Proton => g.root.join("../../compatdata").join(self.appid).join("pfx/drive_c/users/steamuser/AppData/LocalLow").join(tail),
         });
         v
     }
@@ -362,9 +387,10 @@ impl GameModule for Adofai {
 
     fn launch(&self, g: &GameInstall, vanilla: bool) -> Result<()> {
         let r = &g.root;
+        let Some(u) = unity(r) else { bail!("{} is not a game folder any more", r.display()) };
         let mut cmd = match g.platform {
             Platform::Linux => {
-                let exe = r.join("ADanceOfFireAndIce");
+                let exe = r.join(&u.exe);
                 if vanilla {
                     Command::new(exe)
                 } else {
@@ -377,8 +403,7 @@ impl GameModule for Adofai {
                 }
             }
             Platform::Windows => {
-                let exe = WIN_EXES.iter().map(|e| r.join(e)).find(|p| p.is_file()).unwrap();
-                let mut c = Command::new(exe);
+                let mut c = Command::new(r.join(format!("{}.exe", u.exe)));
                 if vanilla {
                     c.args(["--doorstop-enabled", "false"]);
                 }
@@ -389,11 +414,11 @@ impl GameModule for Adofai {
                     bail!("a vanilla start of this build goes through Steam: clear the launch option, then start it there");
                 }
                 let mut c = Command::new(if g.platform == Platform::Mac { "open" } else { "xdg-open" });
-                c.arg(format!("steam://rungameid/{APPID}"));
+                c.arg(format!("steam://rungameid/{}", self.appid));
                 c
             }
         };
-        cmd.current_dir(r).env("SteamAppId", APPID).env("SteamGameId", APPID).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.current_dir(r).env("SteamAppId", self.appid).env("SteamGameId", self.appid).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let mut child = cmd.spawn()?;
         // Reap it when it exits: an unreaped game stays a zombie under its old name, and looks like it is running.
         std::thread::spawn(move || child.wait());

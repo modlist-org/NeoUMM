@@ -1,6 +1,6 @@
 [package]
-name = "neoumm-adofai"
-description = "The A Dance of Fire and Ice game module of the NeoUMM installer."
+name = "neoumm-games"
+description = "The game modules of the NeoUMM installer: the Unity games modlist.org lists."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

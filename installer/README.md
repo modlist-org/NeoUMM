@@ -3,9 +3,9 @@
 Installs NeoUMM into a game and manages its mods; it replaces the modlist.org app. It moves an existing Unity Mod Manager, MelonLoader, MelonLoader + UMMBridge or BepInEx setup over to NeoUMM, after a preview and your consent. Every change can be undone.
 
 - `crates/core`: the game-neutral core. Everything that changes a game folder lives here: the journal, migration, installs, providers and modules.
-- `crates/adofai`: the A Dance of Fire and Ice module: finding the game, the loader files it needs, and the migration rules.
+- `crates/games`: the game modules, one for each game modlist.org lists (A Dance of Fire and Ice, Rhythm Doctor, Dancing Line). A game is its modlist.org id, name and Steam app; finding it, the loader files it needs and the migration rules are the same for every Unity game.
 - `crates/payload`: the NeoUMM runtime (`../dist`), embedded at build time. Build NeoUMM first with `dotnet build UnityModManager/UnityModManager.csproj -c Release`.
-- `crates/cli`: `neoumm`, the command line. It also holds the list of game modules (`games()`); the app and the command line reach every game through it.
+- `crates/cli`: `neoumm`, the command line. The app and the command line reach every game through its `games()`.
 - `crates/app`: `neoumm-installer`, the window (rune).
 
 ### Build

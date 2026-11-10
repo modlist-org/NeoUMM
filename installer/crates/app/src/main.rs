@@ -377,8 +377,10 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 let foreign = x.setup.loaders.iter().any(|l| l.kind != "neoumm")
                     || !x.setup.loaders.iter().any(|l| l.kind == "neoumm")
                     || x.plan.steps.iter().any(|s| matches!(s, Step::Move { .. }));
+                // At the start the games come first, and moving one over is offered once it is picked; later (a loose
+                // file turned up in the game in use), the preview itself.
                 if foreign && s.wizard.is_none() && s.migrated.is_none() {
-                    s.wizard = Some(Wizard::Preview);
+                    s.wizard = Some(if s.scan.is_none() { Wizard::Detect } else { Wizard::Preview });
                 }
                 let queued = x.pending > 0 && !x.running;
                 let unprofiled = !foreign && !queued && !x.running && x.st.profiles.is_empty();
@@ -1092,7 +1094,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
                 .child(Button::new(t("NeoUMM 다시 설치", "Reinstall NeoUMM")).control_size(ControlSize::Small).on_press(|s: &mut App| {
                     s.change(t("NeoUMM 설치", "Installing NeoUMM"), |g| neoumm_core::game::update_runtime(g, &module_of(g).bootstrap(g)).map(outcome));
                 }).build(k))
-                .child(Button::new(t("다른 폴더 선택", "Choose another folder")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k)),
+                .child(Button::new(t("다른 게임 선택", "Choose another game")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k)),
         );
         out = out.child(c);
     }
@@ -1238,7 +1240,7 @@ fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
 }
 
 fn wizard_detect(s: &App, k: &Kit) -> El {
-    let mut out = col().w_full().gap(10.0).child(label(k, t("NeoUMM을 설치할 게임 폴더를 고르세요.", "Pick the game folder to set NeoUMM up in.")));
+    let mut out = col().w_full().gap(10.0).child(label(k, t("NeoUMM으로 관리할 게임을 고르세요.", "Pick the game to manage with NeoUMM.")));
     for g in &s.games {
         let g2 = g.clone();
         out = out.child(
@@ -1248,7 +1250,7 @@ fn wizard_detect(s: &App, k: &Kit) -> El {
         );
     }
     if s.games.is_empty() && s.busy.is_empty() {
-        out = out.child(muted(k, t("Steam에서 게임을 찾지 못했습니다. 폴더 경로를 직접 넣으세요.", "The game wasn't found in Steam. Type its folder below.")));
+        out = out.child(muted(k, t("Steam에서 지원하는 게임을 찾지 못했습니다. 폴더 경로를 직접 넣으세요.", "No supported game was found in Steam. Type a game's folder below.")));
     }
     // Typing the path also works where no file dialog (XDG portal) is available.
     out.child(
@@ -1267,6 +1269,9 @@ fn wizard_detect(s: &App, k: &Kit) -> El {
 
 fn pick_game(s: &mut App, g: GameInstall) {
     s.settings.games.insert(g.module.clone(), g.root.display().to_string());
+    s.settings.current = g.module.clone();
+    // Another game's mods, updates and branches aren't this one's.
+    (s.remote, s.updates, s.branches) = Default::default();
     s.save_settings();
     s.wizard = Some(Wizard::Preview);
     s.consent = false;

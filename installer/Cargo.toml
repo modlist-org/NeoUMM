@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/payload", "crates/adofai", "crates/cli", "crates/app"]
+members = ["crates/core", "crates/payload", "crates/games", "crates/cli", "crates/app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,7 +9,7 @@ license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 neoumm-core = { path = "crates/core" }
-neoumm-adofai = { path = "crates/adofai" }
+neoumm-games = { path = "crates/games" }
 neoumm-payload = { path = "crates/payload" }
 neoumm-cli = { path = "crates/cli" }
 serde = { version = "1", features = ["derive"] }

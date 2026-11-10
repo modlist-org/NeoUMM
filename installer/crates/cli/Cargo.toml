@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 neoumm-core.workspace = true
-neoumm-adofai.workspace = true
+neoumm-games.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

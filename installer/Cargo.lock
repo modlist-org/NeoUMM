@@ -1840,19 +1840,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "neoumm-adofai"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dirs",
- "neoumm-core",
- "neoumm-payload",
- "serde_json",
- "tempfile",
- "zip",
-]
-
-[[package]]
 name = "neoumm-app"
 version = "0.1.0"
 dependencies = [
@@ -1871,8 +1858,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "neoumm-adofai",
  "neoumm-core",
+ "neoumm-games",
  "serde",
  "serde_json",
 ]
@@ -1891,6 +1878,19 @@ dependencies = [
  "tempfile",
  "ureq",
  "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "neoumm-games"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "neoumm-core",
+ "neoumm-payload",
+ "serde_json",
+ "tempfile",
  "zip",
 ]
 

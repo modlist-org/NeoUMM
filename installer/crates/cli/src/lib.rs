@@ -139,18 +139,15 @@ enum ProvidersCmd {
     Remove { id: String },
 }
 
-static GAMES: [&dyn GameModule; 1] = [&neoumm_adofai::Adofai];
-
-/// The games this installer knows. Supporting another is a crate with a [`GameModule`] and its entry here; the
-/// command line and the app reach every game through this list.
+/// The games this installer knows; the command line and the app reach every game through this list.
 pub fn games() -> &'static [&'static dyn GameModule] {
-    &GAMES
+    &neoumm_games::ALL
 }
 
 /// The module of a game install ([`GameInstall::module`]).
 pub fn module(id: &str) -> &'static dyn GameModule {
     // Every install comes from a module of this list.
-    games().iter().copied().find(|m| m.id() == id).unwrap_or(GAMES[0])
+    games().iter().copied().find(|m| m.id() == id).unwrap_or(games()[0])
 }
 
 /// Every install of every known game.
@@ -160,25 +157,20 @@ pub fn detect() -> Vec<GameInstall> {
 
 /// A game folder picked by hand: whichever game it is.
 pub fn open(root: PathBuf) -> Result<GameInstall> {
-    let mut err = anyhow!("no game modules");
-    for m in games() {
-        match m.open(root.clone()) {
-            Ok(g) => return Ok(g),
-            Err(e) => err = e,
-        }
-    }
-    Err(err)
+    let known = || games().iter().map(|m| m.name()).collect::<Vec<_>>().join(", ");
+    games().iter().find_map(|m| m.open(root.clone()).ok()).ok_or_else(|| anyhow!("{} is not the folder of a supported game ({})", root.display(), known()))
 }
 
-/// The game folder saved in the settings, opened (the first, should more than one game have one).
+/// The game folder saved in the settings, opened: the game last picked, else the first that has one.
 pub fn saved(s: &settings::Settings) -> Option<Result<GameInstall>> {
-    games().iter().find_map(|m| s.games.get(m.id()).map(|p| m.open(PathBuf::from(p))))
+    let of = |m: &&dyn GameModule| s.games.get(m.id()).map(|p| m.open(PathBuf::from(p)));
+    games().iter().filter(|m| m.id() == s.current).find_map(of).or_else(|| games().iter().find_map(of))
 }
 
 /// The game a command without a game folder is about: `--game`'s, else the saved one's, else the first known.
 fn pick(cli: &Cli, s: &settings::Settings) -> &'static dyn GameModule {
     let of_folder = cli.game.as_ref().and_then(|p| open(p.clone()).ok()).map(|g| module(&g.module));
-    of_folder.or_else(|| games().iter().copied().find(|m| s.games.contains_key(m.id()))).unwrap_or(GAMES[0])
+    of_folder.or_else(|| saved(s).and_then(Result::ok).map(|g| module(&g.module))).unwrap_or(games()[0])
 }
 
 fn game(cli: &Cli, s: &settings::Settings) -> Result<GameInstall> {
