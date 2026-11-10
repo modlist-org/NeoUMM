@@ -23,7 +23,7 @@ namespace UnityModManagerNet
                 try
                 {
                     var gameRoot = Path.GetDirectoryName(Application.dataPath);
-                    var root = Path.GetFullPath(Path.Combine(gameRoot, Config.BepInExDirectory ?? "BepInEx"));
+                    var root = Path.GetFullPath(Path.Combine(gameRoot, "BepInEx"));
                     var plugins = Path.Combine(root, "plugins");
                     var modFolders = ModFolders(Path.Combine(gameRoot, "Mods"));
                     if ((!Directory.Exists(plugins) || Directory.GetFiles(plugins, "*.dll", SearchOption.AllDirectories).Length == 0) && modFolders.Count == 0)

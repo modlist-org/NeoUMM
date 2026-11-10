@@ -99,7 +99,10 @@ namespace UnityModManagerNet
             // Unity waits for this method, then spends about half a second initializing the engine before loading game
             // assemblies. Everything else happens in parallel, even reading the config (~75 ms of first-use XML, JSON and Regex).
             mainThread = System.Threading.Thread.CurrentThread;
-            prepareThreads = new[] { new System.Threading.Thread(Boot), new System.Threading.Thread(Prepare), new System.Threading.Thread(WarmUpHarmony) };
+            // The engine assembly is usually loaded already (this one references it), none of its code run yet.
+            hookAssembly = Injector.EngineAssembly();
+            engine = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.ManifestModule.Name == hookAssembly);
+            prepareThreads = new[] { new System.Threading.Thread(Boot), new System.Threading.Thread(Prepare), new System.Threading.Thread(HookEngine) };
             foreach (var thread in prepareThreads)
             {
                 thread.IsBackground = true;
@@ -108,15 +111,14 @@ namespace UnityModManagerNet
             AppDomain.CurrentDomain.AssemblyLoad += OnLoad;
         }
 
+        static Assembly engine;
+        static bool hooked;
+
         static void Boot()
         {
             try
             {
                 Config = GameInfo.Load();
-                if (Config == null)
-                    return;
-
-                hookAssembly = Injector.ResolveStartingPoint();
             }
             catch (Exception e)
             {
@@ -134,16 +136,20 @@ namespace UnityModManagerNet
             if (System.Threading.Thread.CurrentThread != mainThread)
                 return;
             prepareThreads[0].Join();
-            if (Config == null)
+            prepareThreads[2].Join();
+            if (Config == null || hooked)
             {
                 AppDomain.CurrentDomain.AssemblyLoad -= OnLoad;
                 return;
             }
-            if (args.LoadedAssembly.ManifestModule.Name != hookAssembly)
+            // The engine assembly loads now, or did before without a place to hook: mods then start with the first scene.
+            var isEngine = args.LoadedAssembly.ManifestModule.Name == hookAssembly;
+            if (engine == null && !isEngine)
                 return;
 
             AppDomain.CurrentDomain.AssemblyLoad -= OnLoad;
-            Injector.Run(true);
+            if (!isEngine || !(hooked = Injector.Hook(args.LoadedAssembly)))
+                Injector.Run(true);
         }
 
         /// <summary>
@@ -169,17 +175,23 @@ namespace UnityModManagerNet
         }
 
         /// <summary>
-        /// Pays Harmony's first-use cost (assembly load, MonoMod init, JIT of the patch pipeline) off the main thread.
+        /// Hooks the engine where mods start, off the main thread: it pays Harmony's first-use cost (assembly load,
+        /// MonoMod init, JIT of the patch pipeline), a few hundred ms. Without the engine yet, it only pays that cost.
         /// </summary>
-        static void WarmUpHarmony()
+        static void HookEngine()
         {
             try
             {
+                if (engine != null)
+                {
+                    hooked = Injector.Hook(engine);
+                    return;
+                }
                 new HarmonyLib.Harmony(nameof(UnityModManager)).Patch(typeof(UnityModManager).GetMethod(nameof(WarmUpTarget), BindingFlags.Static | BindingFlags.NonPublic), new HarmonyLib.HarmonyMethod(typeof(UnityModManager).GetMethod(nameof(WarmUpPrefix), BindingFlags.Static | BindingFlags.NonPublic)));
             }
             catch (Exception e)
             {
-                Logger.LogException("WarmUpHarmony", e);
+                Logger.LogException("HookEngine", e);
             }
         }
 
@@ -199,6 +211,8 @@ namespace UnityModManagerNet
                 foreach (var thread in prepareThreads)
                     thread.Join();
                 Logger.NativeLog($"Waited {waited.ElapsedMilliseconds} ms for preparation.");
+                if (Config == null)
+                    return false;
             }
             else
             {
@@ -362,8 +376,6 @@ namespace UnityModManagerNet
                 Logger.Log("Installer: " + Installer.BootLog);
 
             started = true;
-
-            ParseGameVersion();
 
             GameScripts.Init();
 
@@ -611,131 +623,6 @@ namespace UnityModManagerNet
                     }
                 }
             }
-        }
-
-        private static void ParseGameVersion()
-        {
-            if (string.IsNullOrEmpty(Config.GameVersionPoint)) return;
-
-            try
-            {
-                Logger.Log("Start parsing game version.");
-
-                var version = TryGetValueFromDllPoint(Config.GameVersionPoint)?.ToString();
-                if (version == null) return;
-
-                Logger.Log($"Found game version string: '{version}'.");
-
-                gameVersion = ParseVersion(version);
-                Logger.Log($"Game version detected as '{gameVersion}'.");
-            }
-            catch (Exception e)
-            {
-                Debug.LogException(e);
-                OpenUnityFileLog();
-            }
-        }
-
-        private static object TryGetValueFromDllPoint(string point)
-        {
-            var regex = new Regex(@"^\[(.+\.dll)\](\w+)((?:\.\w+(?:\(\))?)+)$", RegexOptions.IgnoreCase);
-            var match = regex.Match(point);
-
-            if (!match.Success)
-            {
-                Logger.Error($"Malformed DLL point: '{point}'");
-                return null;
-            }
-
-            var dll = match.Groups[1].Value;
-            var path = match.Groups[2].Value;
-            var subpaths = match.Groups[3].Value.Trim('.').Split('.');
-
-            var asm = Assembly.Load(dll);
-            if (asm == null)
-            {
-                Logger.Error($"File '{dll}' not found.");
-                return null;
-            }
-
-            Type cls = asm.GetType(path);
-            var i = 0;
-
-            for (; i < subpaths.Length; i++)
-            {
-                var pathElement = subpaths[i];
-
-                if (pathElement.EndsWith("()")) break;
-
-                path += "." + pathElement;
-                var newCls = asm.GetType(path);
-                if (newCls != null) cls = newCls;
-                else if (cls != null) break;
-            }
-
-            if (cls == null)
-            {
-                Logger.Error($"No class found at '{path}'");
-                return null;
-            }
-            else if (i == subpaths.Length)
-            {
-                Logger.Error($"Could not provide a value because '{path}' is a type");
-                return null;
-            }
-
-            object instance = null;
-
-            for (var first = i; i < subpaths.Length; i++)
-            {
-                var pathElement = subpaths[i];
-
-                if (pathElement.EndsWith("()"))
-                {
-                    pathElement = pathElement.Substring(0, pathElement.Length - 2);
-                }
-
-                if (!GetValueFromMember(cls, ref instance, pathElement, i == first)) return null;
-
-                if (instance == null)
-                {
-                    Logger.Error($"'{cls.FullName}.{pathElement}' returned null");
-                    return null;
-                }
-
-                cls = instance.GetType();
-            }
-
-            return instance;
-        }
-
-        private static bool GetValueFromMember(Type cls, ref object instance, string name, bool _static)
-        {
-            var flags = BindingFlags.Public | BindingFlags.NonPublic | (_static ? BindingFlags.Static : BindingFlags.FlattenHierarchy | BindingFlags.Instance);
-
-            var field = cls.GetField(name, flags);
-            if (field != null)
-            {
-                instance = field.GetValue(instance);
-                return true;
-            }
-
-            var property = cls.GetProperty(name, flags);
-            if (property != null)
-            {
-                instance = property.GetValue(instance, null);
-                return true;
-            }
-
-            var method = cls.GetMethod(name, flags, null, Type.EmptyTypes, null);
-            if (method != null)
-            {
-                instance = method.Invoke(instance, null);
-                return true;
-            }
-
-            Logger.Error($"Class '{cls.FullName}' does not have a {(_static ? "static" : "non-static")} member '{name}'");
-            return false;
         }
 
         private static void DFS(string id, Dictionary<string, ModEntry> mods)

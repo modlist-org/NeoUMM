@@ -1,11 +1,6 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text.RegularExpressions;
 using UnityEngine;
 using HarmonyLib;
 
@@ -13,6 +8,10 @@ namespace UnityModManagerNet
 {
     public class Injector
     {
+        /// <summary>
+        /// Starts NeoUMM now (doorstop false: an injected game assembly calls it once the engine is ready), or with the
+        /// first scene (doorstop true).
+        /// </summary>
         public static void Run(bool doorstop = false)
         {
             if (UnityModManager.initialized)
@@ -29,8 +28,6 @@ namespace UnityModManagerNet
             }
         }
 
-        private static bool startUiWithManager;
-
         private static void _Run(bool doorstop)
         {
             Console.WriteLine();
@@ -46,115 +43,62 @@ namespace UnityModManagerNet
 
             Fixes.Apply();
 
-            if (!string.IsNullOrEmpty(UnityModManager.Config.UIStartingPoint) && UnityModManager.Config.UIStartingPoint != UnityModManager.Config.StartingPoint)
-            {
-                if (TryGetEntryPoint(UnityModManager.Config.UIStartingPoint, out var @class, out var method, out var place))
-                {
-                    var usePrefix = (place == "before");
-                    var harmony = new HarmonyLib.Harmony(nameof(UnityModManager));
-                    var prefix = typeof(Injector).GetMethod(nameof(Prefix_Show), BindingFlags.Static | BindingFlags.NonPublic);
-                    var postfix = typeof(Injector).GetMethod(nameof(Postfix_Show), BindingFlags.Static | BindingFlags.NonPublic);
-                    harmony.Patch(method, usePrefix ? new HarmonyMethod(prefix) : null, !usePrefix ? new HarmonyMethod(postfix) : null);
-                }
-                else
-                {
-                    UnityModManager.OpenUnityFileLog();
-                    return;
-                }
-            }
-            else
-            {
-                startUiWithManager = true;
-            }
-
-            if (!string.IsNullOrEmpty(UnityModManager.Config.StartingPoint))
-            {
-                if (!doorstop && UnityModManager.Config.StartingPoint == UnityModManager.Config.EntryPoint)
-                {
-                    UnityModManager.Start();
-                    if (startUiWithManager)
-                    {
-                        RunUI();
-                    }
-                }
-                else
-                {
-                    if (TryGetEntryPoint(UnityModManager.Config.StartingPoint, out var @class, out var method, out var place))
-                    {
-                        var usePrefix = (place == "before");
-                        var harmony = new HarmonyLib.Harmony(nameof(UnityModManager));
-                        var prefix = typeof(Injector).GetMethod(nameof(Prefix_Start), BindingFlags.Static | BindingFlags.NonPublic);
-                        var postfix = typeof(Injector).GetMethod(nameof(Postfix_Start), BindingFlags.Static | BindingFlags.NonPublic);
-                        harmony.Patch(method, usePrefix ? new HarmonyMethod(prefix) : null, !usePrefix ? new HarmonyMethod(postfix) : null);
-                        UnityModManager.Logger.Log("Injection successful.");
-                    }
-                    else
-                    {
-                        UnityModManager.Logger.Log("Injection canceled.");
-                        UnityModManager.OpenUnityFileLog();
-                        return;
-                    }
-                }
-            }
-            else if (doorstop)
-            {
-                // No starting point found: the first loaded scene is the earliest point where the engine is surely ready.
+            if (doorstop)
                 StartOnFirstScene();
-            }
             else
-            {
-                Prefix_Start();
-            }
+                Start();
+        }
 
-            if (!string.IsNullOrEmpty(UnityModManager.Config.TextureReplacingPoint))
-            {
-                if (TryGetEntryPoint(UnityModManager.Config.TextureReplacingPoint, out var @class, out var method, out var place))
-                {
-                    var usePrefix = (place == "before");
-                    var harmony = new HarmonyLib.Harmony(nameof(UnityModManager));
-                    var prefix = typeof(Injector).GetMethod(nameof(Prefix_TextureReplacing), BindingFlags.Static | BindingFlags.NonPublic);
-                    var postfix = typeof(Injector).GetMethod(nameof(Postfix_TextureReplacing), BindingFlags.Static | BindingFlags.NonPublic);
-                    harmony.Patch(method, usePrefix ? new HarmonyMethod(prefix) : null, !usePrefix ? new HarmonyMethod(postfix) : null);
-                }
-                else
-                {
-                    UnityModManager.OpenUnityFileLog();
-                }
-            }
+        /// <summary>
+        /// The engine assembly: Unity loads it before the game's, and NeoUMM hooks it then (<see cref="Hook"/>).
+        /// </summary>
+        internal static string EngineAssembly()
+        {
+            var managedDir = Environment.GetEnvironmentVariable("DOORSTOP_MANAGED_FOLDER_DIR") ?? Path.GetDirectoryName(typeof(object).Assembly.Location);
+            return File.Exists(Path.Combine(managedDir, "UnityEngine.CoreModule.dll")) ? "UnityEngine.CoreModule.dll" : "UnityEngine.dll";
+        }
 
-            if (!string.IsNullOrEmpty(UnityModManager.Config.SessionStartPoint))
+        /// <summary>
+        /// As MelonLoader does, mods start when Unity first calls SceneManager.Internal_ActiveSceneChanged (the first
+        /// scene becomes active), or else after Display.RecreateDisplayList. False when the engine has neither: mods then
+        /// start with the first scene. Uses no Unity API, so it may run before any of the engine has.
+        /// </summary>
+        internal static bool Hook(Assembly engine)
+        {
+            try
             {
-                if (TryGetEntryPoint(UnityModManager.Config.SessionStartPoint, out var @class, out var method, out var place))
+                var harmony = new HarmonyLib.Harmony(nameof(UnityModManager));
+                var entry = new HarmonyMethod(typeof(Injector).GetMethod(nameof(Entrypoint), BindingFlags.Static | BindingFlags.NonPublic));
+                var sceneChanged = engine.GetType("UnityEngine.SceneManagement.SceneManager", false)?.GetMethod("Internal_ActiveSceneChanged", BindingFlags.NonPublic | BindingFlags.Static);
+                if (sceneChanged != null)
                 {
-                    var usePrefix = (place == "before");
-                    var harmony = new HarmonyLib.Harmony(nameof(UnityModManager));
-                    var prefix = typeof(Injector).GetMethod(nameof(Prefix_SessionStart), BindingFlags.Static | BindingFlags.NonPublic);
-                    var postfix = typeof(Injector).GetMethod(nameof(Postfix_SessionStart), BindingFlags.Static | BindingFlags.NonPublic);
-                    harmony.Patch(method, usePrefix ? new HarmonyMethod(prefix) : null, !usePrefix ? new HarmonyMethod(postfix) : null);
+                    harmony.Patch(sceneChanged, prefix: entry);
+                    UnityModManager.Logger.Log("Mods start with SceneManager.Internal_ActiveSceneChanged.");
+                    return true;
                 }
-                else
+                var displays = engine.GetType("UnityEngine.Display", false)?.GetMethod("RecreateDisplayList", BindingFlags.NonPublic | BindingFlags.Static);
+                if (displays != null)
                 {
-                    UnityModManager.Config.SessionStartPoint = null;
-                    UnityModManager.OpenUnityFileLog();
+                    harmony.Patch(displays, postfix: entry);
+                    UnityModManager.Logger.Log("Mods start with Display.RecreateDisplayList.");
+                    return true;
                 }
             }
+            catch (Exception e)
+            {
+                UnityModManager.Logger.LogException("Hook", e);
+            }
+            return false;
+        }
 
-            if (!string.IsNullOrEmpty(UnityModManager.Config.SessionStopPoint))
-            {
-                if (TryGetEntryPoint(UnityModManager.Config.SessionStopPoint, out var @class, out var method, out var place))
-                {
-                    var usePrefix = (place == "before");
-                    var harmony = new HarmonyLib.Harmony(nameof(UnityModManager));
-                    var prefix = typeof(Injector).GetMethod(nameof(Prefix_SessionStop), BindingFlags.Static | BindingFlags.NonPublic);
-                    var postfix = typeof(Injector).GetMethod(nameof(Postfix_SessionStop), BindingFlags.Static | BindingFlags.NonPublic);
-                    harmony.Patch(method, usePrefix ? new HarmonyMethod(prefix) : null, !usePrefix ? new HarmonyMethod(postfix) : null);
-                }
-                else
-                {
-                    UnityModManager.Config.SessionStopPoint = null;
-                    UnityModManager.OpenUnityFileLog();
-                }
-            }
+        static bool entered;
+
+        static void Entrypoint()
+        {
+            if (entered)
+                return;
+            entered = true;
+            Run();
         }
 
         static void StartOnFirstScene()
@@ -162,11 +106,11 @@ namespace UnityModManagerNet
             try
             {
                 UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnFirstSceneLoaded;
-                UnityModManager.Logger.Log("Starting point not found. Mods will start with the first scene.");
+                UnityModManager.Logger.Log("Mods will start with the first scene.");
             }
             catch (Exception e)
             {
-                UnityModManager.Logger.Error("Starting point not found and this Unity version has no SceneManager.sceneLoaded. Define StartingPoint in Config.xml.");
+                UnityModManager.Logger.Error("This Unity version has no SceneManager.sceneLoaded; mods don't start.");
                 UnityModManager.Logger.LogException(e);
             }
         }
@@ -174,311 +118,17 @@ namespace UnityModManagerNet
         static void OnFirstSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
         {
             UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnFirstSceneLoaded;
-            Prefix_Start();
+            Start();
         }
 
-        class RuntimeInitializeOnLoads
-        {
-            public List<Method> root;
-
-            public class Method
-            {
-                public string assemblyName;
-                public string nameSpace;
-                public string className;
-                public string methodName;
-                public int loadTypes;
-                public bool isUnityClass;
-            }
-        }
-
-        /// <summary>
-        /// Without a configured StartingPoint, mods start right before the game's first
-        /// [RuntimeInitializeOnLoadMethod(BeforeSceneLoad)] method: the engine is ready, game code hasn't run.
-        /// Returns the file name of the assembly whose loading triggers the injection.
-        /// </summary>
-        internal static string ResolveStartingPoint()
-        {
-            var config = UnityModManager.Config;
-            var managedDir = Environment.GetEnvironmentVariable("DOORSTOP_MANAGED_FOLDER_DIR") ?? Path.GetDirectoryName(typeof(object).Assembly.Location);
-
-            if (string.IsNullOrEmpty(config.StartingPoint))
-            {
-                try
-                {
-                    var file = Path.Combine(Path.GetDirectoryName(managedDir), "RuntimeInitializeOnLoads.json");
-                    if (File.Exists(file))
-                    {
-                        const int BeforeSceneLoad = 1;
-                        // Names TryParseEntryPoint can round-trip; skips compiler-generated ones like $BurstDirectCallInitializer.
-                        var name = new Regex(@"^\w+(\.\w+)*$");
-                        var assemblyName = new Regex(@"^[\w.-]+$");
-                        var candidates = TinyJson.JSONParser.FromJson<RuntimeInitializeOnLoads>(File.ReadAllText(file)).root
-                            .Where(m => m.loadTypes == BeforeSceneLoad && assemblyName.IsMatch(m.assemblyName) && name.IsMatch(m.className) && name.IsMatch(m.methodName) && (string.IsNullOrEmpty(m.nameSpace) || name.IsMatch(m.nameSpace)))
-                            .ToList();
-                        var method = candidates.FirstOrDefault(m => !m.isUnityClass) ?? candidates.FirstOrDefault();
-                        if (method != null)
-                        {
-                            config.StartingPoint = $"[{method.assemblyName}.dll]{(string.IsNullOrEmpty(method.nameSpace) ? "" : method.nameSpace + ".")}{method.className}.{method.methodName}:before";
-                        }
-                    }
-                }
-                catch (Exception e)
-                {
-                    UnityModManager.Logger.LogException("ResolveStartingPoint", e);
-                }
-            }
-
-            if (!string.IsNullOrEmpty(config.StartingPoint) && TryParseEntryPoint(config.StartingPoint, out var assembly, out _, out _, out _))
-            {
-                UnityModManager.Logger.Log($"Starting point: {config.StartingPoint}.");
-                return assembly;
-            }
-
-            config.StartingPoint = null;
-            return File.Exists(Path.Combine(managedDir, "UnityEngine.CoreModule.dll")) ? "UnityEngine.CoreModule.dll" : "UnityEngine.dll";
-        }
-
-        static void RunUI()
-        {
-            if (!UnityModManager.UI.Load())
-            {
-                UnityModManager.Logger.Error($"Can't load UI.");
-            }
-            UnityModManager.UI.Instance.FirstLaunch();
-        }
-
-        static void Prefix_Start()
+        static void Start()
         {
             UnityModManager.Start();
-            if (startUiWithManager)
-            {
-                RunUI();
-            }
-        }
-
-        static void Postfix_Start()
-        {
-            UnityModManager.Start();
-            if (startUiWithManager)
-            {
-                RunUI();
-            }
-        }
-
-        static void Prefix_Show()
-        {
             if (!UnityModManager.UI.Load())
             {
                 UnityModManager.Logger.Error($"Can't load UI.");
             }
-            if (!UnityModManager.UI.Instance)
-            {
-                UnityModManager.Logger.Error("UnityModManager.UI does not exist.");
-                return;
-            }
             UnityModManager.UI.Instance.FirstLaunch();
-        }
-
-        static void Postfix_Show()
-        {
-            if (!UnityModManager.UI.Load())
-            {
-                UnityModManager.Logger.Error($"Can't load UI.");
-            }
-            if (!UnityModManager.UI.Instance)
-            {
-                UnityModManager.Logger.Error("UnityModManager.UI does not exist.");
-                return;
-            }
-            UnityModManager.UI.Instance.FirstLaunch();
-        }
-
-        static void Prefix_TextureReplacing()
-        {
-            //UnityModManager.ApplySkins();
-        }
-
-        static void Postfix_TextureReplacing()
-        {
-            //UnityModManager.ApplySkins();
-        }
-
-        static void Prefix_SessionStart()
-        {
-            foreach (var mod in UnityModManager.modEntries)
-            {
-                if (mod.Active && mod.OnSessionStart != null)
-                {
-                    try
-                    {
-                        mod.OnSessionStart.Invoke(mod);
-                    }
-                    catch (Exception e)
-                    {
-                        mod.Logger.LogException("OnSessionStart", e);
-                    }
-                }
-            }
-        }
-
-        static void Postfix_SessionStart()
-        {
-            Prefix_SessionStart();
-        }
-
-        static void Prefix_SessionStop()
-        {
-            foreach (var mod in UnityModManager.modEntries)
-            {
-                if (mod.Active && mod.OnSessionStop != null)
-                {
-                    try
-                    {
-                        mod.OnSessionStop.Invoke(mod);
-                    }
-                    catch (Exception e)
-                    {
-                        mod.Logger.LogException("OnSessionStop", e);
-                    }
-                }
-            }
-        }
-
-        static void Postfix_SessionStop()
-        {
-            Prefix_SessionStop();
-        }
-
-        internal static bool TryGetEntryPoint(string str, out Type foundClass, out MethodInfo foundMethod, out string insertionPlace)
-        {
-            foundClass = null;
-            foundMethod = null;
-            insertionPlace = null;
-            
-            if (TryParseEntryPoint(str, out string assemblyName, out _, out _, out _))
-            {
-                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    if (assembly.ManifestModule.Name == assemblyName)
-                    {
-                        return TryGetEntryPoint(assembly, str, out foundClass, out foundMethod, out insertionPlace);
-                    }
-                }
-                try
-                {
-                    var asm = Assembly.Load(assemblyName);
-                    return TryGetEntryPoint(asm, str, out foundClass, out foundMethod, out insertionPlace);
-                }
-                catch (Exception e)
-                {
-                    UnityModManager.Logger.Error($"File '{assemblyName}' cant't be loaded.");
-                    UnityModManager.Logger.LogException(e);
-                }
-
-                return false;
-            }
-
-            return false;
-        }
-
-        internal static bool TryGetEntryPoint(Assembly assembly, string str, out Type foundClass, out MethodInfo foundMethod, out string insertionPlace)
-        {
-            foundClass = null;
-            foundMethod = null;
-
-            if (!TryParseEntryPoint(str, out _, out var className, out var methodName, out insertionPlace))
-            {
-                return false;
-            }
-
-            foundClass = assembly.GetType(className);
-            if (foundClass == null)
-            {
-                UnityModManager.Logger.Error($"Class '{className}' not found.");
-                return false;
-            }
-
-            foundMethod = foundClass.GetMethod(methodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
-            if (foundMethod == null)
-            {
-                UnityModManager.Logger.Error($"Method '{methodName}' not found.");
-                return false;
-            }
-
-            return true;
-        }
-
-        internal static bool TryParseEntryPoint(string str, out string assembly, out string @class, out string method, out string insertionPlace)
-        {
-            assembly = string.Empty;
-            @class = string.Empty;
-            method = string.Empty;
-            insertionPlace = string.Empty;
-
-            var regex = new Regex(@"(?:(?<=\[)(?'assembly'.+(?>\.dll))(?=\]))|(?:(?'class'[\w|\.]+)(?=\.))|(?:(?<=\.)(?'func'\w+))|(?:(?<=\:)(?'mod'\w+))", RegexOptions.IgnoreCase);
-            var matches = regex.Matches(str);
-            var groupNames = regex.GetGroupNames();
-
-            if (matches.Count > 0)
-            {
-                foreach (Match match in matches)
-                {
-                    foreach (var group in groupNames)
-                    {
-                        if (match.Groups[group].Success)
-                        {
-                            switch (group)
-                            {
-                                case "assembly":
-                                    assembly = match.Groups[group].Value;
-                                    break;
-                                case "class":
-                                    @class = match.Groups[group].Value;
-                                    break;
-                                case "func":
-                                    method = match.Groups[group].Value;
-                                    if (method == "ctor")
-                                        method = ".ctor";
-                                    else if (method == "cctor")
-                                        method = ".cctor";
-                                    break;
-                                case "mod":
-                                    insertionPlace = match.Groups[group].Value.ToLower();
-                                    break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            var hasError = false;
-
-            if (string.IsNullOrEmpty(assembly))
-            {
-                hasError = true;
-                UnityModManager.Logger.Error("Assembly name not found.");
-            }
-
-            if (string.IsNullOrEmpty(@class))
-            {
-                hasError = true;
-                UnityModManager.Logger.Error("Class name not found.");
-            }
-
-            if (string.IsNullOrEmpty(method))
-            {
-                hasError = true;
-                UnityModManager.Logger.Error("Method name not found.");
-            }
-
-            if (hasError)
-            {
-                UnityModManager.Logger.Error($"Error parsing EntryPoint '{str}'.");
-                return false;
-            }
-
-            return true;
         }
     }
 }

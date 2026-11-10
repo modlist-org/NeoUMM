@@ -24,7 +24,7 @@ namespace UnityModManagerNet
                 try
                 {
                     var gameRoot = Path.GetDirectoryName(Application.dataPath);
-                    var baseDirectory = Path.GetFullPath(Path.Combine(gameRoot, Config.MelonBaseDirectory ?? ""));
+                    var baseDirectory = Path.GetFullPath(gameRoot);
                     if (!HasMelons(Path.Combine(baseDirectory, "Mods")))
                         return;
                     if (AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "MelonLoader"))

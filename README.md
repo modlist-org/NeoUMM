@@ -14,7 +14,7 @@ HarmonyX IL manipulators (`[HarmonyILManipulator]`, MonoMod's `ILContext`) work 
 
 The window and the installer are in English, Korean or Simplified Chinese, following the system language; Settings > Language changes it. Their text is the JSON in `lang/`: `locales.json` names the languages, and `lang/game/` (the window) and `lang/installer/` hold one flat file of key to message per language, English being the source. A new language is a line in `locales.json` and its two files.
 
-An optional `UnityModManager/Config.xml` can still override `ModsDirectory`, `StartingPoint`, `UIStartingPoint`, `SessionStartPoint`, `SessionStopPoint` and `GameVersionPoint`.
+There is no `Config.xml`: as with MelonLoader, mods start in every game when Unity first calls `SceneManager.Internal_ActiveSceneChanged` (else after `Display.RecreateDisplayList`).
 
 ### Build
 `dotnet build UnityModManager -c Release` writes the release layout to `dist/`.

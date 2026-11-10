@@ -92,10 +92,7 @@ namespace UnityModManagerNet
             private void Start()
             {
                 CalculateWindowPos();
-                if (string.IsNullOrEmpty(Config.UIStartingPoint))
-                {
-                    FirstLaunch();
-                }
+                FirstLaunch();
                 if (Params.CheckUpdates == 2 || Params.CheckUpdates == 1 && Params.LastUpdateCheck.DayOfYear != DateTime.Now.DayOfYear)
                 {
                     CheckModUpdates();

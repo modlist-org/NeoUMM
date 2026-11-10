@@ -132,10 +132,11 @@ namespace UnityModManagerNet
             }
         }
 
-        [XmlRoot("Config")]
+        /// <summary>
+        /// UMM's game settings, kept for mods that read them. NeoUMM has no config file: it finds the starting point itself.
+        /// </summary>
         public class GameInfo
         {
-            [XmlAttribute]
             public string Name;
             public string Folder;
             public string ModsDirectory;
@@ -149,65 +150,8 @@ namespace UnityModManagerNet
             public string GameExe;
             public string GameVersionPoint;
             public string MinimalManagerVersion;
-            /// <summary>
-            /// Folder with MelonLoader's Mods, Plugins, UserLibs and UserData, relative to the game folder. Default: the game folder.
-            /// </summary>
-            public string MelonBaseDirectory;
-            /// <summary>
-            /// BepInEx folder (with plugins and config), relative to the game folder. Default: BepInEx.
-            /// </summary>
-            public string BepInExDirectory;
 
-            static readonly string filepath = Path.Combine(Path.GetDirectoryName(typeof(GameInfo).Assembly.Location), "Config.xml");
-
-            /// <summary>
-            /// Config.xml is optional; without it the starting point is detected automatically.
-            /// </summary>
-            public static GameInfo Load()
-            {
-                var obj = new GameInfo { ModsDirectory = "Mods", ModInfo = "Info.json" };
-                if (!File.Exists(filepath))
-                    return obj;
-
-                try
-                {
-                    // XmlReader instead of XmlSerializer: the serializer's first use costs ~200 ms at startup.
-                    using (var reader = XmlReader.Create(filepath))
-                    {
-                        reader.MoveToContent();
-                        obj.Name = reader.GetAttribute(nameof(Name));
-                        reader.Read();
-                        while (!reader.EOF)
-                        {
-                            if (reader.NodeType == XmlNodeType.Element && typeof(GameInfo).GetField(reader.Name) is FieldInfo field)
-                                field.SetValue(obj, reader.ReadElementContentAsString());
-                            else
-                                reader.Read();
-                        }
-                    }
-
-                    if (!string.IsNullOrEmpty(obj.Name))
-                    {
-                        obj.Name = obj.Name.Replace("&amp;", "&");
-                    }
-                    if (!string.IsNullOrEmpty(obj.Folder))
-                    {
-                        obj.Folder = obj.Folder.Replace("&amp;", "&");
-                    }
-                    if (!string.IsNullOrEmpty(obj.GameExe))
-                    {
-                        obj.GameExe = obj.GameExe.Replace("&amp;", "&");
-                    }
-
-                    return obj;
-                }
-                catch (Exception e)
-                {
-                    Logger.Error($"Can't read file '{filepath}'.");
-                    Logger.LogException(e);
-                    return null;
-                }
-            }
+            public static GameInfo Load() => new GameInfo { ModsDirectory = "Mods", ModInfo = "Info.json" };
         }
     }
 }
