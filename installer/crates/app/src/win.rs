@@ -1,7 +1,6 @@
-//! Windows start-up: Wine's DirectComposition gap, the error box, and the system language.
+//! Windows start-up: Wine's DirectComposition gap, and the error box.
 
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_ANY, RegGetValueW, RegSetKeyValueW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
@@ -47,10 +46,3 @@ pub fn error_box(text: &str) {
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_ICONERROR) };
 }
 
-/// The Windows display language (`ko-KR`); Windows sets no `LANG`.
-pub fn locale() -> String {
-    let mut buf = [0u16; 85];
-    // SAFETY: the buffer's length is passed.
-    let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
-    String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
-}

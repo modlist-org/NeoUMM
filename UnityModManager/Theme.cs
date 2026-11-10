@@ -28,7 +28,7 @@ namespace UnityModManagerNet
             static readonly Color32 cWarn = Rgb(0xE8B65A);
             static readonly Color32 cDanger = Rgb(0xEE6B62);
 
-            const string BuiltInFont = "Pretendard (built-in)";
+            const string BuiltInFont = "settings.font_builtin";
 
             static Font regularFont, strongFont;
             static FontStyle strongStyle;
@@ -458,11 +458,11 @@ namespace UnityModManagerNet
 
             static Texture2D Switch(bool on, bool hover, int w, int h)
             {
-                var track = on ? (hover ? cAccentHover : cAccent) : hover ? Rgb(0x4A4A52) : cLineStrong;
+                var track = on ? (hover ? Rgb(0x52B581) : Rgb(0x449F70)) : hover ? Rgb(0x4A4A52) : cLineStrong;
                 var knob = h / 2f - Scale(3);
                 var knobX = on ? w - h / 2f : h / 2f;
-                // On the accent the knob is dark, as the check box's tick is: white on the light green barely shows.
-                return Paint(w, h, (x, y) => Over(Fill(on ? cOnAccent : cTextStrong, Cover(Distance(x, y, knobX, h / 2f) - knob)), Fill(track, Cover(Rounded(x, y, 0, 0, w, h, h / 2f)))));
+                // The knob stays light, so the track is a darker green than the accent when on: white on the accent barely shows.
+                return Paint(w, h, (x, y) => Over(Fill(cTextStrong, Cover(Distance(x, y, knobX, h / 2f) - knob)), Fill(track, Cover(Rounded(x, y, 0, 0, w, h, h / 2f)))));
             }
 
             static Texture2D Check(bool on, bool hover, int box, int height)

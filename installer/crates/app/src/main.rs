@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// Korean or English, by the language setting; the same switch the game module's migration text follows.
-use neoumm_core::i18n::{self, t};
+use neoumm_core::{i18n, t, tn};
 
 
 #[derive(Clone, Copy, PartialEq)]
@@ -117,11 +117,7 @@ struct App {
 fn init() -> App {
     let (tx, rx) = channel();
     let settings = settings::load();
-    let system = std::env::var("LANG").unwrap_or_default();
-    #[cfg(windows)]
-    let system = if system.is_empty() { win::locale() } else { system };
-    let lang = if settings.locale.is_empty() { system } else { settings.locale.clone() };
-    i18n::set_korean(lang.starts_with("ko") || lang.is_empty());
+    i18n::set_language(&settings.locale);
     let demo = std::env::args().any(|a| a == "--snap" || a == "--script");
     App {
         tx,
@@ -184,7 +180,7 @@ impl App {
 
     fn rescan(&mut self, g: GameInstall) {
         *self.watch.lock().unwrap() = Some(g.clone());
-        self.job(t("게임 폴더 읽는 중", "Reading the game folder"), move || {
+        self.job(t!("job.reading_folder"), move || {
             let _ = journal::recover(&g.root);
             let setup = module_of(&g).scan_existing(&g);
             let plan = module_of(&g).migrate(&g, &setup);
@@ -216,7 +212,7 @@ impl App {
         if paths.is_empty() {
             return;
         }
-        self.change(t("직접 설치 중", "Installing"), move |g| {
+        self.change(t!("job.installing"), move |g| {
             let mut done = Vec::new();
             for p in &paths {
                 let (name, o) = ops::install_file(g, p)?;
@@ -252,7 +248,7 @@ impl App {
         let ps: Vec<ProviderConfig> = self.providers().into_iter().filter(|p| p.enabled).enumerate().filter(|(i, _)| pick == 0 || pick == i + 1).map(|(_, p)| p).collect();
         let (q, gid) = (self.explore.text.clone(), self.game_id());
         self.remote_page = page;
-        self.job(t("모드 목록 받는 중", "Fetching mods"), move || {
+        self.job(t!("job.fetching_mods"), move || {
             let (mut all, mut errs, mut more, mut pages) = (Vec::new(), Vec::new(), false, Some(0));
             for p in &ps {
                 match provider::list_page(p, &gid, &q, page) {
@@ -271,7 +267,7 @@ impl App {
     fn load_modules(&mut self, sync: bool) {
         let s = self.settings.clone();
         let games: Vec<String> = self.game().map(|g| vec![g.module]).unwrap_or_default();
-        self.job(t("모듈 확인 중", "Checking modules"), move || {
+        self.job(t!("job.checking_modules"), move || {
             if sync {
                 let _ = modules::sync(&s, &games);
             }
@@ -294,9 +290,9 @@ fn module_of(g: &GameInstall) -> &'static dyn GameModule {
 
 fn outcome(o: Outcome) -> String {
     match o {
-        Outcome::Done(_) => t("완료", "Done").into(),
-        Outcome::Pending => t("게임이 꺼지면 반영됩니다", "Applied when the game closes").into(),
-        Outcome::Nothing => t("바뀐 것이 없습니다", "Nothing changed").into(),
+        Outcome::Done(_) => t!("outcome.done").into(),
+        Outcome::Pending => t!("outcome.pending").into(),
+        Outcome::Nothing => t!("outcome.nothing").into(),
     }
 }
 
@@ -330,14 +326,14 @@ fn setup(s: &mut App, waker: Waker) {
         if s.settings.locale.is_empty()
             && let Some(l) = m.locale
         {
-            i18n::set_korean(l.starts_with("ko"));
+            i18n::set_language(&l);
         }
     }
     match neoumm_cli::saved(&s.settings).and_then(Result::ok) {
         Some(g) => s.rescan(g),
         None => s.wizard = Some(Wizard::Detect),
     }
-    s.job(t("게임 찾는 중", "Looking for the game"), || Msg::Detected(neoumm_cli::detect()));
+    s.job(t!("job.finding_games"), || Msg::Detected(neoumm_cli::detect()));
 }
 
 fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
@@ -352,8 +348,8 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.pending_tried = false;
                 }
                 if closed && s.scan.as_ref().is_some_and(|x| x.pending > 0) {
-                    s.change(t("대기 중인 변경 반영", "Applying queued changes"), |g| {
-                        ops::apply_pending(g, &|| module_of(g).bootstrap(g), false).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
+                    s.change(t!("job.applying_pending"), |g| {
+                        ops::apply_pending(g, &|| module_of(g).bootstrap(g), false).map(|n| t!("pending.applied", count = n))
                     });
                 }
                 continue;
@@ -364,7 +360,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     let games: Vec<String> = v.iter().map(|g| g.module.clone()).collect();
                     let st = s.settings.clone();
                     // TUF and other modules for this game come down once it is found.
-                    s.job(t("모듈 확인 중", "Checking modules"), move || {
+                    s.job(t!("job.checking_modules"), move || {
                         let _ = modules::sync(&st, &games);
                         Msg::Modules(modules::installed(), Vec::new())
                     });
@@ -387,19 +383,19 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 // Which installed mods have branches to choose from (the providers' lists, cached).
                 if !x.st.mods.is_empty() {
                     let (g, ps) = (x.game.clone(), s.providers());
-                    s.job(t("브랜치 확인 중", "Checking branches"), move || Msg::Branches(ops::branches(&g, &ps, &g.module).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
+                    s.job(t!("job.checking_branches"), move || Msg::Branches(ops::branches(&g, &ps, &g.module).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
                 }
                 s.scan = Some(*x);
                 if unprofiled && !s.running {
-                    s.change(t("기본 프로필 만드는 중", "Making the main profile"), |g| {
-                        ops::ensure_profile(g).map(|_| format!("{} {}", t("기본 프로필을 만들었습니다:", "Made the main profile:"), ops::MAIN_PROFILE))
+                    s.change(t!("job.making_profile"), |g| {
+                        ops::ensure_profile(g).map(|_| t!("profile.made", name = ops::MAIN_PROFILE))
                     });
                 }
                 // Changes queued while the game ran, and it isn't running now (it closed while the app was shut).
                 if queued && !s.running && !s.pending_tried {
                     s.pending_tried = true;
-                    s.change(t("대기 중인 변경 반영", "Applying queued changes"), |g| {
-                        ops::apply_pending(g, &|| module_of(g).bootstrap(g), false).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
+                    s.change(t!("job.applying_pending"), |g| {
+                        ops::apply_pending(g, &|| module_of(g).bootstrap(g), false).map(|n| t!("pending.applied", count = n))
                     });
                 }
             }
@@ -410,7 +406,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
             Msg::Updates(v) => {
                 s.busy.pop();
                 if v.is_empty() {
-                    s.notice = Some((t("모든 모드가 최신입니다", "Everything is up to date").into(), false));
+                    s.notice = Some((t!("updates.none").into(), false));
                 }
                 s.updates = v;
             }
@@ -474,6 +470,8 @@ mod theme {
     pub fn accent() -> Color { rgb(0x7CD6A0) }
     pub fn accent_hover() -> Color { rgb(0x98E3B6) }
     pub fn switch_hover() -> Color { rgb(0x4A4A52) }
+    pub fn switch_on() -> Color { rgb(0x449F70) }
+    pub fn switch_on_hover() -> Color { rgb(0x52B581) }
     pub fn on_accent() -> Color { rgb(0x0D1511) }
     pub fn warn() -> Color { rgb(0xE8B65A) }
     pub fn danger() -> Color { rgb(0xEE6B62) }
@@ -579,11 +577,11 @@ fn card(k: &Kit, key: impl Into<String>) -> El {
 }
 
 /// NeoUMM's switch (`Theme.cs` `Switch`): a 34×20 pill, the strong line colour off and the accent on (lighter under
-/// the pointer), with a 14 point knob 3 in from its end: the strong text colour off, the dark on-accent colour on. `shown` puts the label beside it.
+/// the pointer), with a 14 point knob 3 in from its end: the strong text colour either way, so the track is a darker green than the accent. `shown` puts the label beside it.
 fn switch(k: &Kit, on: bool, label: impl Into<String>, shown: bool, f: impl Fn(&mut App) + 'static) -> El {
     let label = label.into();
-    let (track, hover) = if on { (theme::accent(), theme::accent_hover()) } else { (theme::line_strong(), theme::switch_hover()) };
-    let knob = el().size(14.0, 14.0).radius(7.0).absolute(if on { 17.0 } else { 3.0 }, 3.0).fill(if on { theme::on_accent() } else { theme::text_strong() });
+    let (track, hover) = if on { (theme::switch_on(), theme::switch_on_hover()) } else { (theme::line_strong(), theme::switch_hover()) };
+    let knob = el().size(14.0, 14.0).radius(7.0).absolute(if on { 17.0 } else { 3.0 }, 3.0).fill(theme::text_strong());
     let mut r = row()
         .role("switch")
         .checked(on)
@@ -628,7 +626,7 @@ fn link(k: &Kit, glyph: &'static rune::Icon, s: impl Into<String>, f: impl Fn(&m
 
 fn check_updates(s: &mut App) {
     let (Some(g), ps) = (s.game(), s.providers()) else { return };
-    s.job(t("업데이트 확인 중", "Checking updates"), move || {
+    s.job(t!("job.checking_updates"), move || {
         Msg::Updates(
             ops::updates(&g, &ps, &g.module)
                 .into_iter()
@@ -641,7 +639,7 @@ fn check_updates(s: &mut App) {
 /// The branches of a mod that has more than one, `on` picked.
 fn branch_picker(k: &Kit, branches: &[Branch], on: &str, f: impl Fn(&mut App, String) + Clone + 'static) -> El {
     let names: Vec<String> = branches.iter().map(|b| b.name.clone()).collect();
-    SegmentedControl::new(&names, names.iter().position(|n| n == on)).fit().label(t("브랜치", "Branch")).on_pick(move |s: &mut App, i: usize, _: &mut Tx| f(s, names[i].clone())).build(k)
+    SegmentedControl::new(&names, names.iter().position(|n| n == on)).fit().label(t!("branch")).on_pick(move |s: &mut App, i: usize, _: &mut Tx| f(s, names[i].clone())).build(k)
 }
 
 /// NeoUMM's footer: a line, the hint (what is going on) on the left, the actions on the right.
@@ -649,22 +647,22 @@ fn footer(s: &App, k: &Kit) -> El {
     let mut r = row().key("footer").w_full().gap(8.0).center_y().child(status_bar(s, k).grow(1.0).min_w(0.0));
     if s.scan.is_some() {
         r = r
-            .child(Button::new(t("업데이트 확인", "Check updates")).icon(&icons::UPDATE).on_press(check_updates).build(k))
+            .child(Button::new(t!("updates.check")).icon(&icons::UPDATE).on_press(check_updates).build(k))
             .child(
-                Button::new(t("바닐라로 실행", "Play vanilla")).icon(&icons::PLAY)
-                    .on_press(|s: &mut App| s.change(t("실행", "Launch"), |g| module_of(g).launch(g, true).map(|()| t("모드 없이 실행했습니다", "Started without mods").into())))
+                Button::new(t!("play.vanilla")).icon(&icons::PLAY)
+                    .on_press(|s: &mut App| s.change(t!("job.launching"), |g| module_of(g).launch(g, true).map(|()| t!("play.vanilla_started").into())))
                     .build(k),
             )
             .child(
-                Button::new(t("실행", "Play")).icon(&icons::PLAY)
+                Button::new(t!("play")).icon(&icons::PLAY)
                     .variant(ButtonVariant::Contrast)
                     .disabled(s.running)
                     .on_press(|s: &mut App| {
-                        s.change(t("실행", "Launch"), |g| {
+                        s.change(t!("job.launching"), |g| {
                             if !pending::load(&g.root).ops.is_empty() {
                                 ops::apply_pending(g, &|| module_of(g).bootstrap(g), false)?;
                             }
-                            module_of(g).launch(g, false).map(|()| t("게임을 실행했습니다", "Game started").into())
+                            module_of(g).launch(g, false).map(|()| t!("play.started").into())
                         })
                     })
                     .build(k),
@@ -693,20 +691,20 @@ fn page(s: &App, k: &Kit) -> El {
 fn status_bar(s: &App, k: &Kit) -> El {
     let mut r = row().key("status").w_full().gap(8.0).center_y().min_h(30.0);
     if s.busy.is_empty() && s.notice.is_none() {
-        return r.child(muted(k, t("바뀐 내용은 바로 게임 폴더에 적용되고, 모두 되돌릴 수 있습니다.", "Changes apply to the game folder at once, and all of them can be reverted.")));
+        return r.child(muted(k, t!("status.hint")));
     }
     if let Some(b) = s.busy.last() {
         r = r.child(tag(k, format!("{b}…"), "info"));
     }
     if let Some((m, err)) = &s.notice {
         r = r.child(text(m.clone()).font(k.ty.small).color(if *err { k.c.danger.fg } else { k.c.text_muted }).wrap().grow(1.0).min_w(0.0));
-        r = r.child(Button::new(t("닫기", "Dismiss")).variant(ButtonVariant::GhostFaint).control_size(ControlSize::Mini).on_press(|s: &mut App| s.notice = None).build(k));
+        r = r.child(Button::new(t!("dismiss")).variant(ButtonVariant::GhostFaint).control_size(ControlSize::Mini).on_press(|s: &mut App| s.notice = None).build(k));
     }
     r
 }
 
 fn shell(s: &App, k: &Kit) -> El {
-    let tabs = [t("모드", "Mods"), t("탐색", "Explore"), t("프로필", "Profiles"), t("설정", "Settings")];
+    let tabs = [t!("tab.mods"), t!("tab.explore"), t!("tab.profiles"), t!("tab.settings")];
     let glyphs = [&icons::MODS, &icons::EXPLORE, &icons::PROFILES, &icons::SETTINGS];
     let sel = [Screen::Mods, Screen::Explore, Screen::Profiles, Screen::Settings].iter().position(|x| *x == s.screen);
     // NeoUMM's header: the title with the version beside it, then tabs that are text with an accent underline.
@@ -714,7 +712,7 @@ fn shell(s: &App, k: &Kit) -> El {
     if let Some(x) = &s.scan {
         head = head.child(muted(k, format!("· {} {}", x.game.name, x.game.version)).pl(8.0));
         if s.running {
-            head = head.child(el().pl(8.0).child(tag(k, t("게임 실행 중", "Game running"), "success")));
+            head = head.child(el().pl(8.0).child(tag(k, t!("game.running"), "success")));
         }
     }
     head = head.child(spacer());
@@ -758,7 +756,7 @@ fn shell(s: &App, k: &Kit) -> El {
 }
 
 fn mods_screen(s: &App, k: &Kit) -> El {
-    let Some(x) = &s.scan else { return muted(k, t("게임 폴더를 읽는 중입니다", "Reading the game folder")) };
+    let Some(x) = &s.scan else { return muted(k, t!("job.reading_folder")) };
     let mut out = col().key("mods").w_full().gap(10.0);
     // NeoUMM's top bar: search 280 wide and Clear, then the counts.
     let failed_n = x.report.as_ref().map_or(0, |r| r.failed.len());
@@ -767,17 +765,17 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(TextInput::new(&s.search).placeholder(t("모드 검색", "Search mods")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.search).width(Some(280.0)).build(k));
+        .child(TextInput::new(&s.search).placeholder(t!("mods.search")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.search).width(Some(280.0)).build(k));
     if !s.search.text.is_empty() {
-        toolbar = toolbar.child(Button::new(t("지우기", "Clear")).icon(&icons::CLOSE).variant(ButtonVariant::GhostMuted).on_press(|s: &mut App| s.search = Default::default()).build(k));
+        toolbar = toolbar.child(Button::new(t!("clear")).icon(&icons::CLOSE).variant(ButtonVariant::GhostMuted).on_press(|s: &mut App| s.search = Default::default()).build(k));
     }
     toolbar = toolbar
         .child(spacer())
         .child(
-            Button::new(t("직접 설치", "Install from file"))
+            Button::new(t!("mods.install_file"))
                 .icon(&icons::MANUAL)
                 .on_press_tx(|_: &mut App, tx: &mut Tx| {
-                    let options = rune::FileDialogOptions { title: t("설치할 모드 파일 (zip, dll)", "Mod file to install (zip, dll)").into(), ..Default::default() }.filter(t("모드", "Mod"), &["zip", "dll"]);
+                    let options = rune::FileDialogOptions { title: t!("mods.install_file_title").into(), ..Default::default() }.filter(t!("kind.mod"), &["zip", "dll"]);
                     tx.open_file(options, |s: &mut App, r, _| {
                         if let Ok(Some(p)) = r {
                             s.install_files(vec![p]);
@@ -786,15 +784,15 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                 })
                 .build(k),
         )
-        .child(muted(k, format!("{} {}", x.mods.len(), t("개 모드", "mods"))));
+        .child(muted(k, tn!("mods.count", x.mods.len())));
     if failed_n > 0 {
-        toolbar = toolbar.child(row().gap(6.0).center_y().child(rune::icon(&icons::ERROR, 14.0).color(theme::danger())).child(text(format!("{failed_n} {}", t("개 실패", "failed"))).font(k.ty.small).color(theme::danger())));
+        toolbar = toolbar.child(row().gap(6.0).center_y().child(rune::icon(&icons::ERROR, 14.0).color(theme::danger())).child(text(t!("mods.failed_n", count = failed_n)).font(k.ty.small).color(theme::danger())));
     }
     out = out.child(toolbar);
 
     if x.pending > 0 {
         out = out.child(
-            card(k, "pending").child(label(k, format!("{} {}", x.pending, t("개 변경이 게임이 꺼지기를 기다립니다", "change(s) wait for the game to close")))),
+            card(k, "pending").child(label(k, t!("pending.waiting", count = x.pending))),
         );
     }
     let boot = module_of(&x.game).bootstrap(&x.game);
@@ -802,7 +800,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         let opt = boot.launch_option.clone().unwrap_or_default();
         out = out.child(
             card(k, "launch-option")
-                .child(row().gap(8.0).center_y().child(tag(k, t("실행 옵션 필요", "Launch option needed"), "warning")).child(label(k, t("Steam에서 게임 속성 → 실행 옵션에 넣으세요:", "In Steam, put this in the game's Properties → Launch Options:"))))
+                .child(row().gap(8.0).center_y().child(tag(k, t!("launch_option.needed"), "warning")).child(label(k, t!("launch_option.where"))))
                 .child(text(opt).font(k.ty.mono).color(k.c.text_strong).selectable(true)),
         );
     }
@@ -818,26 +816,26 @@ fn mods_screen(s: &App, k: &Kit) -> El {
             row()
                 .gap(8.0)
                 .center_y()
-                .child(tag(k, format!("{}/{} {}", r.loaded, r.total, t("로드됨", "loaded")), "danger"))
-                .child(label(k, format!("{}: {}", t("지난 실행에서 로드되지 않은 모드", "Didn't load last time"), r.failed.join(", ")))),
+                .child(tag(k, t!("report.loaded", loaded = r.loaded, total = r.total), "danger"))
+                .child(label(k, t!("report.failed", mods = r.failed.join(", ")))),
         );
-        let mut buttons = row().gap(8.0).center_y().child(muted(k, t("다음 실행에서 빼려면 끄세요.", "Turn it off to leave it out next time.")));
+        let mut buttons = row().gap(8.0).center_y().child(muted(k, t!("report.turn_off_hint")));
         for m in failed {
             let key = m.key.clone();
             buttons = buttons.child(
-                Button::new(format!("{} {}", m.name, t("끄기", "off")))
+                Button::new(t!("report.turn_off", name = m.name))
                     .variant(ButtonVariant::Warning)
                     .control_size(ControlSize::Small)
                     .on_press(move |s: &mut App| {
                         let key = key.clone();
-                        s.change(t("켜기/끄기", "Toggle"), move |g| ops::set_enabled(g, &key, false).map(outcome));
+                        s.change(t!("job.toggling"), move |g| ops::set_enabled(g, &key, false).map(outcome));
                     })
                     .build(k),
             );
         }
         let dismissed = r.failed.clone();
         buttons = buttons.child(
-            Button::new(t("무시", "Dismiss"))
+            Button::new(t!("dismiss"))
                 .icon(&icons::CLOSE)
                 .variant(ButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
@@ -869,21 +867,21 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                 .center_y()
                 .child(switch(k, on, m.name.clone(), false, move |s: &mut App| {
                     let key = key.clone();
-                    s.change(t("켜기/끄기", "Toggle"), move |g| ops::set_enabled(g, &key, !on).map(outcome));
+                    s.change(t!("job.toggling"), move |g| ops::set_enabled(g, &key, !on).map(outcome));
                 }).mr(2.0))
                 // NeoUMM: a mod's name is bright when it is on, muted when off.
                 .child(text(m.name.clone()).font(k.ty.ui_medium).color(if on { theme::text_strong() } else { theme::text2() }))
                 .child(muted(k, version));
             if let Some(i) = managed {
-                r = r.child(Badge::new(if i.provider == ops::LOCAL { t("직접 설치", "manual").to_string() } else { i.provider.clone() }).build(k));
+                r = r.child(Badge::new(if i.provider == ops::LOCAL { t!("source.manual").to_string() } else { i.provider.clone() }).build(k));
                 if i.unverified {
-                    r = r.child(tag(k, t("검증되지 않은 출처", "Unverified source"), "warning"));
+                    r = r.child(tag(k, t!("source.unverified"), "warning"));
                 }
                 if let Some((_, _, to)) = s.updates.iter().find(|u| u.0 == i.slug) {
                     let (slug, pid, pick) = (i.slug.clone(), i.provider.clone(), i.pick());
-                    r = r.child(link(k, &icons::UPDATE, format!("{} {to}", t("업데이트", "Update")), move |s: &mut App| {
+                    r = r.child(link(k, &icons::UPDATE, t!("mods.update_to", version = to), move |s: &mut App| {
                         s.updates.retain(|u| u.0 != slug);
-                        s.install(t("업데이트 중", "Updating"), &pid, slug.clone(), pick.clone());
+                        s.install(t!("job.updating"), &pid, slug.clone(), pick.clone());
                     }));
                 }
                 // Picking another branch reinstalls from it; updates follow it from then on.
@@ -892,20 +890,20 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                     r = r.child(branch_picker(k, bs, on, move |s: &mut App, name| {
                         if name != now {
                             s.updates.retain(|u| u.0 != slug);
-                            s.install(t("브랜치 변경 중", "Switching branch"), &pid, slug.clone(), Pick::Named(name));
+                            s.install(t!("job.switching_branch"), &pid, slug.clone(), Pick::Named(name));
                         }
                     }));
                 }
             }
             if failed.contains(&m.id.to_lowercase()) || failed.contains(&m.name.to_lowercase()) {
-                r = r.child(tag(k, t("로드 실패", "Failed to load"), "danger"));
+                r = r.child(tag(k, t!("mods.failed"), "danger"));
             }
             let target = managed.map(|i| i.slug.clone()).unwrap_or(m.key.clone());
             r = r.child(spacer()).child(muted(k, m.key.clone())).child(
-                Button::new(t("삭제", "Remove")).icon(&icons::DELETE)
+                Button::new(t!("remove")).icon(&icons::DELETE)
                     .on_press(move |s: &mut App| {
                         let target = target.clone();
-                        s.change(t("삭제 중", "Removing"), move |g| ops::uninstall(g, &target).map(outcome));
+                        s.change(t!("job.removing"), move |g| ops::uninstall(g, &target).map(outcome));
                     })
                     .build(k),
             );
@@ -914,14 +912,14 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         out = out.child(rows(format!("group-{}", kind.label()), group));
     }
     if x.mods.is_empty() {
-        out = out.child(muted(k, t("설치된 모드가 없습니다. 탐색에서 설치하세요.", "No mods yet. Install some from Explore.")));
+        out = out.child(muted(k, t!("mods.empty")));
     }
     out
 }
 
 fn explore_screen(s: &App, k: &Kit) -> El {
     let ps = s.providers();
-    let mut names = vec![t("전체", "All").to_string()];
+    let mut names = vec![t!("explore.all").to_string()];
     names.extend(ps.iter().map(|p| p.name.clone()));
     let gv = s.scan.as_ref().map(|x| x.game.version.clone()).unwrap_or_default();
     let mut out = col().key("explore").w_full().gap(10.0).child(
@@ -929,13 +927,13 @@ fn explore_screen(s: &App, k: &Kit) -> El {
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(TextInput::new(&s.explore).placeholder(t("모드 검색 (Enter)", "Search mods (Enter)")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.explore).on_submit(|s: &mut App, _: &mut Tx| s.load_remote()).width(Some(280.0)).build(k))
+            .child(TextInput::new(&s.explore).placeholder(t!("explore.search_enter")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.explore).on_submit(|s: &mut App, _: &mut Tx| s.load_remote()).width(Some(280.0)).build(k))
             .child(SegmentedControl::new(&names, Some(s.provider_tab)).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
                 s.provider_tab = i;
                 s.load_remote();
             }).build(k))
             .child(spacer())
-            .child(Button::new(t("새로고침", "Refresh")).icon(&icons::RELOAD).on_press(|s: &mut App| s.load_remote()).build(k)),
+            .child(Button::new(t!("refresh")).icon(&icons::RELOAD).on_press(|s: &mut App| s.load_remote()).build(k)),
     );
     for e in &s.remote_errors {
         out = out.child(text(e.clone()).font(k.ty.small).color(k.c.danger.fg).wrap());
@@ -946,10 +944,10 @@ fn explore_screen(s: &App, k: &Kit) -> El {
         let installed = st.and_then(|st| st.find(&m.slug)).filter(|i| i.provider == m.provider);
         let mut badges = row().gap(6.0).center_y().child(Badge::new(format!("from {}", ps.iter().find(|p| p.id == m.provider).map_or(m.provider.as_str(), |p| p.name.as_str()))).build(k));
         if !m.verified {
-            badges = badges.child(tag(k, t("검증되지 않은 출처", "Unverified source"), "warning"));
+            badges = badges.child(tag(k, t!("source.unverified"), "warning"));
         }
         if !m.compatible(&gv) {
-            badges = badges.child(tag(k, t("이 게임 버전용 아님", "Not for this game version"), "danger"));
+            badges = badges.child(tag(k, t!("explore.wrong_version"), "danger"));
         }
         let (slug, pid) = (m.slug.clone(), m.provider.clone());
         // The branch picked here; else the one the installed mod follows; else the default (or the marked beta, with
@@ -963,13 +961,13 @@ fn explore_screen(s: &App, k: &Kit) -> El {
             None => Pick::Default,
         };
         let action = match installed {
-            Some(_) if picked != theirs => Button::new(t("브랜치 변경", "Switch branch")).icon(&icons::UPDATE).variant(ButtonVariant::Submit),
+            Some(_) if picked != theirs => Button::new(t!("branch.switch")).icon(&icons::UPDATE).variant(ButtonVariant::Submit),
             // Versions of another branch aren't ordered against the default's: its updates come from "Check updates".
-            Some(i) if i.pick() != Pick::Default || !neoumm_core::version::is_newer(&m.version, &i.version) => Button::new(t("설치됨", "Installed")).variant(ButtonVariant::Ghost).disabled(true),
-            Some(_) => Button::new(t("업데이트", "Update")).icon(&icons::UPDATE).variant(ButtonVariant::Submit),
-            None => Button::new(t("설치", "Install")).icon(&icons::INSTALL).variant(ButtonVariant::Contrast),
+            Some(i) if i.pick() != Pick::Default || !neoumm_core::version::is_newer(&m.version, &i.version) => Button::new(t!("installed")).variant(ButtonVariant::Ghost).disabled(true),
+            Some(_) => Button::new(t!("update")).icon(&icons::UPDATE).variant(ButtonVariant::Submit),
+            None => Button::new(t!("install")).icon(&icons::INSTALL).variant(ButtonVariant::Contrast),
         }
-        .on_press(move |s: &mut App| s.install(t("설치 중", "Installing"), &pid, slug.clone(), pick.clone()))
+        .on_press(move |s: &mut App| s.install(t!("job.installing"), &pid, slug.clone(), pick.clone()))
         .build(k);
         let action = match picked.filter(|_| m.branches.len() > 1) {
             Some(b) => row().gap(8.0).center_y().child(branch_picker(k, &m.branches, &b.name, move |s: &mut App, name| drop(s.explore_branch.insert(id.clone(), name)))).child(action),
@@ -985,7 +983,7 @@ fn explore_screen(s: &App, k: &Kit) -> El {
     }
     out = out.child(rows("remote", found));
     if s.remote.is_empty() && s.busy.is_empty() {
-        out = out.child(muted(k, t("모드가 없습니다", "No mods")));
+        out = out.child(muted(k, t!("explore.empty")));
     }
     if s.remote_page > 1 || s.remote_more {
         out = out.child(pager(s, k));
@@ -1033,27 +1031,27 @@ fn profiles_screen(s: &App, k: &Kit) -> El {
     let Some(x) = &s.scan else { return el() };
     let mut out = col().key("profiles").w_full().gap(10.0).child(muted(
         k,
-        t("프로필은 설치된 모드, 켜고 끈 상태, 모드 설정(UserData)을 통째로 저장합니다. 다른 프로필로 바꾸면 지금 상태가 사용 중인 프로필에 저장된 뒤 그 프로필의 상태로 바뀝니다.", "A profile keeps the installed mods, which are on, and their settings (UserData). Switching saves the current state to the active profile, then brings in the other one."),
+        t!("profile.about"),
     ));
     for (name, p) in &x.st.profiles {
         let active = x.st.active_profile.as_deref() == Some(name.as_str());
         let (n1, n2) = (name.clone(), name.clone());
         let mut r = row().key(format!("profile-{name}")).w_full().gap(10.0).center_y().child(heading(k, name.clone())).child(muted(k, match &p.mods {
-            Some(m) => format!("{} {} · {} {}", m.len(), t("개 모드", "mods"), p.off.len(), t("개 꺼짐", "off")),
-            None => format!("{} {}", p.off.len(), t("개 꺼짐", "off")),
+            Some(m) => format!("{} · {}", tn!("mods.count", m.len()), t!("profile.off", count = p.off.len())),
+            None => t!("profile.off", count = p.off.len()),
         }));
         r = r.child(spacer());
         if active {
-            r = r.child(tag(k, t("사용 중", "Active"), "success"));
+            r = r.child(tag(k, t!("profile.active"), "success"));
         } else {
             r = r
-                .child(Button::new(t("적용", "Use")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
+                .child(Button::new(t!("profile.use")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
                     let n = n1.clone();
-                    s.change(t("프로필 적용", "Switching profile"), move |g| ops::profile_apply(g, &n).map(outcome));
+                    s.change(t!("job.switching_profile"), move |g| ops::profile_apply(g, &n).map(outcome));
                 }).build(k))
-                .child(Button::new(t("삭제", "Delete")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).on_press(move |s: &mut App| {
+                .child(Button::new(t!("remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).on_press(move |s: &mut App| {
                     let n = n2.clone();
-                    s.change(t("프로필 삭제", "Deleting profile"), move |g| ops::profile_delete(g, &n).map(outcome));
+                    s.change(t!("job.deleting_profile"), move |g| ops::profile_delete(g, &n).map(outcome));
                 }).build(k));
         }
         out = out.child(card(k, format!("pc-{name}")).child(r));
@@ -1063,14 +1061,14 @@ fn profiles_screen(s: &App, k: &Kit) -> El {
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(TextInput::new(&s.profile).placeholder(t("프로필 이름", "Profile name")).on_edit(|s: &mut App| &mut s.profile).width(Some(200.0)).build(k))
-            .child(Button::new(t("지금 상태로 저장", "Save current mods")).on_press(|s: &mut App| {
+            .child(TextInput::new(&s.profile).placeholder(t!("profile.name")).on_edit(|s: &mut App| &mut s.profile).width(Some(200.0)).build(k))
+            .child(Button::new(t!("profile.save")).on_press(|s: &mut App| {
                 let name = s.profile.text.trim().to_string();
                 if name.is_empty() {
                     return;
                 }
                 s.profile = TextEdit::new("");
-                s.change(t("프로필 저장", "Saving profile"), move |g| ops::profile_save(g, &name).map(outcome));
+                s.change(t!("job.saving_profile"), move |g| ops::profile_save(g, &name).map(outcome));
             }).build(k)),
     )
 }
@@ -1081,29 +1079,29 @@ fn settings_screen(s: &App, k: &Kit) -> El {
     if let Some(x) = &s.scan {
         let boot = module_of(&x.game).bootstrap(&x.game);
         let mut c = card(k, "game")
-            .child(heading(k, t("게임", "Game")))
+            .child(heading(k, t!("settings.game")))
             .child(label(k, x.game.root.display().to_string()))
             .child(muted(k, format!("{} {} · {:?} · {:?} · {}{}", x.game.name, x.game.version, x.game.platform, x.game.runtime, x.game.store, x.game.branch.as_deref().map(|b| format!(" ({b})")).unwrap_or_default())))
-            .child(muted(k, format!("NeoUMM {}: {}", boot.version, if x.setup.neoumm_current { t("설치됨", "installed") } else { t("설치 필요", "needs installing") })));
+            .child(muted(k, if x.setup.neoumm_current { t!("settings.neoumm_installed", version = boot.version) } else { t!("settings.neoumm_missing", version = boot.version) }));
         if let Some(opt) = &boot.launch_option {
-            c = c.child(row().gap(8.0).center_y().child(muted(k, t("Steam 실행 옵션:", "Steam launch option:"))).child(text(opt.clone()).font(k.ty.mono).color(k.c.text_strong).selectable(true)).child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t("설정됨", "Set"), "success") } else { tag(k, t("설정 필요", "Not set"), "warning") }));
+            c = c.child(row().gap(8.0).center_y().child(muted(k, t!("launch_option.label"))).child(text(opt.clone()).font(k.ty.mono).color(k.c.text_strong).selectable(true)).child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t!("launch_option.set"), "success") } else { tag(k, t!("launch_option.not_set"), "warning") }));
         }
         c = c.child(
             row()
                 .gap(8.0)
-                .child(Button::new(t("NeoUMM 다시 설치", "Reinstall NeoUMM")).control_size(ControlSize::Small).on_press(|s: &mut App| {
-                    s.change(t("NeoUMM 설치", "Installing NeoUMM"), |g| neoumm_core::game::update_runtime(g, &module_of(g).bootstrap(g)).map(outcome));
+                .child(Button::new(t!("settings.reinstall")).control_size(ControlSize::Small).on_press(|s: &mut App| {
+                    s.change(t!("job.installing_runtime"), |g| neoumm_core::game::update_runtime(g, &module_of(g).bootstrap(g)).map(outcome));
                 }).build(k))
-                .child(Button::new(t("다른 게임 선택", "Choose another game")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k)),
+                .child(Button::new(t!("settings.another_game")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k)),
         );
         out = out.child(c);
     }
     // Providers
-    let mut pc = card(k, "providers").child(heading(k, t("모드 출처 (provider)", "Mod sources (providers)")));
+    let mut pc = card(k, "providers").child(heading(k, t!("providers.title")));
     for p in s.providers() {
         let id = p.id.clone();
         let on = p.enabled;
-        let from = if p.module.is_empty() { t("직접 추가", "added by you").to_string() } else { format!("{} {}", t("모듈", "module"), p.module) };
+        let from = if p.module.is_empty() { t!("providers.yours").to_string() } else { t!("providers.from_module", name = p.module) };
         let mut r = row().key(format!("prov-{}", p.id)).w_full().gap(10.0).center_y().child(switch(k, on, p.name.clone(), false, move |s: &mut App| {
             if on {
                 s.settings.disabled_providers.push(id.clone());
@@ -1114,11 +1112,11 @@ fn settings_screen(s: &App, k: &Kit) -> El {
             s.remote.clear();
         })).child(label(k, p.name.clone())).child(muted(k, format!("{} · {} · {from}", p.format, p.url)));
         if !p.verified {
-            r = r.child(tag(k, t("검증되지 않은 출처", "Unverified source"), "warning"));
+            r = r.child(tag(k, t!("source.unverified"), "warning"));
         }
         if p.module.is_empty() {
             let id = p.id.clone();
-            r = r.child(spacer()).child(Button::new(t("삭제", "Remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Mini).on_press(move |s: &mut App| {
+            r = r.child(spacer()).child(Button::new(t!("remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Mini).on_press(move |s: &mut App| {
                 s.settings.providers.retain(|x| x.id != id);
                 s.save_settings();
             }).build(k));
@@ -1126,20 +1124,20 @@ fn settings_screen(s: &App, k: &Kit) -> El {
         pc = pc.child(r);
     }
     let formats = modules::formats(&s.game_id());
-    pc = pc.child(muted(k, t("같은 형식을 쓰는 사이트는 형식과 주소만으로 추가됩니다.", "A site using a known format is added with its format and address."))).child(
+    pc = pc.child(muted(k, t!("providers.hint"))).child(
         row()
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(TextInput::new(&s.prov_id).placeholder(t("이름", "Name")).on_edit(|s: &mut App| &mut s.prov_id).width(Some(120.0)).build(k))
+            .child(TextInput::new(&s.prov_id).placeholder(t!("name")).on_edit(|s: &mut App| &mut s.prov_id).width(Some(120.0)).build(k))
             .child(SegmentedControl::new(&formats, Some(s.prov_format.min(formats.len().saturating_sub(1)))).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| s.prov_format = i).build(k))
             .child(TextInput::new(&s.prov_url).placeholder("https://").on_edit(|s: &mut App| &mut s.prov_url).width(Some(220.0)).build(k))
-            .child(Button::new(t("추가", "Add")).control_size(ControlSize::Small).on_press(|s: &mut App| {
+            .child(Button::new(t!("add")).control_size(ControlSize::Small).on_press(|s: &mut App| {
                 let formats = modules::formats(&s.game_id());
                 let (name, url) = (s.prov_id.text.trim().to_string(), s.prov_url.text.trim().to_string());
                 let id: String = name.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
                 if id.is_empty() || !url.starts_with("https://") || s.providers().iter().any(|p| p.id == id) {
-                    s.notice = Some((t("이름과 https:// 주소가 필요합니다 (이름은 겹치면 안 됩니다)", "Needs a unique name and an https:// address").into(), true));
+                    s.notice = Some((t!("providers.invalid").into(), true));
                     return;
                 }
                 let format = formats.get(s.prov_format).cloned().unwrap_or_else(|| provider::MODLIST.into());
@@ -1151,15 +1149,15 @@ fn settings_screen(s: &App, k: &Kit) -> El {
     );
     out = out.child(pc);
     // Modules
-    let mut mc = card(k, "modules").child(row().w_full().center_y().child(heading(k, t("모듈", "Modules"))).child(spacer()).child(Button::new(t("모듈 확인", "Check modules")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.load_modules(true)).build(k)));
+    let mut mc = card(k, "modules").child(row().w_full().center_y().child(heading(k, t!("modules.title"))).child(spacer()).child(Button::new(t!("modules.check")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.load_modules(true)).build(k)));
     for m in &s.installed_modules {
-        let games = if m.games.is_empty() { t("모든 게임", "every game").to_string() } else { m.games.join(", ") };
+        let games = if m.games.is_empty() { t!("modules.every_game").to_string() } else { m.games.join(", ") };
         let mut r = row().key(format!("module-{}", m.id)).w_full().gap(10.0).center_y().child(label(k, m.name.clone())).child(muted(k, m.version.clone())).child(muted(k, format!("{games} · {}", m.description))).child(spacer());
         if m.builtin {
-            r = r.child(Badge::new(t("기본", "Built in")).build(k));
+            r = r.child(Badge::new(t!("modules.builtin")).build(k));
         } else {
             let id = m.id.clone();
-            r = r.child(Button::new(t("삭제", "Remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Mini).on_press(move |s: &mut App| {
+            r = r.child(Button::new(t!("remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Mini).on_press(move |s: &mut App| {
                 match modules::remove(&id) {
                     Ok(()) => s.installed_modules.retain(|m| m.id != id),
                     Err(e) => s.notice = Some((format!("{e:#}"), true)),
@@ -1169,47 +1167,50 @@ fn settings_screen(s: &App, k: &Kit) -> El {
         mc = mc.child(r);
     }
     for e in &s.available_modules {
-        mc = mc.child(row().w_full().gap(10.0).center_y().child(label(k, e.name.clone())).child(muted(k, format!("{} · {}", e.version, e.description))).child(tag(k, t("받을 수 있음", "Available"), "info")));
+        mc = mc.child(row().w_full().gap(10.0).center_y().child(label(k, e.name.clone())).child(muted(k, format!("{} · {}", e.version, e.description))).child(tag(k, t!("modules.available"), "info")));
     }
     out = out.child(mc);
     // History
     if let Some(x) = &s.scan {
-        let mut hc = card(k, "history").child(heading(k, t("변경 기록과 되돌리기", "History and revert"))).child(muted(
+        let mut hc = card(k, "history").child(heading(k, t!("history.title"))).child(muted(
             k,
-            t("되돌리면 그 변경과 그 뒤의 모든 변경이 취소됩니다. 그 뒤 모드가 바꾼 파일은 지우지 않고 저널의 conflicts에 둡니다.", "Reverting undoes that change and every later one. Files mods changed since are kept in the journal's conflicts folder."),
+            t!("history.about"),
         ));
         for tx in x.history.iter().rev().take(20) {
             let id = tx.id.clone();
             let mut r = row().key(format!("tx-{}", tx.id)).w_full().gap(10.0).center_y().child(muted(k, tx.created.replace('T', " ").trim_end_matches('Z').to_string())).child(label(k, tx.description.clone()));
             r = r.child(spacer());
             if tx.status == TxStatus::Committed {
-                r = r.child(Button::new(t("되돌리기", "Revert")).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini).on_press(move |s: &mut App| {
+                r = r.child(Button::new(t!("history.revert")).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini).on_press(move |s: &mut App| {
                     let id = id.clone();
-                    s.change(t("되돌리는 중", "Reverting"), move |g| {
+                    s.change(t!("job.reverting"), move |g| {
                         let v = journal::revert(&g.root, &id)?;
                         let c: usize = v.iter().map(|t| t.conflicts.len()).sum();
-                        Ok(format!("{} {}{}", v.len(), t("개 변경을 되돌렸습니다", "change(s) reverted"), if c > 0 { format!(" ({c} {})", t("개는 conflicts에 보관", "kept in conflicts")) } else { String::new() }))
+                        Ok(if c > 0 { t!("history.reverted_conflicts", count = v.len(), kept = c) } else { t!("history.reverted_n", count = v.len()) })
                     });
                 }).build(k));
             } else {
-                r = r.child(muted(k, t("되돌림", "reverted")));
+                r = r.child(muted(k, t!("history.reverted")));
             }
             hc = hc.child(r);
         }
         out = out.child(hc);
         // Logs
-        let mut lc = card(k, "logs").child(heading(k, t("로그", "Logs")));
+        let mut lc = card(k, "logs").child(heading(k, t!("tab.logs")));
         for p in module_of(&x.game).log_paths(&x.game) {
             let path = p.clone();
-            lc = lc.child(row().w_full().gap(10.0).center_y().child(muted(k, p.display().to_string())).child(spacer()).child(Button::new(t("열기", "Open")).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini).disabled(!p.exists()).on_press(move |_: &mut App| open_path(&path)).build(k)));
+            lc = lc.child(row().w_full().gap(10.0).center_y().child(muted(k, p.display().to_string())).child(spacer()).child(Button::new(t!("open")).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini).disabled(!p.exists()).on_press(move |_: &mut App| open_path(&path)).build(k)));
         }
         out = out.child(lc);
     }
     // Language
-    let ko = i18n::korean();
-    out.child(card(k, "lang").child(heading(k, t("언어", "Language"))).child(SegmentedControl::new(&["한국어", "English"], Some(usize::from(!ko))).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
-        i18n::set_korean(i == 0);
-        s.settings.locale = if i == 0 { "ko".into() } else { "en".into() };
+    let languages = i18n::languages();
+    let labels: Vec<&str> = languages.iter().map(|l| l.1).collect();
+    let current = languages.iter().position(|l| l.0 == i18n::language());
+    out.child(card(k, "lang").child(heading(k, t!("language"))).child(SegmentedControl::new(&labels, current).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
+        let id = i18n::languages()[i].0;
+        i18n::set_language(id);
+        s.settings.locale = id.into();
         s.save_settings();
     }).build(k)))
 }
@@ -1220,7 +1221,7 @@ fn open_path(p: &std::path::Path) {
 }
 
 fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
-    let steps = [t("게임 찾기", "Find the game"), t("미리보기와 동의", "Preview and consent"), t("완료", "Done")];
+    let steps = [t!("wizard.step_game"), t!("wizard.step_preview"), t!("outcome.done")];
     let at = [Wizard::Detect, Wizard::Preview, Wizard::Done].iter().position(|x| *x == w).unwrap();
     let mut progress = row().gap(8.0).center_y();
     for (i, st) in steps.iter().enumerate() {
@@ -1232,7 +1233,7 @@ fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
         Wizard::Done => wizard_done(s, k),
     };
     col().key("wizard").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(12.0)
-        .child(row().h(40.0).center_y().child(title(k)).child(muted(k, t("설치", "setup")).pl(8.0)))
+        .child(row().h(40.0).center_y().child(title(k)).child(muted(k, t!("wizard.setup")).pl(8.0)))
         .child(el().w_full().h(1.0).fill(theme::line()).mt(-12.0))
         .child(progress)
         .child(status_bar(s, k))
@@ -1240,17 +1241,17 @@ fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
 }
 
 fn wizard_detect(s: &App, k: &Kit) -> El {
-    let mut out = col().w_full().gap(10.0).child(label(k, t("NeoUMM으로 관리할 게임을 고르세요.", "Pick the game to manage with NeoUMM.")));
+    let mut out = col().w_full().gap(10.0).child(label(k, t!("wizard.pick")));
     for g in &s.games {
         let g2 = g.clone();
         out = out.child(
             card(k, format!("game-{}", g.root.display()))
-                .child(row().w_full().gap(10.0).center_y().child(heading(k, format!("{} {}", g.name, g.version))).child(muted(k, format!("{:?} · {}{}", g.platform, g.store, g.branch.as_deref().map(|b| format!(" · {b}")).unwrap_or_default()))).child(spacer()).child(Button::new(t("이 폴더", "Use this")).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(move |s: &mut App| pick_game(s, g2.clone())).build(k)))
+                .child(row().w_full().gap(10.0).center_y().child(heading(k, format!("{} {}", g.name, g.version))).child(muted(k, format!("{:?} · {}{}", g.platform, g.store, g.branch.as_deref().map(|b| format!(" · {b}")).unwrap_or_default()))).child(spacer()).child(Button::new(t!("wizard.use_this")).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(move |s: &mut App| pick_game(s, g2.clone())).build(k)))
                 .child(muted(k, g.root.display().to_string())),
         );
     }
     if s.games.is_empty() && s.busy.is_empty() {
-        out = out.child(muted(k, t("Steam에서 지원하는 게임을 찾지 못했습니다. 폴더 경로를 직접 넣으세요.", "No supported game was found in Steam. Type a game's folder below.")));
+        out = out.child(muted(k, t!("wizard.none_found")));
     }
     // Typing the path also works where no file dialog (XDG portal) is available.
     out.child(
@@ -1258,13 +1259,13 @@ fn wizard_detect(s: &App, k: &Kit) -> El {
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(TextInput::new(&s.path).placeholder(t("게임 폴더 경로", "Game folder path")).on_edit(|s: &mut App| &mut s.path).width(Some(420.0)).build(k))
-            .child(Button::new(t("열기", "Open")).on_press(|s: &mut App| match neoumm_cli::open(s.path.text.trim().into()) {
+            .child(TextInput::new(&s.path).placeholder(t!("wizard.folder_path")).on_edit(|s: &mut App| &mut s.path).width(Some(420.0)).build(k))
+            .child(Button::new(t!("open")).on_press(|s: &mut App| match neoumm_cli::open(s.path.text.trim().into()) {
                 Ok(g) => pick_game(s, g),
                 Err(e) => s.notice = Some((format!("{e:#}"), true)),
             }).build(k)),
     )
-    .child(if s.scan.is_some() { Button::new(t("건너뛰기", "Skip")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = None).build(k) } else { el() })
+    .child(if s.scan.is_some() { Button::new(t!("skip")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = None).build(k) } else { el() })
 }
 
 fn pick_game(s: &mut App, g: GameInstall) {
@@ -1279,67 +1280,67 @@ fn pick_game(s: &mut App, g: GameInstall) {
 }
 
 fn wizard_preview(s: &App, k: &Kit) -> El {
-    let Some(x) = &s.scan else { return muted(k, t("게임 폴더를 읽는 중입니다", "Reading the game folder")) };
+    let Some(x) = &s.scan else { return muted(k, t!("job.reading_folder")) };
     let p = &x.plan;
     let mut out = col().w_full().gap(10.0);
-    let mut found = row().gap(6.0).center_y().child(label(k, t("지금 있는 로더:", "Loaders found:")));
+    let mut found = row().gap(6.0).center_y().child(label(k, t!("wizard.loaders")));
     for l in &x.setup.loaders {
         found = found.child(Badge::new(l.kind.clone()).build(k));
     }
     if x.setup.loaders.is_empty() {
-        found = found.child(muted(k, t("없음", "none")));
+        found = found.child(muted(k, t!("none")));
     }
-    out = out.child(card(k, "where").child(heading(k, x.game.root.display().to_string())).child(found).child(muted(k, format!("{} {}", x.mods.len(), t("개 모드", "mods")))));
-    let mut changes = card(k, "steps").child(heading(k, t("바뀌는 것", "What changes")));
+    out = out.child(card(k, "where").child(heading(k, x.game.root.display().to_string())).child(found).child(muted(k, tn!("mods.count", x.mods.len()))));
+    let mut changes = card(k, "steps").child(heading(k, t!("wizard.changes")));
     for st in &p.steps {
         let (what, why) = match st {
-            Step::Remove { path, why } => (format!("{} {path}", t("삭제", "Remove")), why),
-            Step::Move { from, to, why } => (format!("{} {from} → {to}", t("이동", "Move")), why),
-            Step::Restore { from, to, why } => (format!("{} {to} ← {from}", t("복원", "Restore")), why),
-            Step::Disable { key, why } => (format!("{} {key}", t("끄기", "Turn off")), why),
+            Step::Remove { path, why } => (t!("step.remove", path = path), why),
+            Step::Move { from, to, why } => (t!("step.move", from = from, to = to), why),
+            Step::Restore { from, to, why } => (t!("step.restore", from = from, to = to), why),
+            Step::Disable { key, why } => (t!("step.disable", key = key), why),
         };
         changes = changes.child(col().gap(2.0).child(label(k, what)).child(muted(k, why.clone())));
     }
-    changes = changes.child(label(k, format!("{} NeoUMM {} ({} {})", t("설치", "Install"), p.runtime_version, module_of(&x.game).bootstrap(&x.game).files.len(), t("개 파일", "files"))));
+    changes = changes.child(label(k, t!("wizard.install_runtime", version = p.runtime_version, count = module_of(&x.game).bootstrap(&x.game).files.len())));
     out = out.child(changes);
     if !p.kept.is_empty() {
-        out = out.child(card(k, "kept").child(heading(k, t("그대로 두는 것 (설정 포함)", "Left as they are (settings included)"))).child(text(p.kept.join(", ")).font(k.ty.small).color(k.c.text_muted).wrap()));
+        out = out.child(card(k, "kept").child(heading(k, t!("wizard.kept"))).child(text(p.kept.join(", ")).font(k.ty.small).color(k.c.text_muted).wrap()));
     }
     for w in &p.warnings {
-        out = out.child(row().gap(8.0).center_y().child(tag(k, t("확인", "Note"), "warning")).child(text(w.clone()).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0)));
+        out = out.child(row().gap(8.0).center_y().child(tag(k, t!("note"), "warning")).child(text(w.clone()).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0)));
     }
-    out = out.child(muted(k, t("지우는 파일은 모두 저널에 보관되어 설정에서 언제든 원래대로 되돌릴 수 있습니다.", "Everything removed is kept in the journal; Settings can put it back at any time.")));
+    out = out.child(muted(k, t!("wizard.journal")));
     if let Some(b) = &p.blocked {
-        out = out.child(card(k, "blocked").child(tag(k, t("이전할 수 없음", "Can't migrate"), "danger")).child(text(b.clone()).font(k.ty.small).color(k.c.text_base).wrap()));
+        out = out.child(card(k, "blocked").child(tag(k, t!("wizard.blocked"), "danger")).child(text(b.clone()).font(k.ty.small).color(k.c.text_base).wrap()));
     }
-    out.child(switch(k, s.consent, t("위 변경 내용을 확인했고 동의합니다", "I've read the changes above and agree"), true, |s: &mut App| s.consent = !s.consent)).child(
+    out.child(switch(k, s.consent, t!("wizard.consent"), true, |s: &mut App| s.consent = !s.consent)).child(
         row()
             .gap(8.0)
-            .child(Button::new(t("이전", "Back")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k))
-            .child(Button::new(t("NeoUMM으로 이전", "Move to NeoUMM")).variant(ButtonVariant::Contrast).disabled(!s.consent || p.blocked.is_some() || s.running).on_press(|s: &mut App| {
+            .child(Button::new(t!("back")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k))
+            .child(Button::new(t!("wizard.migrate")).variant(ButtonVariant::Contrast).disabled(!s.consent || p.blocked.is_some() || s.running).on_press(|s: &mut App| {
                 let Some(x) = &s.scan else { return };
                 let (g, plan) = (x.game.clone(), x.plan.clone());
-                s.job(t("이전 중", "Migrating"), move || Msg::Migrated(neoumm_core::game::apply_migration(&g, &plan, &module_of(&g).bootstrap(&g)).map(|t| t.id).map_err(|e| format!("{e:#}"))));
+                s.job(t!("job.migrating"), move || Msg::Migrated(neoumm_core::game::apply_migration(&g, &plan, &module_of(&g).bootstrap(&g)).map(|t| t.id).map_err(|e| format!("{e:#}"))));
             }).build(k))
-            .child(if s.running { muted(k, t("게임을 먼저 종료하세요", "Close the game first")) } else { el() }),
+            .child(if s.running { muted(k, t!("wizard.close_game")) } else { el() }),
     )
 }
 
 fn wizard_done(s: &App, k: &Kit) -> El {
-    let mut out = col().w_full().gap(10.0).child(row().gap(8.0).center_y().child(tag(k, t("완료", "Done"), "success")).child(label(k, t("NeoUMM으로 이전했습니다.", "Moved to NeoUMM."))));
+    let mut out = col().w_full().gap(10.0).child(row().gap(8.0).center_y().child(tag(k, t!("outcome.done"), "success")).child(label(k, t!("wizard.migrated"))));
     if let Some(x) = &s.scan {
         let boot = module_of(&x.game).bootstrap(&x.game);
         if let Some(opt) = &boot.launch_option {
             out = out.child(
                 card(k, "launch")
-                    .child(label(k, t("Steam에서 게임 속성 → 실행 옵션에 다음을 넣으세요:", "In Steam, open the game's Properties → Launch Options and enter:")))
+                    .child(label(k, t!("launch_option.where")))
                     .child(text(opt.clone()).font(k.ty.mono).color(k.c.text_strong).selectable(true))
-                    .child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t("이미 설정되어 있습니다", "Already set"), "success") } else { el() }),
+                    .child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t!("launch_option.already"), "success") } else { el() }),
             );
         }
     }
-    out = out.child(muted(k, t("처음 실행한 뒤 로드에 실패한 모드가 있으면 모드 화면에 표시되고, 거기서 되돌릴 수 있습니다.", "After the first launch, mods that failed to load show on the Mods screen, with a way back.")));
-    out.child(row().child(Button::new(t("모드 관리로", "Go to my mods")).variant(ButtonVariant::Contrast).on_press(|s: &mut App| s.wizard = None).build(k)))
+    out = out.child(muted(k, t!("wizard.after")));
+    out.child(row().child(Button::new(t!("wizard.to_mods")).variant(ButtonVariant::Contrast).on_press(|s: &mut App| s.wizard = None).build(k)))
 }
 
 // ---- headless scenes ----
@@ -1386,14 +1387,14 @@ fn demo_scan() -> Scan {
     st.active_profile = Some("casual".into());
     let plan = MigrationPlan {
         steps: vec![
-            Step::Remove { path: "MelonLoader".into(), why: t("MelonLoader; NeoUMM이 MelonLoader 모드를 직접 실행합니다", "MelonLoader; NeoUMM runs MelonLoader mods itself").into() },
-            Step::Remove { path: "Plugins/UMMBridge.dll".into(), why: t("UMMBridge; NeoUMM이 UMM 모드를 직접 실행합니다", "UMMBridge; NeoUMM runs UMM mods itself").into() },
-            Step::Move { from: "UMMMods/Quartz".into(), to: "Mods/Quartz".into(), why: t("NeoUMM에서 UMM 모드는 Mods/에 있습니다", "UMM mods live in Mods/ under NeoUMM").into() },
-            Step::Move { from: "Mods/Overlayer.dll".into(), to: "Mods/Overlayer/Overlayer.dll".into(), why: t("NeoUMM은 MelonLoader 모드를 Mods/ 안의 자기 폴더에서 로드합니다", "NeoUMM loads MelonLoader mods from their own folder in Mods/").into() },
-            Step::Disable { key: "Mods/Quartz.Bootstrap".into(), why: t("Mods/Quartz와 같은 모드라 하나만 남깁니다", "the same mod as Mods/Quartz, which is kept").into() },
+            Step::Remove { path: "MelonLoader".into(), why: t!("migrate.melonloader").into() },
+            Step::Remove { path: "Plugins/UMMBridge.dll".into(), why: t!("migrate.ummbridge").into() },
+            Step::Move { from: "UMMMods/Quartz".into(), to: "Mods/Quartz".into(), why: t!("migrate.umm_mods").into() },
+            Step::Move { from: "Mods/Overlayer.dll".into(), to: "Mods/Overlayer/Overlayer.dll".into(), why: t!("migrate.melon_folder").into() },
+            Step::Disable { key: "Mods/Quartz.Bootstrap".into(), why: t!("migrate.duplicate", kept = "Mods/Quartz") },
         ],
         kept: vec!["Mods".into(), "UserLibs".into(), "UserData".into(), "Mods/StutterFix/Settings.xml".into()],
-        warnings: vec![format!("{} ./run.sh %command%", t("Steam 실행 옵션을 이렇게 설정하세요:", "Set the Steam launch option to:"))],
+        warnings: vec![t!("migrate.launch_option", option = "./run.sh %command%")],
         blocked: None,
         runtime_version: neoumm_payload::VERSION.into(),
         launch_option: Some("./run.sh %command%".into()),
@@ -1446,7 +1447,7 @@ fn demo_remote() -> Vec<RemoteMod> {
 }
 
 fn scene(s: &mut App, screen: Screen) {
-    i18n::set_korean(true);
+    i18n::set_language("ko");
     s.scan = Some(demo_scan());
     s.screen = screen;
     // Long enough to scroll.
@@ -1459,18 +1460,18 @@ fn scene(s: &mut App, screen: Screen) {
 
 const SCENES: &[(&str, fn(&mut App))] = &[
     ("wizard", |s| {
-        i18n::set_korean(true);
+        i18n::set_language("ko");
         s.games = vec![demo_scan().game];
         s.wizard = Some(Wizard::Detect);
     }),
     ("preview", |s| {
-        i18n::set_korean(true);
+        i18n::set_language("ko");
         s.scan = Some(demo_scan());
         s.consent = true;
         s.wizard = Some(Wizard::Preview);
     }),
     ("done", |s| {
-        i18n::set_korean(true);
+        i18n::set_language("ko");
         let mut x = demo_scan();
         x.setup.launch_option = None;
         s.scan = Some(x);
@@ -1482,7 +1483,11 @@ const SCENES: &[(&str, fn(&mut App))] = &[
     ("settings", |s| scene(s, Screen::Settings)),
     ("english", |s| {
         scene(s, Screen::Mods);
-        i18n::set_korean(false);
+        i18n::set_language("en");
+    }),
+    ("chinese", |s| {
+        scene(s, Screen::Settings);
+        i18n::set_language("zh-CN");
     }),
 ];
 
@@ -1525,7 +1530,7 @@ fn main() {
     if let Err(e) = run {
         // The window couldn't start (a GPU or driver problem): say so instead of vanishing.
         let why = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-        let msg = format!("{}\n\n{why}\n\n{}", t("설치기 창을 열지 못했습니다 (그래픽 문제).", "The installer window couldn't open (a graphics problem)."), t("명령줄 설치기 neoumm으로도 같은 작업을 할 수 있습니다.", "The command-line installer, neoumm, does the same things."));
+        let msg = format!("{}\n\n{why}\n\n{}", t!("window.failed"), t!("window.use_cli"));
         eprintln!("{msg}");
         #[cfg(windows)]
         win::error_box(&msg);
@@ -1545,8 +1550,8 @@ mod tests {
                 let mut s = init();
                 s.demo = true;
                 setup(&mut s);
-                for ko in [true, false] {
-                    i18n::set_korean(ko);
+                for (id, _) in i18n::languages() {
+                    i18n::set_language(id);
                     let _ = page(&s, kit(dark));
                 }
                 assert!(s.scan.is_some() || !s.games.is_empty(), "{name}");

@@ -312,8 +312,8 @@ namespace UnityModManagerNet
             /// <summary>A MelonLoader melon or BepInEx plugin, listed read-only in the Mods tab.</summary>
             internal sealed class ExternalMod
             {
-                // Detail shows as "Detail by Author" when there is an author, and Problem as an English format with
-                // ProblemArg as its {0}; both are translated when drawn.
+                // Detail shows as "Detail by Author" when there is an author, and Problem is a message key with ProblemArg
+                // as its {{name}}; both are translated when drawn.
                 public readonly string Loader, Name, Version, Detail, Problem, Author, ProblemArg;
 
                 public ExternalMod(string loader, string name, string version, string detail, string problem, string author = null, string problemArg = null)
@@ -440,7 +440,7 @@ namespace UnityModManagerNet
                 GUILayout.FlexibleSpace();
                 for (var i = 0; i < tabs.Length; i++)
                 {
-                    if (IconToggle(tabId == i, TabIcon(tabs[i]), T(tabs[i]), tab, GUILayout.ExpandWidth(false)) && tabId != i)
+                    if (IconToggle(tabId == i, TabIcon(tabs[i]), T("tab." + tabs[i].ToLower()), tab, GUILayout.ExpandWidth(false)) && tabId != i)
                         tabId = i;
                 }
                 GUILayout.EndHorizontal();
@@ -456,14 +456,14 @@ namespace UnityModManagerNet
                 GUILayout.Box(GUIContent.none, divider);
                 GUILayout.Space(Scale(10));
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(T("Hold Ctrl to drag from anywhere"), hint);
+                GUILayout.Label(T("window.drag_hint"), hint);
                 GUILayout.FlexibleSpace();
                 buttons();
-                if (IconButton(Icon.Save, T("Save"), primary, GUILayout.ExpandWidth(false)))
+                if (IconButton(Icon.Save, T("save"), primary, GUILayout.ExpandWidth(false)))
                 {
                     SaveSettingsAndParams();
                 }
-                if (IconButton(Icon.Close, T("Close"), button, GUILayout.ExpandWidth(false)))
+                if (IconButton(Icon.Close, T("close"), button, GUILayout.ExpandWidth(false)))
                 {
                     ToggleWindow();
                 }
@@ -545,11 +545,11 @@ namespace UnityModManagerNet
 
                             buttons += delegate
                             {
-                                if (IconButton(Icon.Delete, T("Clear"), button, GUILayout.ExpandWidth(false)))
+                                if (IconButton(Icon.Delete, T("clear"), button, GUILayout.ExpandWidth(false)))
                                 {
                                     Logger.Clear();
                                 }
-                                if (IconButton(Icon.External, T("Open detailed log"), button, GUILayout.ExpandWidth(false)))
+                                if (IconButton(Icon.External, T("logs.open_detailed"), button, GUILayout.ExpandWidth(false)))
                                 {
                                     OpenUnityFileLog();
                                 }
@@ -575,17 +575,17 @@ namespace UnityModManagerNet
                 var fieldRect = GUILayoutUtility.GetLastRect();
                 DrawIcon(Icon.Search, fieldRect.x + field.padding.left, fieldRect.center.y, search, cText3);
                 if (mModFilter.Length == 0 && Event.current.type == EventType.Repaint && GUI.GetNameOfFocusedControl() != "umm filter")
-                    GUI.Label(fieldRect, T("Search mods"), WithIcon(placeholder));
-                if (mModFilter.Length > 0 && IconButton(Icon.Close, T("Clear"), link, GUILayout.ExpandWidth(false)))
+                    GUI.Label(fieldRect, T("mods.search"), WithIcon(placeholder));
+                if (mModFilter.Length > 0 && IconButton(Icon.Close, T("clear"), link, GUILayout.ExpandWidth(false)))
                     mModFilter = "";
                 GUILayout.FlexibleSpace();
                 var failed = mods.Count(x => x.ErrorOnLoading) + externalMods.Count(x => x.Problem != null);
                 var total = mods.Count + externalMods.Count;
-                GUILayout.Label(total == 1 ? T("1 mod") : string.Format(T("{0} mods"), total), inlineMuted, GUILayout.ExpandWidth(false));
+                GUILayout.Label(Tn("mods.count", total), inlineMuted, GUILayout.ExpandWidth(false));
                 if (failed > 0)
                 {
                     GUILayout.Space(Scale(8));
-                    IconLabel(Icon.Error, string.Format(T("{0} failed to load"), failed), inlineDanger, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Error, T("mods.failed_count", "count", failed), inlineDanger, GUILayout.ExpandWidth(false));
                 }
                 GUILayout.EndHorizontal();
                 GUILayout.Space(Scale(6));
@@ -620,9 +620,9 @@ namespace UnityModManagerNet
                     DrawExternalMod(mod);
                 }
                 if (total == 0)
-                    GUILayout.Label(string.Format(T("No mods yet. Mods go in {0}"), modsPath), muted);
+                    GUILayout.Label(T("mods.none", "path", modsPath), muted);
                 else if (shown == 0)
-                    GUILayout.Label(string.Format(T("No mods match \u201c{0}\u201d"), mModFilter), muted);
+                    GUILayout.Label(T("mods.no_match", "query", mModFilter), muted);
                 GUILayout.EndScrollView();
 
                 if (next != open)
@@ -663,17 +663,17 @@ namespace UnityModManagerNet
                 GUILayout.EndVertical();
 
                 if (mod.NewestVersion != null)
-                    IconLabel(Icon.Update, string.Format(T("Update {0}"), mod.NewestVersion), inlineAccent, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Update, T("mods.update_to", "version", mod.NewestVersion), inlineAccent, GUILayout.ExpandWidth(false));
                 if (mod.ErrorOnLoading)
-                    IconLabel(Icon.Error, T("Failed to load"), inlineDanger, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Error, T("mods.failed"), inlineDanger, GUILayout.ExpandWidth(false));
                 else if (mod.Active && !mod.Enabled)
-                    IconLabel(Icon.Warning, T("Off after restart"), inlineWarn, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Warning, T("mods.off_after_restart"), inlineWarn, GUILayout.ExpandWidth(false));
                 else if (!mod.Active && mod.Enabled)
-                    IconLabel(Icon.Warning, T("Not loaded"), inlineWarn, GUILayout.ExpandWidth(false));
-                if (!string.IsNullOrEmpty(mod.Info.HomePage) && IconButton(Icon.External, T("Home page"), link, GUILayout.ExpandWidth(false)))
+                    IconLabel(Icon.Warning, T("mods.not_loaded"), inlineWarn, GUILayout.ExpandWidth(false));
+                if (!string.IsNullOrEmpty(mod.Info.HomePage) && IconButton(Icon.External, T("mods.home_page"), link, GUILayout.ExpandWidth(false)))
                     Application.OpenURL(mod.Info.HomePage);
                 if (expandable)
-                    expanded = IconToggle(expanded, Icon.Options, T("Options"), chip, GUILayout.ExpandWidth(false));
+                    expanded = IconToggle(expanded, Icon.Options, T("mods.options"), chip, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
 
                 if (expanded != (next == i))
@@ -685,7 +685,7 @@ namespace UnityModManagerNet
                 if (!forbidDisableMods)
                     GUILayout.Space(toggleSwitch.fixedWidth + toggleSwitch.margin.right);
                 GUILayout.BeginVertical(panel);
-                if (mod.CanReload && IconButton(Icon.Reload, T("Reload"), button, GUILayout.ExpandWidth(false)))
+                if (mod.CanReload && IconButton(Icon.Reload, T("mods.reload"), button, GUILayout.ExpandWidth(false)))
                 {
                     mod.Reload();
                 }
@@ -704,7 +704,7 @@ namespace UnityModManagerNet
                 }
                 else if (!mod.CanReload)
                 {
-                    GUILayout.Label(T("Turn the mod on to see its options."), muted);
+                    GUILayout.Label(T("mods.turn_on_for_options"), muted);
                 }
                 GUILayout.EndVertical();
                 GUILayout.EndHorizontal();
@@ -722,11 +722,11 @@ namespace UnityModManagerNet
                 GUILayout.Label(mod.Name, mod.Problem == null ? modName : modNameOff, GUILayout.ExpandWidth(false));
                 GUILayout.Label(mod.Version, inlineMuted, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
-                var about = mod.Author == null ? T(mod.Detail) : string.Format(T("{0} by {1}"), T(mod.Detail), mod.Author);
-                GUILayout.Label(mod.Problem == null ? about : $"<color={Html(cDanger)}>{string.Format(T(mod.Problem), mod.ProblemArg)}</color>", detail);
+                var about = mod.Author == null ? T(mod.Detail) : T("mods.by", "what", T(mod.Detail), "author", mod.Author);
+                GUILayout.Label(mod.Problem == null ? about : $"<color={Html(cDanger)}>{T(mod.Problem, "name", mod.ProblemArg)}</color>", detail);
                 GUILayout.EndVertical();
                 if (mod.Problem != null)
-                    IconLabel(Icon.Error, T("Failed to load"), inlineDanger, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Error, T("mods.failed"), inlineDanger, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
             }
 
@@ -735,18 +735,18 @@ namespace UnityModManagerNet
             {
                 var danger = Html(cDanger);
                 if (mod.ManagerVersion > GetVersion())
-                    return $"<color={danger}>{string.Format(T("Needs mod manager {0}"), mod.Info.ManagerVersion)}</color>";
+                    return $"<color={danger}>{T("mods.needs_manager", "version", mod.Info.ManagerVersion)}</color>";
                 if (gameVersion != VER_0 && mod.GameVersion > gameVersion)
-                    return $"<color={danger}>{string.Format(T("Needs game version {0}"), mod.Info.GameVersion)}</color>";
+                    return $"<color={danger}>{T("mods.needs_game", "version", mod.Info.GameVersion)}</color>";
 
                 mJoinList.Clear();
                 foreach (var item in mod.Requirements)
                 {
                     var found = FindMod(item.Key);
-                    var problem = found == null ? "missing" : !found.Active ? "inactive" : item.Value != null && item.Value > found.Version ? "outdated" : null;
+                    var problem = found == null ? "requires.missing" : !found.Active ? "requires.inactive" : item.Value != null && item.Value > found.Version ? "requires.outdated" : null;
                     mJoinList.Add(problem == null ? item.Key : $"<color={danger}>{item.Key} ({T(problem)})</color>");
                 }
-                var requires = mJoinList.Count > 0 ? string.Format(T("Requires {0}"), string.Join(", ", mJoinList.ToArray())) : null;
+                var requires = mJoinList.Count > 0 ? T("mods.requires", "mods", string.Join(", ", mJoinList.ToArray())) : null;
                 if (string.IsNullOrEmpty(mod.CustomRequirements))
                     return requires;
                 return requires == null ? mod.CustomRequirements : mod.CustomRequirements + "    " + requires;
@@ -756,8 +756,8 @@ namespace UnityModManagerNet
             {
                 mScrollPosition[tabId] = GUILayout.BeginScrollView(mScrollPosition[tabId]);
 
-                GUILayout.Label(T("General"), section);
-                Setting(T("Language"));
+                GUILayout.Label(T("settings.general"), section);
+                Setting(T("language"));
                 if (DropdownButton(LanguageName(Array.IndexOf(languageCodes, Params.Language)), button, GUILayout.ExpandWidth(false)))
                     mLanguageListOpen = !mLanguageListOpen;
                 if (Event.current.type == EventType.Repaint)
@@ -767,41 +767,41 @@ namespace UnityModManagerNet
                 }
                 GUILayout.EndHorizontal();
 
-                Setting(T("Hotkey"));
-                DrawKeybindingSmart(Params.Hotkey, T("UMM Hotkey"), null, GUILayout.ExpandWidth(false));
+                Setting(T("settings.hotkey"));
+                DrawKeybindingSmart(Params.Hotkey, T("settings.umm_hotkey"), null, GUILayout.ExpandWidth(false));
                 if (Params.Hotkey.keyCode == KeyCode.None)
-                    GUILayout.Label(T("None means Ctrl + F10"), valueLabel);
-                else if (IconButton(Icon.Close, T("Clear"), button, GUILayout.ExpandWidth(false)))
+                    GUILayout.Label(T("settings.hotkey_none"), valueLabel);
+                else if (IconButton(Icon.Close, T("clear"), button, GUILayout.ExpandWidth(false)))
                     Params.Hotkey.Change(KeyCode.None);
                 GUILayout.EndHorizontal();
 
-                Setting(T("Check for mod updates"));
-                ToggleGroup(Params.CheckUpdates, Array.ConvertAll(mCheckUpdateStrings, T), i => { Params.CheckUpdates = i; }, GUI.skin.button, GUILayout.ExpandWidth(false));
+                Setting(T("settings.check_updates"));
+                ToggleGroup(Params.CheckUpdates, Array.ConvertAll(mCheckUpdateStrings, s => T(s)), i => { Params.CheckUpdates = i; }, GUI.skin.button, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
 
                 if (Installer.Available)
                 {
-                    Setting(T("Install updates automatically"));
+                    Setting(T("settings.auto_update"));
                     Params.AutoUpdate = GUILayout.Toggle(Params.AutoUpdate, "", toggleSwitch);
-                    GUILayout.Label(T("When checking; they take effect at the next start"), valueLabel);
+                    GUILayout.Label(T("settings.auto_update_hint"), valueLabel);
                     GUILayout.EndHorizontal();
                 }
 
-                Setting(T("Open on startup"));
-                ToggleGroup(Params.ShowOnStart, Array.ConvertAll(mShowOnStartStrings, T), i => { Params.ShowOnStart = i; }, GUI.skin.button, GUILayout.ExpandWidth(false));
+                Setting(T("settings.open_on_startup"));
+                ToggleGroup(Params.ShowOnStart, Array.ConvertAll(mShowOnStartStrings, s => T(s)), i => { Params.ShowOnStart = i; }, GUI.skin.button, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
 
-                GUILayout.Label(T("Window"), section);
-                Setting(T("Width"));
+                GUILayout.Label(T("settings.window"), section);
+                Setting(T("settings.width"));
                 mExpectedWindowSize.x = Slider(mExpectedWindowSize.x, Mathf.Min(Screen.width, 960), Screen.width);
                 GUILayout.Label(mExpectedWindowSize.x.ToString("f0") + " px", valueLabel);
                 GUILayout.EndHorizontal();
-                Setting(T("Height"));
+                Setting(T("settings.height"));
                 mExpectedWindowSize.y = Slider(mExpectedWindowSize.y, Mathf.Min(Screen.height, 720), Screen.height);
                 GUILayout.Label(mExpectedWindowSize.y.ToString("f0") + " px", valueLabel);
                 GUILayout.EndHorizontal();
                 Setting("");
-                if (IconButton(Icon.Apply, T("Apply size"), button, GUILayout.ExpandWidth(false)))
+                if (IconButton(Icon.Apply, T("settings.apply_size"), button, GUILayout.ExpandWidth(false)))
                 {
                     mWindowSize.x = (int)mExpectedWindowSize.x;
                     mWindowSize.y = (int)mExpectedWindowSize.y;
@@ -811,19 +811,19 @@ namespace UnityModManagerNet
                 }
                 GUILayout.EndHorizontal();
 
-                GUILayout.Label(T("Appearance"), section);
-                Setting(T("Font"));
+                GUILayout.Label(T("settings.appearance"), section);
+                Setting(T("settings.font"));
                 if (GUILayout.Button(string.IsNullOrEmpty(Params.UIFont) ? T(BuiltInFont) : Params.UIFont, button, GUILayout.ExpandWidth(false)))
                 {
                     ShowFontPicker();
                 }
                 GUILayout.EndHorizontal();
-                Setting(T("Scale"));
+                Setting(T("settings.scale"));
                 mExpectedUIScale = Slider(mExpectedUIScale, 0.5f, 5f);
                 GUILayout.Label(mExpectedUIScale.ToString("f2"), valueLabel);
                 GUILayout.EndHorizontal();
                 Setting("");
-                if (IconButton(Icon.Apply, T("Apply scale"), button, GUILayout.ExpandWidth(false)) && mUIScale != mExpectedUIScale)
+                if (IconButton(Icon.Apply, T("settings.apply_scale"), button, GUILayout.ExpandWidth(false)) && mUIScale != mExpectedUIScale)
                 {
                     mUIScaleChanged = true;
                     mUIScale = mExpectedUIScale;
@@ -831,12 +831,12 @@ namespace UnityModManagerNet
                 }
                 GUILayout.EndHorizontal();
 
-                GUILayout.Label(T("Mod hotkeys"), section);
+                GUILayout.Label(T("settings.mod_hotkeys"), section);
                 var mods = modEntries;
                 for (int i = 0, c = mods.Count; i < c; i++)
                 {
                     Setting(string.IsNullOrEmpty(mods[i].Info.DisplayName) ? mods[i].Info.Id : mods[i].Info.DisplayName);
-                    DrawKeybindingSmart(mods[i].Hotkey, T("Hotkey"), null, GUILayout.ExpandWidth(false));
+                    DrawKeybindingSmart(mods[i].Hotkey, T("settings.hotkey"), null, GUILayout.ExpandWidth(false));
                     GUILayout.EndHorizontal();
                 }
 
@@ -909,7 +909,7 @@ namespace UnityModManagerNet
                         if (GUILayout.Toggle(current, font, option) != current)
                             SetFont(font, picker);
                     }
-                }, T("Font"), 0x4E554D46);
+                }, T("settings.font"), 0x4E554D46);
             }
 
             private void SetFont(string font, Window_GUI picker)
@@ -919,9 +919,9 @@ namespace UnityModManagerNet
                 picker.Close();
             }
 
-            private static string[] mCheckUpdateStrings = { "Never", "Once a day", "Every launch" };
+            private static string[] mCheckUpdateStrings = { "updates.never", "updates.daily", "updates.every_launch" };
             
-            private static string[] mShowOnStartStrings = { "No", "Yes" };
+            private static string[] mShowOnStartStrings = { "no", "yes" };
 
             [Obsolete]
             private static string[] mHotkeyNames = { "CTRL+F10", "ScrollLock", "Num *", "~" };

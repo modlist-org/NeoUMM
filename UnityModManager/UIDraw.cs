@@ -498,7 +498,7 @@ namespace UnityModManagerNet
             }
 
             // KeyBinding.ToString stays English for mods; an unset key reads "None" in the window's language.
-            static string KeyName(KeyBinding key) => key.keyCode == KeyCode.None && key.modifiers == 0 ? T("None") : key.ToString();
+            static string KeyName(KeyBinding key) => key.keyCode == KeyCode.None && key.modifiers == 0 ? T("key.none") : key.ToString();
 
             /// <summary>
             /// [0.27.5]
@@ -579,14 +579,14 @@ namespace UnityModManagerNet
                                 newKey.modifiers = 0;
                             }
                         }
-                        GUILayout.Label(changing ? T("Press key...") : KeyName(newKey), GUI.skin.box, GUILayout.ExpandWidth(true));
+                        GUILayout.Label(changing ? T("key.press") : KeyName(newKey), GUI.skin.box, GUILayout.ExpandWidth(true));
                         GUILayout.BeginHorizontal();
-                        if (IconButton(Icon.Key, T("Assign"), button))
+                        if (IconButton(Icon.Key, T("key.assign"), button))
                         {
                             newKey.Change(KeyCode.None, 0);
                             changing = true;
                         }
-                        if (IconButton(Icon.Save, T("Save"), button))
+                        if (IconButton(Icon.Save, T("save"), button))
                         {
                             if (key.keyCode != newKey.keyCode || key.modifiers != newKey.modifiers)
                             {
@@ -595,7 +595,7 @@ namespace UnityModManagerNet
                             }
                             window.Close();
                         }
-                        if (IconButton(Icon.Close, T("Close"), button))
+                        if (IconButton(Icon.Close, T("close"), button))
                         {
                             window.Close();
                         }

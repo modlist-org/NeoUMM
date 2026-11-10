@@ -89,7 +89,7 @@ namespace BepInEx.Bootstrap
                     var message = $"Could not load [{info}] because it is incompatible with: {string.Join(", ", incompatible)}";
                     DependencyErrors.Add(message);
                     Logger.LogError(message);
-                    Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "Incompatible with {0}", string.Join(", ", incompatible) }));
+                    Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.incompatible", string.Join(", ", incompatible) }));
                 }
 
                 var emptyDependencies = new string[0];
@@ -122,7 +122,7 @@ namespace BepInEx.Bootstrap
                         var message = $"Skipping [{info}] because it has a dependency that was not loaded. See previous errors for details.";
                         DependencyErrors.Add(message);
                         Logger.LogWarning(message);
-                        Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "A dependency did not load", null }));
+                        Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.dependency", null }));
                         continue;
                     }
                     if (missing.Count != 0)
@@ -132,7 +132,7 @@ namespace BepInEx.Bootstrap
                         DependencyErrors.Add(message);
                         Logger.LogError(message);
                         var shortNames = missing.Select(s => IsEmptyVersion(s.MinimumVersion) ? s.DependencyGUID : $"{s.DependencyGUID} v{s.MinimumVersion}+");
-                        Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "Missing {0}", string.Join(", ", shortNames.ToArray()) }));
+                        Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.missing", string.Join(", ", shortNames.ToArray()) }));
                         invalidPlugins.Add(guid);
                         continue;
                     }

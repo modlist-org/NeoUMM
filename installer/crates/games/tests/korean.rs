@@ -19,7 +19,7 @@ fn the_migration_explains_itself_in_korean() {
         fs::create_dir_all(r.join(rel).parent().unwrap()).unwrap();
         fs::write(r.join(rel), body).unwrap();
     }
-    neoumm_core::i18n::set_korean(true);
+    neoumm_core::i18n::set_language("ko");
     let g = ADOFAI.open(r.to_path_buf()).unwrap();
     let plan = ADOFAI.migrate(&g, &ADOFAI.scan_existing(&g));
     let whys: Vec<&str> = plan

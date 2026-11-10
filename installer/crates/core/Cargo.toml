@@ -14,6 +14,10 @@ ureq.workspace = true
 dirs.workspace = true
 anyhow.workspace = true
 reflink-copy.workspace = true
+rune-i18n.workspace = true
+
+[build-dependencies]
+rune-i18n = { workspace = true, features = ["codegen"] }
 
 [target.'cfg(not(windows))'.dependencies]
 sysinfo.workspace = true

@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use neoumm_core::game::{GameInstall, GameModule, Step};
 use neoumm_core::ops::Outcome;
 use neoumm_core::provider::{Pick, ProviderConfig};
-use neoumm_core::i18n::t;
+use neoumm_core::t;
 use neoumm_core::{journal, layout, modules, ops, pending, provider, settings, state};
 use std::path::PathBuf;
 
@@ -374,7 +374,7 @@ pub fn run() -> Result<()> {
             for x in mods {
                 let managed = st.slug_of_key(&x.key);
                 let version = managed.map(|i| i.version.clone()).unwrap_or(x.version.clone());
-                let src = managed.map(|i| format!(" [{}{}]", i.provider, if i.unverified { t(", 검증되지 않은 출처", ", unverified source") } else { "" })).unwrap_or_default();
+                let src = managed.map(|i| format!(" [{}{}]", i.provider, if i.unverified { format!(", {}", t!("source.unverified")) } else { String::new() })).unwrap_or_default();
                 println!("{} {:<11} {} {}{}  ({})", if x.enabled { "on " } else { "off" }, x.kind.label(), x.name, version, src, x.key);
             }
         }
@@ -424,7 +424,7 @@ pub fn run() -> Result<()> {
                 return print_json(&all);
             }
             for r in all {
-                let flags = [(!r.verified).then_some(t("검증되지 않은 출처", "unverified source")), (!r.compatible(&gv)).then_some("not for this game version")].into_iter().flatten().collect::<Vec<_>>().join(", ");
+                let flags = [(!r.verified).then_some(t!("source.unverified")), (!r.compatible(&gv)).then_some("not for this game version")].into_iter().flatten().collect::<Vec<_>>().join(", ");
                 println!("{:<28} {:<14} {:<10} {}{}", r.slug, r.version, r.provider, r.name, if flags.is_empty() { String::new() } else { format!("  ({flags})") });
             }
         }
@@ -439,7 +439,7 @@ pub fn run() -> Result<()> {
             }
             let p = provider_for(&s, m.id(), pid.as_deref(), slug)?;
             if !p.verified {
-                println!("{} {}", p.name, t("은(는) 검증되지 않은 출처입니다: 파일 해시는 기록되지만 아무도 검토하지 않았습니다.", "is an unverified source: the file is hash-recorded but nobody reviewed it."));
+                println!("{}", t!("cli.unverified_warning", name = p.name));
             }
             let pick = match branch {
                 Some(b) => Pick::Named(b.clone()),
@@ -663,7 +663,7 @@ pub fn run() -> Result<()> {
                 ProvidersCmd::List => {
                     for p in modules::providers(&s, gid) {
                         let from = if p.module.is_empty() { "added by you".to_string() } else { format!("module {}", p.module) };
-                        println!("{} {:<14} {:<8} {} ({from}{})", if p.enabled { "on " } else { "off" }, p.id, p.format, p.url, if p.verified { "" } else { t(", 검증되지 않은 출처", ", unverified source") });
+                        println!("{} {:<14} {:<8} {} ({from}{})", if p.enabled { "on " } else { "off" }, p.id, p.format, p.url, if p.verified { String::new() } else { format!(", {}", t!("source.unverified")) });
                     }
                     println!("formats: {}", modules::formats(gid).join(", "));
                 }
@@ -679,7 +679,7 @@ pub fn run() -> Result<()> {
                     }
                     s.providers.push(ProviderConfig { id: id.clone(), name: name.clone().unwrap_or(id.clone()), format: format.clone(), url: url.clone(), verified: false, enabled: true, api: None, module: String::new() });
                     settings::save(&s)?;
-                    println!("added {id} ({})", t("검증되지 않은 출처로 표시", "marked as an unverified source"));
+                    println!("added {id} ({})", t!("cli.marked_unverified"));
                 }
                 ProvidersCmd::Enable { id } => {
                     s.disabled_providers.retain(|x| x != id);

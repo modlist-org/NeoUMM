@@ -12,7 +12,7 @@ Extract the release into the game folder (next to the game executable). Mods go 
 
 HarmonyX IL manipulators (`[HarmonyILManipulator]`, MonoMod's `ILContext`) work too. They run after the transpilers and see only the original method's code, not the prefixes and postfixes.
 
-The window is in English or Korean, following the system language; Settings > Language changes it.
+The window and the installer are in English, Korean or Simplified Chinese, following the system language; Settings > Language changes it. Their text is the JSON in `lang/`: `locales.json` names the languages, and `lang/game/` (the window) and `lang/installer/` hold one flat file of key to message per language, English being the source. A new language is a line in `locales.json` and its two files.
 
 An optional `UnityModManager/Config.xml` can still override `ModsDirectory`, `StartingPoint`, `UIStartingPoint`, `SessionStartPoint`, `SessionStopPoint` and `GameVersionPoint`.
 

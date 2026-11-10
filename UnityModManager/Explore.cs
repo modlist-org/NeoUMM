@@ -251,16 +251,16 @@ namespace UnityModManagerNet
                 GUILayout.BeginHorizontal();
                 if (waiting.Length == 0)
                 {
-                    IconLabel(Icon.Update, string.Format(T(mUpdates.Length == 1 ? "1 update is installed the next time the game starts" : "{0} updates are installed the next time the game starts"), mUpdates.Length), inlineAccent, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Update, Tn("updates.queued", mUpdates.Length), inlineAccent, GUILayout.ExpandWidth(false));
                 }
                 else
                 {
                     var names = string.Join(", ", Array.ConvertAll(waiting, u => $"{u.name} {u.to}"));
-                    IconLabel(Icon.Update, string.Format(T("Updates: {0}"), names), inlineAccent, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Update, T("updates.list", "mods", names), inlineAccent, GUILayout.ExpandWidth(false));
                     GUILayout.FlexibleSpace();
                     if (mUpdatesBusy)
-                        GUILayout.Label(T("Working…"), inlineMuted, GUILayout.ExpandWidth(false));
-                    else if (IconButton(Icon.Install, T("Update all"), chip, GUILayout.ExpandWidth(false)))
+                        GUILayout.Label(T("working"), inlineMuted, GUILayout.ExpandWidth(false));
+                    else if (IconButton(Icon.Install, T("update_all"), chip, GUILayout.ExpandWidth(false)))
                         CheckInstallerUpdates(true);
                 }
                 GUILayout.EndHorizontal();
@@ -272,7 +272,7 @@ namespace UnityModManagerNet
                 GUILayout.Space(Scale(14));
                 if (!Installer.Available)
                 {
-                    GUILayout.Label(T("Open the NeoUMM installer once to find and install mods from here."), muted);
+                    GUILayout.Label(T("explore.need_installer"), muted);
                     return;
                 }
                 if (mExplore == null && !mExploreBusy)
@@ -289,12 +289,12 @@ namespace UnityModManagerNet
                 var fieldRect = GUILayoutUtility.GetLastRect();
                 DrawIcon(Icon.Search, fieldRect.x + field.padding.left, fieldRect.center.y, search, cText3);
                 if (mExploreQuery.Length == 0 && e.type == EventType.Repaint && GUI.GetNameOfFocusedControl() != "umm explore")
-                    GUI.Label(fieldRect, T("Find mods"), WithIcon(placeholder));
-                if (IconButton(Icon.Search, T("Search"), chip, GUILayout.ExpandWidth(false)) || enter)
+                    GUI.Label(fieldRect, T("explore.find"), WithIcon(placeholder));
+                if (IconButton(Icon.Search, T("explore.search"), chip, GUILayout.ExpandWidth(false)) || enter)
                     Explore(1);
                 GUILayout.FlexibleSpace();
                 if (mExploreBusy)
-                    GUILayout.Label(T("Loading…"), inlineMuted, GUILayout.ExpandWidth(false));
+                    GUILayout.Label(T("loading"), inlineMuted, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
                 GUILayout.Space(Scale(6));
 
@@ -309,7 +309,7 @@ namespace UnityModManagerNet
                     DrawFound(mods[i]);
                 }
                 if (mods.Length == 0 && !mExploreBusy && mExploreError == null)
-                    GUILayout.Label(T("Nothing found."), muted);
+                    GUILayout.Label(T("explore.nothing"), muted);
                 GUILayout.EndScrollView();
 
                 if (mExplorePage > 1 || mExploreMore)
@@ -317,12 +317,12 @@ namespace UnityModManagerNet
                     GUILayout.BeginHorizontal();
                     GUILayout.FlexibleSpace();
                     GUI.enabled = mExplorePage > 1 && !mExploreBusy;
-                    if (IconButton(Icon.Previous, T("Previous"), chip, GUILayout.ExpandWidth(false)))
+                    if (IconButton(Icon.Previous, T("previous"), chip, GUILayout.ExpandWidth(false)))
                         Explore(mExplorePage - 1);
                     GUI.enabled = true;
                     GUILayout.Label(mExplorePages > 0 ? $"{mExplorePage} / {mExplorePages}" : mExplorePage.ToString(), inlineMuted, GUILayout.ExpandWidth(false));
                     GUI.enabled = mExploreMore && !mExploreBusy;
-                    if (IconButton(Icon.Next, T("Next"), chip, GUILayout.ExpandWidth(false)))
+                    if (IconButton(Icon.Next, T("next"), chip, GUILayout.ExpandWidth(false)))
                         Explore(mExplorePage + 1);
                     GUI.enabled = true;
                     GUILayout.FlexibleSpace();
@@ -340,9 +340,9 @@ namespace UnityModManagerNet
                 GUILayout.Label(mod.version, inlineMuted, GUILayout.ExpandWidth(false));
                 GUILayout.Label(mod.provider, inlineMuted, GUILayout.ExpandWidth(false));
                 if (!mod.verified)
-                    IconLabel(Icon.Warning, T("Unverified source"), inlineWarn, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Warning, T("source.unverified"), inlineWarn, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
-                var about = string.IsNullOrEmpty(mod.author) ? mod.summary : string.Format(T("{0} by {1}"), mod.summary, mod.author);
+                var about = string.IsNullOrEmpty(mod.author) ? mod.summary : T("mods.by", "what", mod.summary, "author", mod.author);
                 if (!string.IsNullOrEmpty(about))
                     GUILayout.Label(about, detail);
                 GUILayout.EndVertical();
@@ -365,17 +365,17 @@ namespace UnityModManagerNet
                 var isDefault = !branches || mod.branches.Exists(b => b.name == mod.branch && b.@default);
                 var current = installed != null && branch == mod.branch && (installed == mod.version || !isDefault);
                 if (working)
-                    GUILayout.Label(T("Working…"), inlineMuted, GUILayout.ExpandWidth(false));
+                    GUILayout.Label(T("working"), inlineMuted, GUILayout.ExpandWidth(false));
                 else if (asked == "" || mod.queued)
-                    IconLabel(Icon.Update, T("Installed at the next start"), inlineAccent, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Update, T("explore.next_start"), inlineAccent, GUILayout.ExpandWidth(false));
                 else if (!string.IsNullOrEmpty(asked))
-                    IconLabel(Icon.Error, T("Failed, see Logs"), inlineDanger, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Error, T("explore.failed"), inlineDanger, GUILayout.ExpandWidth(false));
                 else if (current)
-                    IconLabel(Icon.Apply, T("Installed"), inlineMuted, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Apply, T("installed"), inlineMuted, GUILayout.ExpandWidth(false));
                 else if (!mod.compatible)
-                    IconLabel(Icon.Warning, T("Not for this game version"), inlineWarn, GUILayout.ExpandWidth(false));
+                    IconLabel(Icon.Warning, T("explore.wrong_version"), inlineWarn, GUILayout.ExpandWidth(false));
                 if (!working && asked != "" && !mod.queued && mod.compatible && !current
-                    && IconButton(Icon.Install, T(installed == null ? "Install" : branch != mod.branch ? "Switch branch" : "Update"), chip, GUILayout.ExpandWidth(false)))
+                    && IconButton(Icon.Install, T(installed == null ? "install" : branch != mod.branch ? "branch.switch" : "update"), chip, GUILayout.ExpandWidth(false)))
                     Install(mod);
                 GUILayout.EndHorizontal();
             }
