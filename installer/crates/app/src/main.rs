@@ -8,7 +8,6 @@ mod icons;
 #[cfg(windows)]
 mod win;
 
-use neoumm_adofai::Adofai;
 use neoumm_core::game::{ExistingSetup, GameInstall, GameModule, LoadReport, MigrationPlan, Step};
 use neoumm_core::journal::{Transaction, TxStatus};
 use neoumm_core::layout::{FoundMod, ModKind};
@@ -187,15 +186,15 @@ impl App {
         *self.watch.lock().unwrap() = Some(g.clone());
         self.job(t("게임 폴더 읽는 중", "Reading the game folder"), move || {
             let _ = journal::recover(&g.root);
-            let setup = Adofai.scan_existing(&g);
-            let plan = Adofai.migrate(&g, &setup);
+            let setup = module_of(&g).scan_existing(&g);
+            let plan = module_of(&g).migrate(&g, &setup);
             if setup.loaders.iter().any(|l| l.kind == "neoumm") {
                 let _ = neoumm_core::game::install_helper(&g.root);
             }
             Msg::Scanned(Box::new(Scan {
                 mods: layout::scan(&g.root),
                 st: state::load(&g.root).unwrap_or_default(),
-                report: Adofai.load_report(&g),
+                report: module_of(&g).load_report(&g),
                 history: journal::history(&g.root),
                 pending: pending::load(&g.root).ops.len(),
                 running: g.running(),
@@ -233,8 +232,13 @@ impl App {
         self.change(label, move |g| ops::install(g, &p, &slug, &branch).map(|v| v.into_iter().map(|(n, o)| format!("{n}: {}", outcome(o))).collect::<Vec<_>>().join(", ")));
     }
 
+    /// The id of the game in use (before one is picked, the first known game's).
+    fn game_id(&self) -> String {
+        self.scan.as_ref().map_or_else(|| neoumm_cli::games()[0].id().to_string(), |x| x.game.module.clone())
+    }
+
     fn providers(&self) -> Vec<ProviderConfig> {
-        modules::providers(&self.settings, Adofai.id())
+        modules::providers(&self.settings, &self.game_id())
     }
 
     /// The first page of the picked providers' mods.
@@ -246,12 +250,12 @@ impl App {
     fn go_page(&mut self, page: u64) {
         let pick = self.provider_tab;
         let ps: Vec<ProviderConfig> = self.providers().into_iter().filter(|p| p.enabled).enumerate().filter(|(i, _)| pick == 0 || pick == i + 1).map(|(_, p)| p).collect();
-        let q = self.explore.text.clone();
+        let (q, gid) = (self.explore.text.clone(), self.game_id());
         self.remote_page = page;
         self.job(t("모드 목록 받는 중", "Fetching mods"), move || {
             let (mut all, mut errs, mut more, mut pages) = (Vec::new(), Vec::new(), false, Some(0));
             for p in &ps {
-                match provider::list_page(p, Adofai.id(), &q, page) {
+                match provider::list_page(p, &gid, &q, page) {
                     Ok(v) => {
                         all.extend(v.mods);
                         more |= v.more;
@@ -281,6 +285,11 @@ impl App {
             self.notice = Some((format!("{e:#}"), true));
         }
     }
+}
+
+/// The game module of an install: everything specific to one game goes through it.
+fn module_of(g: &GameInstall) -> &'static dyn GameModule {
+    neoumm_cli::module(&g.module)
 }
 
 fn outcome(o: Outcome) -> String {
@@ -315,8 +324,8 @@ fn setup(s: &mut App, waker: Waker) {
     });
     // The modlist.org app's settings, once: the game folder and the language.
     if let Some(m) = settings::import_flutter() {
-        if let Some(p) = m.game_path {
-            s.settings.games.entry(Adofai.id().into()).or_insert(p);
+        if let Some(g) = m.game_path.and_then(|p| neoumm_cli::open(p.into()).ok()) {
+            s.settings.games.entry(g.module).or_insert(g.root.display().to_string());
         }
         if s.settings.locale.is_empty()
             && let Some(l) = m.locale
@@ -324,11 +333,11 @@ fn setup(s: &mut App, waker: Waker) {
             i18n::set_korean(l.starts_with("ko"));
         }
     }
-    match s.settings.games.get(Adofai.id()).and_then(|p| Adofai.open(p.into()).ok()) {
+    match neoumm_cli::saved(&s.settings).and_then(Result::ok) {
         Some(g) => s.rescan(g),
         None => s.wizard = Some(Wizard::Detect),
     }
-    s.job(t("게임 찾는 중", "Looking for the game"), || Msg::Detected(Adofai.detect()));
+    s.job(t("게임 찾는 중", "Looking for the game"), || Msg::Detected(neoumm_cli::detect()));
 }
 
 fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
@@ -344,7 +353,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
                 if closed && s.scan.as_ref().is_some_and(|x| x.pending > 0) {
                     s.change(t("대기 중인 변경 반영", "Applying queued changes"), |g| {
-                        ops::apply_pending(g, &|| Adofai.bootstrap(g), false).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
+                        ops::apply_pending(g, &|| module_of(g).bootstrap(g), false).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
                     });
                 }
                 continue;
@@ -352,7 +361,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
             Msg::Detected(v) => {
                 s.busy.pop();
                 if !v.is_empty() {
-                    let games: Vec<String> = vec![Adofai.id().to_string()];
+                    let games: Vec<String> = v.iter().map(|g| g.module.clone()).collect();
                     let st = s.settings.clone();
                     // TUF and other modules for this game come down once it is found.
                     s.job(t("모듈 확인 중", "Checking modules"), move || {
@@ -376,7 +385,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 // Which installed mods have branches to choose from (the providers' lists, cached).
                 if !x.st.mods.is_empty() {
                     let (g, ps) = (x.game.clone(), s.providers());
-                    s.job(t("브랜치 확인 중", "Checking branches"), move || Msg::Branches(ops::branches(&g, &ps, Adofai.id()).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
+                    s.job(t("브랜치 확인 중", "Checking branches"), move || Msg::Branches(ops::branches(&g, &ps, &g.module).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
                 }
                 s.scan = Some(*x);
                 if unprofiled && !s.running {
@@ -388,7 +397,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 if queued && !s.running && !s.pending_tried {
                     s.pending_tried = true;
                     s.change(t("대기 중인 변경 반영", "Applying queued changes"), |g| {
-                        ops::apply_pending(g, &|| Adofai.bootstrap(g), false).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
+                        ops::apply_pending(g, &|| module_of(g).bootstrap(g), false).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
                     });
                 }
             }
@@ -619,7 +628,7 @@ fn check_updates(s: &mut App) {
     let (Some(g), ps) = (s.game(), s.providers()) else { return };
     s.job(t("업데이트 확인 중", "Checking updates"), move || {
         Msg::Updates(
-            ops::updates(&g, &ps, Adofai.id())
+            ops::updates(&g, &ps, &g.module)
                 .into_iter()
                 .map(|(i, to)| (i.slug, i.version, to))
                 .collect(),
@@ -641,7 +650,7 @@ fn footer(s: &App, k: &Kit) -> El {
             .child(Button::new(t("업데이트 확인", "Check updates")).icon(&icons::UPDATE).on_press(check_updates).build(k))
             .child(
                 Button::new(t("바닐라로 실행", "Play vanilla")).icon(&icons::PLAY)
-                    .on_press(|s: &mut App| s.change(t("실행", "Launch"), |g| Adofai.launch(g, true).map(|()| t("모드 없이 실행했습니다", "Started without mods").into())))
+                    .on_press(|s: &mut App| s.change(t("실행", "Launch"), |g| module_of(g).launch(g, true).map(|()| t("모드 없이 실행했습니다", "Started without mods").into())))
                     .build(k),
             )
             .child(
@@ -651,9 +660,9 @@ fn footer(s: &App, k: &Kit) -> El {
                     .on_press(|s: &mut App| {
                         s.change(t("실행", "Launch"), |g| {
                             if !pending::load(&g.root).ops.is_empty() {
-                                ops::apply_pending(g, &|| Adofai.bootstrap(g), false)?;
+                                ops::apply_pending(g, &|| module_of(g).bootstrap(g), false)?;
                             }
-                            Adofai.launch(g, false).map(|()| t("게임을 실행했습니다", "Game started").into())
+                            module_of(g).launch(g, false).map(|()| t("게임을 실행했습니다", "Game started").into())
                         })
                     })
                     .build(k),
@@ -786,7 +795,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
             card(k, "pending").child(label(k, format!("{} {}", x.pending, t("개 변경이 게임이 꺼지기를 기다립니다", "change(s) wait for the game to close")))),
         );
     }
-    let boot = Adofai.bootstrap(&x.game);
+    let boot = module_of(&x.game).bootstrap(&x.game);
     if x.game.store == "steam" && !boot.launch_option_ok(x.setup.launch_option.as_deref()) {
         let opt = boot.launch_option.clone().unwrap_or_default();
         out = out.child(
@@ -1068,7 +1077,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
     let mut out = col().key("settings").w_full().gap(12.0);
     // Game
     if let Some(x) = &s.scan {
-        let boot = Adofai.bootstrap(&x.game);
+        let boot = module_of(&x.game).bootstrap(&x.game);
         let mut c = card(k, "game")
             .child(heading(k, t("게임", "Game")))
             .child(label(k, x.game.root.display().to_string()))
@@ -1081,7 +1090,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
             row()
                 .gap(8.0)
                 .child(Button::new(t("NeoUMM 다시 설치", "Reinstall NeoUMM")).control_size(ControlSize::Small).on_press(|s: &mut App| {
-                    s.change(t("NeoUMM 설치", "Installing NeoUMM"), |g| neoumm_core::game::update_runtime(g, &Adofai.bootstrap(g)).map(outcome));
+                    s.change(t("NeoUMM 설치", "Installing NeoUMM"), |g| neoumm_core::game::update_runtime(g, &module_of(g).bootstrap(g)).map(outcome));
                 }).build(k))
                 .child(Button::new(t("다른 폴더 선택", "Choose another folder")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k)),
         );
@@ -1114,7 +1123,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
         }
         pc = pc.child(r);
     }
-    let formats = modules::formats(Adofai.id());
+    let formats = modules::formats(&s.game_id());
     pc = pc.child(muted(k, t("같은 형식을 쓰는 사이트는 형식과 주소만으로 추가됩니다.", "A site using a known format is added with its format and address."))).child(
         row()
             .w_full()
@@ -1124,7 +1133,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
             .child(SegmentedControl::new(&formats, Some(s.prov_format.min(formats.len().saturating_sub(1)))).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| s.prov_format = i).build(k))
             .child(TextInput::new(&s.prov_url).placeholder("https://").on_edit(|s: &mut App| &mut s.prov_url).width(Some(220.0)).build(k))
             .child(Button::new(t("추가", "Add")).control_size(ControlSize::Small).on_press(|s: &mut App| {
-                let formats = modules::formats(Adofai.id());
+                let formats = modules::formats(&s.game_id());
                 let (name, url) = (s.prov_id.text.trim().to_string(), s.prov_url.text.trim().to_string());
                 let id: String = name.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
                 if id.is_empty() || !url.starts_with("https://") || s.providers().iter().any(|p| p.id == id) {
@@ -1188,7 +1197,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
         out = out.child(hc);
         // Logs
         let mut lc = card(k, "logs").child(heading(k, t("로그", "Logs")));
-        for p in Adofai.log_paths(&x.game) {
+        for p in module_of(&x.game).log_paths(&x.game) {
             let path = p.clone();
             lc = lc.child(row().w_full().gap(10.0).center_y().child(muted(k, p.display().to_string())).child(spacer()).child(Button::new(t("열기", "Open")).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini).disabled(!p.exists()).on_press(move |_: &mut App| open_path(&path)).build(k)));
         }
@@ -1248,7 +1257,7 @@ fn wizard_detect(s: &App, k: &Kit) -> El {
             .gap(8.0)
             .center_y()
             .child(TextInput::new(&s.path).placeholder(t("게임 폴더 경로", "Game folder path")).on_edit(|s: &mut App| &mut s.path).width(Some(420.0)).build(k))
-            .child(Button::new(t("열기", "Open")).on_press(|s: &mut App| match Adofai.open(s.path.text.trim().into()) {
+            .child(Button::new(t("열기", "Open")).on_press(|s: &mut App| match neoumm_cli::open(s.path.text.trim().into()) {
                 Ok(g) => pick_game(s, g),
                 Err(e) => s.notice = Some((format!("{e:#}"), true)),
             }).build(k)),
@@ -1257,7 +1266,7 @@ fn wizard_detect(s: &App, k: &Kit) -> El {
 }
 
 fn pick_game(s: &mut App, g: GameInstall) {
-    s.settings.games.insert(Adofai.id().into(), g.root.display().to_string());
+    s.settings.games.insert(g.module.clone(), g.root.display().to_string());
     s.save_settings();
     s.wizard = Some(Wizard::Preview);
     s.consent = false;
@@ -1286,7 +1295,7 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
         };
         changes = changes.child(col().gap(2.0).child(label(k, what)).child(muted(k, why.clone())));
     }
-    changes = changes.child(label(k, format!("{} NeoUMM {} ({} {})", t("설치", "Install"), p.runtime_version, Adofai.bootstrap(&x.game).files.len(), t("개 파일", "files"))));
+    changes = changes.child(label(k, format!("{} NeoUMM {} ({} {})", t("설치", "Install"), p.runtime_version, module_of(&x.game).bootstrap(&x.game).files.len(), t("개 파일", "files"))));
     out = out.child(changes);
     if !p.kept.is_empty() {
         out = out.child(card(k, "kept").child(heading(k, t("그대로 두는 것 (설정 포함)", "Left as they are (settings included)"))).child(text(p.kept.join(", ")).font(k.ty.small).color(k.c.text_muted).wrap()));
@@ -1305,7 +1314,7 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
             .child(Button::new(t("NeoUMM으로 이전", "Move to NeoUMM")).variant(ButtonVariant::Contrast).disabled(!s.consent || p.blocked.is_some() || s.running).on_press(|s: &mut App| {
                 let Some(x) = &s.scan else { return };
                 let (g, plan) = (x.game.clone(), x.plan.clone());
-                s.job(t("이전 중", "Migrating"), move || Msg::Migrated(neoumm_core::game::apply_migration(&g, &plan, &Adofai.bootstrap(&g)).map(|t| t.id).map_err(|e| format!("{e:#}"))));
+                s.job(t("이전 중", "Migrating"), move || Msg::Migrated(neoumm_core::game::apply_migration(&g, &plan, &module_of(&g).bootstrap(&g)).map(|t| t.id).map_err(|e| format!("{e:#}"))));
             }).build(k))
             .child(if s.running { muted(k, t("게임을 먼저 종료하세요", "Close the game first")) } else { el() }),
     )
@@ -1314,7 +1323,7 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
 fn wizard_done(s: &App, k: &Kit) -> El {
     let mut out = col().w_full().gap(10.0).child(row().gap(8.0).center_y().child(tag(k, t("완료", "Done"), "success")).child(label(k, t("NeoUMM으로 이전했습니다.", "Moved to NeoUMM."))));
     if let Some(x) = &s.scan {
-        let boot = Adofai.bootstrap(&x.game);
+        let boot = module_of(&x.game).bootstrap(&x.game);
         if let Some(opt) = &boot.launch_option {
             out = out.child(
                 card(k, "launch")

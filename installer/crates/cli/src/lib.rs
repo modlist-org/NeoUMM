@@ -13,7 +13,7 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(name = "neoumm", version, about = "NeoUMM installer and mod manager")]
 struct Cli {
-    /// The game folder (default: the saved one, else the first one found in Steam).
+    /// The game folder (default: the saved one, else the first game found in Steam).
     #[arg(long, global = true)]
     game: Option<PathBuf>,
     /// Print JSON instead of text, where a command has data.
@@ -139,16 +139,53 @@ enum ProvidersCmd {
     Remove { id: String },
 }
 
-fn module() -> neoumm_adofai::Adofai {
-    neoumm_adofai::Adofai
+static GAMES: [&dyn GameModule; 1] = [&neoumm_adofai::Adofai];
+
+/// The games this installer knows. Supporting another is a crate with a [`GameModule`] and its entry here; the
+/// command line and the app reach every game through this list.
+pub fn games() -> &'static [&'static dyn GameModule] {
+    &GAMES
+}
+
+/// The module of a game install ([`GameInstall::module`]).
+pub fn module(id: &str) -> &'static dyn GameModule {
+    // Every install comes from a module of this list.
+    games().iter().copied().find(|m| m.id() == id).unwrap_or(GAMES[0])
+}
+
+/// Every install of every known game.
+pub fn detect() -> Vec<GameInstall> {
+    games().iter().flat_map(|m| m.detect()).collect()
+}
+
+/// A game folder picked by hand: whichever game it is.
+pub fn open(root: PathBuf) -> Result<GameInstall> {
+    let mut err = anyhow!("no game modules");
+    for m in games() {
+        match m.open(root.clone()) {
+            Ok(g) => return Ok(g),
+            Err(e) => err = e,
+        }
+    }
+    Err(err)
+}
+
+/// The game folder saved in the settings, opened (the first, should more than one game have one).
+pub fn saved(s: &settings::Settings) -> Option<Result<GameInstall>> {
+    games().iter().find_map(|m| s.games.get(m.id()).map(|p| m.open(PathBuf::from(p))))
+}
+
+/// The game a command without a game folder is about: `--game`'s, else the saved one's, else the first known.
+fn pick(cli: &Cli, s: &settings::Settings) -> &'static dyn GameModule {
+    let of_folder = cli.game.as_ref().and_then(|p| open(p.clone()).ok()).map(|g| module(&g.module));
+    of_folder.or_else(|| games().iter().copied().find(|m| s.games.contains_key(m.id()))).unwrap_or(GAMES[0])
 }
 
 fn game(cli: &Cli, s: &settings::Settings) -> Result<GameInstall> {
-    let m = module();
-    let g = match (&cli.game, s.games.get(m.id())) {
-        (Some(p), _) => m.open(p.clone())?,
-        (None, Some(p)) => m.open(PathBuf::from(p))?,
-        (None, None) => m.detect().into_iter().next().ok_or_else(|| anyhow!("no game found; pass --game <folder>"))?,
+    let g = match (&cli.game, saved(s)) {
+        (Some(p), _) => open(p.clone())?,
+        (None, Some(g)) => g?,
+        (None, None) => detect().into_iter().next().ok_or_else(|| anyhow!("no game found; pass --game <folder>"))?,
     };
     // A transaction a crash left open is rolled back before anything else.
     for id in journal::recover(&g.root)? {
@@ -222,28 +259,35 @@ struct Found {
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     let mut s = settings::load();
-    let m = module();
+    let m = pick(&cli, &s);
     match &cli.cmd {
         Cmd::Detect => {
-            let found = m.detect();
+            let found = detect();
             if cli.json {
                 return print_json(&found);
             }
             if found.is_empty() {
-                println!("no {} install found in Steam", m.name());
+                println!("no game found in Steam (known: {})", games().iter().map(|m| m.name()).collect::<Vec<_>>().join(", "));
             }
             for g in &found {
                 println!("{} {} ({:?}, {:?}, {}{})", g.name, g.version, g.platform, g.runtime, g.store, g.branch.as_deref().map(|b| format!(", branch {b}")).unwrap_or_default());
                 println!("  {}", g.root.display());
             }
             if !found.is_empty() {
-                match modules::sync(&s, &[m.id().to_string()]) {
+                match modules::sync(&s, &found.iter().map(|g| g.module.clone()).collect::<Vec<_>>()) {
                     Ok(v) => v.iter().for_each(|x| println!("module installed: {} {} (for {})", x.name, x.version, x.games.join(", "))),
                     Err(e) => eprintln!("modules: {e:#}"),
                 }
             }
-            if let (Some(g), None) = (found.first(), s.games.get(m.id())) {
-                s.games.insert(m.id().into(), g.root.display().to_string());
+            // The first install of each game, where none is saved.
+            let mut new = false;
+            for g in &found {
+                if !s.games.contains_key(&g.module) {
+                    s.games.insert(g.module.clone(), g.root.display().to_string());
+                    new = true;
+                }
+            }
+            if new {
                 settings::save(&s)?;
             }
         }
@@ -564,8 +608,8 @@ pub fn run() -> Result<()> {
                 println!("from {}", x.source);
                 if let Some(p) = &x.game_path {
                     println!("game folder: {p}");
-                    if m.open(PathBuf::from(p)).is_ok() {
-                        s.games.entry(m.id().into()).or_insert(p.clone());
+                    if let Ok(g) = open(PathBuf::from(p)) {
+                        s.games.entry(g.module).or_insert(p.clone());
                     }
                 }
                 if let Some(u) = x.api_base_url.as_deref().filter(|u| *u != "https://modlist.org") {
@@ -592,7 +636,7 @@ pub fn run() -> Result<()> {
             ModulesCmd::Available => {
                 let url = modules::index_url(&s);
                 let idx = modules::fetch_index(&url)?;
-                let games: Vec<String> = m.detect().iter().map(|g| g.module.clone()).collect();
+                let games: Vec<String> = detect().iter().map(|g| g.module.clone()).collect();
                 let wanted = modules::wanted(&idx, &games);
                 for e in &idx.modules {
                     let w = wanted.iter().any(|x| x.id == e.id);
@@ -600,7 +644,7 @@ pub fn run() -> Result<()> {
                 }
             }
             ModulesCmd::Sync => {
-                let games: Vec<String> = m.detect().iter().map(|g| g.module.clone()).chain(s.games.keys().cloned()).collect();
+                let games: Vec<String> = detect().iter().map(|g| g.module.clone()).chain(s.games.keys().cloned()).collect();
                 let got = modules::sync(&s, &games)?;
                 if got.is_empty() {
                     println!("modules are up to date");

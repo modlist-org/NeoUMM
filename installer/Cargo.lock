@@ -1857,7 +1857,6 @@ name = "neoumm-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "neoumm-adofai",
  "neoumm-cli",
  "neoumm-core",
  "neoumm-payload",

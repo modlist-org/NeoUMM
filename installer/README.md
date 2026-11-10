@@ -5,7 +5,7 @@ Installs NeoUMM into a game and manages its mods; it replaces the modlist.org ap
 - `crates/core`: the game-neutral core. Everything that changes a game folder lives here: the journal, migration, installs, providers and modules.
 - `crates/adofai`: the A Dance of Fire and Ice module: finding the game, the loader files it needs, and the migration rules.
 - `crates/payload`: the NeoUMM runtime (`../dist`), embedded at build time. Build NeoUMM first with `dotnet build UnityModManager/UnityModManager.csproj -c Release`.
-- `crates/cli`: `neoumm`, the command line.
+- `crates/cli`: `neoumm`, the command line. It also holds the list of game modules (`games()`); the app and the command line reach every game through it.
 - `crates/app`: `neoumm-installer`, the window (rune).
 
 ### Build
