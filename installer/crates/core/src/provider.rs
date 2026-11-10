@@ -301,10 +301,13 @@ fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value) -> RemoteMod {
     {
         game_versions.push(g.to_string());
     }
-    // Everyone behind the mod at once: its organization, then the author and the collaborators.
+    // Everyone behind the mod at once: its organization or, without one, its author, then the collaborators.
+    // (modlist.org drops `authorId` from an organization's mod.)
     let person = |u: &Value| u["globalName"].as_str().or(u["username"].as_str()).map(str::to_string);
     let mut authors: Vec<String> = m["organization"]["name"].as_str().map(str::to_string).into_iter().collect();
-    authors.extend(person(&m["authorId"]));
+    if authors.is_empty() {
+        authors.extend(person(&m["authorId"]));
+    }
     authors.extend(m["collaboratorIds"].as_array().into_iter().flatten().filter_map(person));
     authors.dedup();
     RemoteMod {
