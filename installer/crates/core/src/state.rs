@@ -81,11 +81,35 @@ pub struct Installed {
     /// From a provider that isn't verified ("검증되지 않은 출처" / "Unverified source").
     #[serde(default)]
     pub unverified: bool,
+    /// The branch it follows, by name; empty for the provider's default branch.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub branch: String,
+    /// Follows the branch the provider marks as beta: what records had before branches were named.
     #[serde(default)]
     pub beta: bool,
 }
 
 impl Installed {
+    /// The branch its updates come from.
+    pub fn pick(&self) -> crate::provider::Pick {
+        use crate::provider::Pick;
+        match (self.branch.is_empty(), self.beta) {
+            (false, _) => Pick::Named(self.branch.clone()),
+            (true, true) => Pick::Beta,
+            (true, false) => Pick::Default,
+        }
+    }
+
+    /// Which of the branches the provider lists it is on.
+    pub fn branch_of<'a>(&self, branches: &'a [crate::provider::Branch]) -> Option<&'a crate::provider::Branch> {
+        match self.pick() {
+            crate::provider::Pick::Named(n) => branches.iter().find(|b| b.name.eq_ignore_ascii_case(&n)),
+            crate::provider::Pick::Beta => branches.iter().find(|b| b.beta),
+            crate::provider::Pick::Default => None,
+        }
+        .or_else(|| branches.iter().find(|b| b.default))
+    }
+
     /// The mods (layout keys) this install provides.
     pub fn keys(&self) -> Vec<String> {
         let mut k: Vec<String> = self.files.iter().filter_map(|f| crate::layout::key_of(f)).collect();

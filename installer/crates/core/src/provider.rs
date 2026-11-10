@@ -105,7 +105,8 @@ pub struct RemoteMod {
     pub game_versions: Vec<String>,
     pub page_url: String,
     pub verified: bool,
-    pub beta_version: Option<String>,
+    /// The branches it has, in the provider's order; empty on a provider without branches.
+    pub branches: Vec<Branch>,
     /// TUF: the last game version the mod works on.
     pub deprecated_after: Option<String>,
     /// Set by a mapped format: the file to download.
@@ -123,11 +124,35 @@ impl RemoteMod {
     }
 }
 
+/// A named line of versions of one mod (`main`, `beta`, `indev`). Branches number their versions their own way, so
+/// versions of two branches are never ordered against each other.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Branch {
+    pub name: String,
+    /// Its newest version. Empty in a list response: modlist.org only gives it with the mod itself.
+    pub version: String,
+    pub default: bool,
+    /// The one the provider marks as its beta.
+    pub beta: bool,
+}
+
+/// Which branch to install.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Pick {
+    /// The provider's default branch, whichever that is now.
+    #[default]
+    Default,
+    /// The branch the provider marks as beta, else the default: the old beta switch.
+    Beta,
+    /// By name (or the provider's id for it).
+    Named(String),
+}
+
 pub struct Want<'a> {
     /// `windows`, `linux` or `macos`.
     pub os: &'a str,
     pub game_version: &'a str,
-    pub beta: bool,
+    pub branch: &'a Pick,
 }
 
 #[derive(Debug, Clone)]
@@ -136,6 +161,9 @@ pub struct Download {
     pub version: String,
     pub sha256: Option<String>,
     pub deps: Vec<String>,
+    /// The branch it is from, by name; empty for the default one.
+    pub branch: String,
+    /// From the beta the provider marks, on a provider that doesn't name its branches.
     pub beta: bool,
 }
 
@@ -234,7 +262,7 @@ pub fn list_page(cfg: &ProviderConfig, game: &str, query: &str, page: u64) -> Re
                 url.push_str(&format!("&search={}", urlenc(q)));
             }
             let v = get_json(&url)?;
-            let mods = v["mods"].as_array().into_iter().flatten().map(|m| modlist_mod(cfg, m, &m["latestVersion"], None)).collect();
+            let mods = v["mods"].as_array().into_iter().flatten().map(|m| modlist_mod(cfg, m, &m["latestVersion"])).collect();
             let pages = v["pagination"]["totalPages"].as_u64();
             return Ok(Page { mods, more: page < pages.unwrap_or(1), pages });
         }
@@ -261,7 +289,9 @@ pub fn list(cfg: &ProviderConfig, game: &str, query: &str) -> Result<Vec<RemoteM
     Ok(out)
 }
 
-fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value, beta: Option<&Value>) -> RemoteMod {
+fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value) -> RemoteMod {
+    let mut branches: Vec<&Value> = m["branches"].as_array().into_iter().flatten().collect();
+    branches.sort_by_key(|b| b["position"].as_u64().unwrap_or(u64::MAX));
     let files = latest["files"].as_array().cloned().unwrap_or_default();
     let mut loaders: Vec<String> = files.iter().filter_map(|f| f["loader"].as_str().map(str::to_string)).collect();
     loaders.dedup();
@@ -290,7 +320,11 @@ fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value, beta: Option<&Va
         game_versions,
         page_url: format!("{}/mods/{}", base(cfg), s(m, "slug")),
         verified: cfg.verified,
-        beta_version: beta.map(|b| s(b, "version")).filter(|v| !v.is_empty()),
+        branches: branches
+            .into_iter()
+            .map(|b| Branch { name: s(b, "name"), version: s(&b["latestVersion"], "version"), default: b["isDefault"] == true, beta: b["isBeta"] == true })
+            .filter(|b| !b.name.is_empty())
+            .collect(),
         deprecated_after: None,
         download_url: String::new(),
         sha256: None,
@@ -362,7 +396,7 @@ fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> R
             game_versions: Vec::new(),
             page_url: text(m, &f.page_url).unwrap_or_default(),
             verified: cfg.verified,
-            beta_version: None,
+            branches: Vec::new(),
             deprecated_after: text(m, &f.deprecated_after),
             download_url: text(m, &Some(f.download_url.clone())).unwrap_or_default(),
             sha256: text(m, &f.sha256),
@@ -380,37 +414,58 @@ fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> R
 pub fn resolve(cfg: &ProviderConfig, slug: &str, want: &Want) -> Result<(RemoteMod, Download)> {
     match &cfg.api {
         _ if cfg.format == MODLIST => {
-            let v = get_json(&format!("{}/api/mods/{slug}", base(cfg)))?;
-            let beta = want.beta && v["latestBetaVersion"].is_object();
-            let ver = if beta { &v["latestBetaVersion"] } else { &v["latestVersion"] };
-            if !ver.is_object() {
-                bail!("{slug}: no approved version on {}", cfg.name);
-            }
-            let m = modlist_mod(cfg, &v["mod"], ver, v["latestBetaVersion"].as_object().map(|_| &v["latestBetaVersion"]));
-            let files = ver["files"].as_array().cloned().unwrap_or_default();
-            let mut url = format!("{}/api/mods/{slug}/download?version={}", base(cfg), urlenc(&m.version));
-            if beta {
-                url.push_str("&beta=true");
-            }
-            if !files.is_empty() {
-                let i = pick_file(&files, want).ok_or_else(|| {
-                    anyhow!("{slug} {} has no file for {} / game {}", m.version, want.os, want.game_version)
-                })?;
-                url.push_str(&format!("&file={i}"));
-            }
-            let d = Download { url, version: m.version.clone(), sha256: ver["sha256"].as_str().map(str::to_string), deps: m.deps.clone(), beta };
-            Ok((m, d))
+            modlist_download(cfg, slug, &get_json(&format!("{}/api/mods/{slug}", base(cfg)))?, want)
         }
         Some(api) => {
             let m = mapped_list(cfg, api)?.into_iter().find(|m| m.slug.eq_ignore_ascii_case(slug)).ok_or_else(|| anyhow!("{slug} is not on {}", cfg.name))?;
             if m.download_url.is_empty() {
                 bail!("{slug} has no download on {}", cfg.name);
             }
-            let d = Download { url: m.download_url.clone(), version: m.version.clone(), sha256: m.sha256.clone(), deps: m.deps.clone(), beta: false };
+            let d = Download { url: m.download_url.clone(), version: m.version.clone(), sha256: m.sha256.clone(), deps: m.deps.clone(), branch: String::new(), beta: false };
             Ok((m, d))
         }
         None => bail!("{}: format {} needs a module that isn't installed", cfg.name, cfg.format),
     }
+}
+
+/// [`resolve`] for modlist.org, from the mod's own response (`/api/mods/<slug>`).
+fn modlist_download(cfg: &ProviderConfig, slug: &str, v: &Value, want: &Want) -> Result<(RemoteMod, Download)> {
+    let all = v["mod"]["branches"].as_array().map(Vec::as_slice).unwrap_or_default();
+    // The version to install, its branch when it isn't just the default, and whether it is the marked beta.
+    let (ver, branch, beta) = match want.branch {
+        Pick::Named(n) => {
+            let b = all.iter().find(|b| b["name"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(n)) || b["_id"].as_str() == Some(n)).ok_or_else(|| {
+                anyhow!("{slug} has no branch {n} on {} (it has: {})", cfg.name, all.iter().filter_map(|b| b["name"].as_str()).collect::<Vec<_>>().join(", "))
+            })?;
+            (&b["latestVersion"], Some(b), false)
+        }
+        Pick::Beta if v["latestBetaVersion"].is_object() => {
+            let id = &v["latestBetaVersion"]["branchId"];
+            (&v["latestBetaVersion"], all.iter().find(|b| id.is_string() && b["_id"] == *id), true)
+        }
+        _ => (&v["latestVersion"], None, false),
+    };
+    if !ver.is_object() {
+        bail!("{slug}: no approved version on {}{}", cfg.name, branch.map(|b| format!(" in branch {}", s(b, "name"))).unwrap_or_default());
+    }
+    let m = modlist_mod(cfg, &v["mod"], ver);
+    let files = ver["files"].as_array().cloned().unwrap_or_default();
+    // `version` alone picks the file; `branch` (name or id) keeps it to that branch, should two share a number.
+    let mut url = format!("{}/api/mods/{slug}/download?version={}", base(cfg), urlenc(&m.version));
+    if beta {
+        url.push_str("&beta=true");
+    } else if let Some(id) = branch.and_then(|b| b["_id"].as_str()) {
+        url.push_str(&format!("&branch={}", urlenc(id)));
+    }
+    if !files.is_empty() {
+        let i = pick_file(&files, want).ok_or_else(|| {
+            anyhow!("{slug} {} has no file for {} / game {}", m.version, want.os, want.game_version)
+        })?;
+        url.push_str(&format!("&file={i}"));
+    }
+    let name = branch.filter(|b| b["isDefault"] != true).map(|b| s(b, "name")).unwrap_or_default();
+    let d = Download { url, version: m.version.clone(), sha256: ver["sha256"].as_str().map(str::to_string), deps: m.deps.clone(), beta: beta && name.is_empty(), branch: name };
+    Ok((m, d))
 }
 
 /// Which file of a modlist.org version suits this game: right OS, right game version, then the loader NeoUMM runs
@@ -446,7 +501,7 @@ mod tests {
 
     #[test]
     fn picks_the_file_for_this_game() {
-        let want = Want { os: "linux", game_version: "3.4.0", beta: false };
+        let want = Want { os: "linux", game_version: "3.4.0", branch: &Pick::Default };
         let files = [
             json!({"index": 0, "loader": "melonloader"}),
             json!({"index": 1, "loader": "umm"}),
@@ -461,6 +516,33 @@ mod tests {
         let files = [json!({"index": 0, "gameVersion": "2.9.5-2.9.8"}), json!({"index": 1, "gameVersion": "3.1.0-3.4.0"})];
         assert_eq!(pick_file(&files, &want), Some(1));
         assert_eq!(pick_file(&[json!({"index": 0, "gameVersion": "2.8.1"})], &want), None);
+    }
+
+    #[test]
+    fn a_branch_is_picked_by_name_and_recorded_unless_it_is_the_default() {
+        let cfg = ProviderConfig { id: "modlist".into(), name: "modlist.org".into(), format: MODLIST.into(), url: "https://x".into(), verified: true, enabled: true, api: None, module: String::new() };
+        let ver = |v: &str, b: &str| json!({"version": v, "branchId": b, "files": [{"index": 0}]});
+        // Three branches, none marked beta, the default not first: modlist.org's `sapphire`.
+        let v = json!({
+            "mod": {"slug": "s", "name": "S", "branches": [
+                {"_id": "b", "name": "beta", "position": 1, "isDefault": false, "isBeta": false, "latestVersion": ver("2.0-b", "b")},
+                {"_id": "m", "name": "main", "position": 0, "isDefault": false, "isBeta": false, "latestVersion": null},
+                {"_id": "a", "name": "alpha", "position": 2, "isDefault": true, "isBeta": false, "latestVersion": ver("0.9-a", "a")},
+            ]},
+            "latestVersion": ver("0.9-a", "a"),
+        });
+        let get = |pick: Pick| modlist_download(&cfg, "s", &v, &Want { os: "linux", game_version: "1", branch: &pick });
+        let (m, d) = get(Pick::Named("BETA".into())).unwrap();
+        assert_eq!(m.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["main", "beta", "alpha"]);
+        assert_eq!((d.version.as_str(), d.branch.as_str(), d.beta), ("2.0-b", "beta", false));
+        assert_eq!(d.url, "https://x/api/mods/s/download?version=2.0-b&branch=b&file=0");
+        // The default by name, and the old beta switch where nothing is marked beta: both just follow the default.
+        for pick in [Pick::Default, Pick::Named("alpha".into()), Pick::Beta] {
+            let (_, d) = get(pick).unwrap();
+            assert_eq!((d.version.as_str(), d.branch.as_str(), d.beta), ("0.9-a", "", false));
+        }
+        assert!(get(Pick::Named("main".into())).unwrap_err().to_string().contains("no approved version"));
+        assert!(get(Pick::Named("nope".into())).unwrap_err().to_string().contains("it has: beta, main, alpha"));
     }
 
     #[test]

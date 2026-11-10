@@ -131,10 +131,18 @@ namespace UnityModManagerNet
         public partial class UI
         {
             // The installer's answers, read by TinyJson: the names are its JSON keys.
+            class FoundBranch
+            {
+                public string name;
+                public bool @default;
+            }
+
             class FoundMod
             {
-                public string provider, slug, name, version, summary, author, installed;
+                // branch: the one the installed mod follows, or the one an install takes when none is picked.
+                public string provider, slug, name, version, summary, author, installed, branch;
                 public bool verified, compatible, queued;
+                public List<FoundBranch> branches;
             }
 
             class FoundPage
@@ -164,6 +172,8 @@ namespace UnityModManagerNet
             bool mExploreMore, mExploreBusy;
             // Installs asked for in this run: slug to null (working), "" (queued) or the error.
             readonly Dictionary<string, string> mInstalls = new Dictionary<string, string>();
+            // The branch picked for a mod in this run: slug to its name.
+            readonly Dictionary<string, string> mBranches = new Dictionary<string, string>();
 
             // Updates the installer knows of (mods it installed), and whether a check or an install of them runs.
             FoundUpdate[] mUpdates = new FoundUpdate[0];
@@ -198,10 +208,12 @@ namespace UnityModManagerNet
                 });
             }
 
+            // From the branch picked for it, which it follows from then on; unpicked, the installer chooses.
             void Install(FoundMod mod)
             {
                 mInstalls[mod.slug] = null;
-                Installer.Ask("install " + Installer.Word(mod.slug) + " --provider " + Installer.Word(mod.provider), (ok, text) =>
+                var branch = mBranches.TryGetValue(mod.slug, out var picked) ? " --branch " + Installer.Word(picked) : "";
+                Installer.Ask("install " + Installer.Word(mod.slug) + " --provider " + Installer.Word(mod.provider) + branch, (ok, text) =>
                 {
                     mInstalls[mod.slug] = ok ? "" : text;
                     if (!ok)
@@ -339,18 +351,31 @@ namespace UnityModManagerNet
                 var installed = string.IsNullOrEmpty(mod.installed) ? null : mod.installed;
                 mInstalls.TryGetValue(mod.slug, out var asked);
                 var working = mInstalls.ContainsKey(mod.slug) && asked == null;
+
+                // The branches of a mod that has more than one, the picked one lit.
+                if (!mBranches.TryGetValue(mod.slug, out var branch))
+                    branch = mod.branch;
+                var branches = mod.branches != null && mod.branches.Count > 1;
+                if (branches && !working && asked != "" && !mod.queued)
+                    foreach (var b in mod.branches)
+                        if (GUILayout.Toggle(b.name == branch, b.name, chip, GUILayout.ExpandWidth(false)) && b.name != branch)
+                            mBranches[mod.slug] = branch = b.name;
+                // The version shown is the default branch's, and branches number their own way: on another branch the mod
+                // counts as installed, and its updates come from the update check.
+                var isDefault = !branches || mod.branches.Exists(b => b.name == mod.branch && b.@default);
+                var current = installed != null && branch == mod.branch && (installed == mod.version || !isDefault);
                 if (working)
                     GUILayout.Label(T("Working…"), inlineMuted, GUILayout.ExpandWidth(false));
                 else if (asked == "" || mod.queued)
                     IconLabel(Icon.Update, T("Installed at the next start"), inlineAccent, GUILayout.ExpandWidth(false));
                 else if (!string.IsNullOrEmpty(asked))
                     IconLabel(Icon.Error, T("Failed, see Logs"), inlineDanger, GUILayout.ExpandWidth(false));
-                else if (installed == mod.version)
+                else if (current)
                     IconLabel(Icon.Apply, T("Installed"), inlineMuted, GUILayout.ExpandWidth(false));
                 else if (!mod.compatible)
                     IconLabel(Icon.Warning, T("Not for this game version"), inlineWarn, GUILayout.ExpandWidth(false));
-                if (!working && asked != "" && !mod.queued && mod.compatible && installed != mod.version
-                    && IconButton(Icon.Install, T(installed != null ? "Update" : "Install"), chip, GUILayout.ExpandWidth(false)))
+                if (!working && asked != "" && !mod.queued && mod.compatible && !current
+                    && IconButton(Icon.Install, T(installed == null ? "Install" : branch != mod.branch ? "Switch branch" : "Update"), chip, GUILayout.ExpandWidth(false)))
                     Install(mod);
                 GUILayout.EndHorizontal();
             }

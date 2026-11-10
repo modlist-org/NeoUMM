@@ -6,7 +6,7 @@ use crate::game::GameInstall;
 use crate::journal::Tx;
 use crate::layout::{self, DISABLED};
 use crate::pending::{self, Op};
-use crate::provider::{self, ProviderConfig, RemoteMod, Want};
+use crate::provider::{self, Branch, Pick, ProviderConfig, Want};
 use crate::snapshot;
 use crate::state::{self, Installed, Profile, State};
 use anyhow::{Context, Result, anyhow, bail};
@@ -44,8 +44,8 @@ fn transact(root: &Path, kind: &str, what: &str, f: impl FnOnce(&mut Tx, &mut St
 }
 
 /// Downloads a mod, checks it, and unpacks it into `NeoUMM/staging/<id>`. Nothing in the game folder changes yet.
-pub fn stage(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool) -> Result<(Installed, String, Vec<String>)> {
-    let want = Want { os: g.platform.provider_os(), game_version: &g.version, beta };
+pub fn stage(g: &GameInstall, cfg: &ProviderConfig, slug: &str, branch: &Pick) -> Result<(Installed, String, Vec<String>)> {
+    let want = Want { os: g.platform.provider_os(), game_version: &g.version, branch };
     let (m, d) = provider::resolve(cfg, slug, &want)?;
     let (bytes, final_url) = provider::fetch(&d.url)?;
     let sha256 = crate::hash::sha256_bytes(&bytes);
@@ -68,6 +68,7 @@ pub fn stage(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool) -> R
         files: ex.files.into_iter().map(|(f, _)| f).collect(),
         installed: fsx::now_iso(),
         unverified: !cfg.verified,
+        branch: d.branch,
         beta: d.beta,
     };
     Ok((record, id, d.deps))
@@ -144,6 +145,7 @@ pub fn stage_file(g: &GameInstall, path: &Path) -> Result<(Installed, String)> {
         files: ex.files.into_iter().map(|(f, _)| f).collect(),
         installed: fsx::now_iso(),
         unverified: false,
+        branch: String::new(),
         beta: false,
     };
     Ok((record, staged))
@@ -160,22 +162,23 @@ fn data_prefix(g: &GameInstall) -> String {
         .unwrap_or_else(|| g.name.clone())
 }
 
-/// Installs (or updates) a mod and, first, the dependencies it lists that aren't installed.
-pub fn install(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool) -> Result<Vec<(String, Outcome)>> {
+/// Installs (or updates) a mod from a branch and, first, the dependencies it lists that aren't installed. The mod
+/// follows that branch from then on, so this is also how an installed mod changes branch.
+pub fn install(g: &GameInstall, cfg: &ProviderConfig, slug: &str, branch: &Pick) -> Result<Vec<(String, Outcome)>> {
     let mut done = Vec::new();
-    install_rec(g, cfg, slug, beta, &mut Vec::new(), &mut done)?;
+    install_rec(g, cfg, slug, branch, &mut Vec::new(), &mut done)?;
     Ok(done)
 }
 
-fn install_rec(g: &GameInstall, cfg: &ProviderConfig, slug: &str, beta: bool, seen: &mut Vec<String>, done: &mut Vec<(String, Outcome)>) -> Result<()> {
+fn install_rec(g: &GameInstall, cfg: &ProviderConfig, slug: &str, branch: &Pick, seen: &mut Vec<String>, done: &mut Vec<(String, Outcome)>) -> Result<()> {
     if seen.iter().any(|s| s.eq_ignore_ascii_case(slug)) {
         return Ok(());
     }
     seen.push(slug.to_string());
-    let (record, staged, deps) = stage(g, cfg, slug, beta)?;
+    let (record, staged, deps) = stage(g, cfg, slug, branch)?;
     for dep in deps {
         if state::load(&g.root)?.find(&dep).is_none() {
-            install_rec(g, cfg, &dep, false, seen, done).with_context(|| format!("dependency {dep} of {slug}"))?;
+            install_rec(g, cfg, &dep, &Pick::Default, seen, done).with_context(|| format!("dependency {dep} of {slug}"))?;
         }
     }
     let name = format!("{} {}", record.name, record.version);
@@ -427,8 +430,8 @@ pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapP
     Ok(ops.len())
 }
 
-/// Installed mods with a newer version on their provider.
-pub fn updates(g: &GameInstall, providers: &[ProviderConfig], game_id: &str) -> Vec<(Installed, RemoteMod)> {
+/// Installed mods with an update on their provider, and the version it brings.
+pub fn updates(g: &GameInstall, providers: &[ProviderConfig], game_id: &str) -> Vec<(Installed, String)> {
     let st = state::load(&g.root).unwrap_or_default();
     let mut out = Vec::new();
     for p in providers.iter().filter(|p| p.enabled) {
@@ -438,21 +441,32 @@ pub fn updates(g: &GameInstall, providers: &[ProviderConfig], game_id: &str) -> 
         }
         let Ok(remote) = provider::list(p, game_id, "") else { continue };
         for m in mine {
-            if let Some(r) = remote.iter().find(|r| r.slug.eq_ignore_ascii_case(&m.slug)) {
-                if !m.beta {
-                    if crate::version::is_newer(&r.version, &m.version) {
-                        out.push((m.clone(), r.clone()));
-                    }
-                    continue;
+            let Some(r) = remote.iter().find(|r| r.slug.eq_ignore_ascii_case(&m.slug)) else { continue };
+            let to = match m.pick() {
+                Pick::Default => crate::version::is_newer(&r.version, &m.version).then(|| r.version.clone()),
+                // A branch numbers its versions its own way (0.3.4-INDEV beside 0.4.1-BETA), so they can't be ordered
+                // against the default's: an update is whatever the branch gives now that isn't installed.
+                pick => {
+                    let want = Want { os: g.platform.provider_os(), game_version: &g.version, branch: &pick };
+                    provider::resolve(p, &m.slug, &want).ok().map(|(_, d)| d.version).filter(|v| !v.eq_ignore_ascii_case(&m.version))
                 }
-                // A beta channel numbers its versions its own way (0.3.4-INDEV beside 0.4.1-BETA), so they can't be
-                // ordered against the release: an update is whatever the channel gives now that isn't installed.
-                let want = Want { os: g.platform.provider_os(), game_version: &g.version, beta: true };
-                if let Ok((_, d)) = provider::resolve(p, &m.slug, &want)
-                    && !d.version.eq_ignore_ascii_case(&m.version)
-                {
-                    out.push((m.clone(), RemoteMod { beta_version: Some(d.version), ..r.clone() }));
-                }
+            };
+            out.extend(to.map(|v| (m.clone(), v)));
+        }
+    }
+    out
+}
+
+/// The installed mods that have branches to choose from: the mod, the branch it is on, and all of them.
+pub fn branches(g: &GameInstall, providers: &[ProviderConfig], game_id: &str) -> Vec<(Installed, String, Vec<Branch>)> {
+    let st = state::load(&g.root).unwrap_or_default();
+    let mut out = Vec::new();
+    for p in providers.iter().filter(|p| p.enabled && st.mods.iter().any(|m| m.provider == p.id)) {
+        let Ok(remote) = provider::list(p, game_id, "") else { continue };
+        for m in st.mods.iter().filter(|m| m.provider == p.id) {
+            if let Some(r) = remote.iter().find(|r| r.slug.eq_ignore_ascii_case(&m.slug) && r.branches.len() > 1) {
+                let on = m.branch_of(&r.branches).map(|b| b.name.clone()).unwrap_or_default();
+                out.push((m.clone(), on, r.branches.clone()));
             }
         }
     }
@@ -505,6 +519,7 @@ pub fn adopt_flutter(tx: &mut Tx) -> Result<()> {
             files,
             installed: m["installedAt"].as_str().unwrap_or_default().into(),
             unverified: false,
+            branch: String::new(),
             beta: m["isBeta"].as_bool().unwrap_or(false),
         });
     }
@@ -545,7 +560,8 @@ mod tests {
             files: files.iter().map(|(f, _)| f.to_string()).collect(),
             installed: String::new(),
             unverified: false,
-            beta: false,
+            branch: String::new(),
+        beta: false,
         }
     }
 

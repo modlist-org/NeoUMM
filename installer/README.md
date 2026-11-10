@@ -54,7 +54,8 @@ When the index can't be reached (offline, or before it is published), the copy b
 neoumm detect                      # find the game; get its modules
 neoumm migrate                     # preview; `--yes` does it
 neoumm search [query] [--provider tuf]
-neoumm install <slug> [--beta]     # dependencies first
+neoumm install <slug> [--branch <name>]  # dependencies first; follows that branch
+neoumm branch [<slug> [<name>]]    # an installed mod's branches; with a name, switch to it
 neoumm list | enable <mod> | disable <mod> | uninstall <mod>
 neoumm update [--all]
 neoumm profile save|use|list|delete <name>

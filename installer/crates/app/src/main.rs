@@ -14,7 +14,7 @@ use neoumm_core::journal::{Transaction, TxStatus};
 use neoumm_core::layout::{FoundMod, ModKind};
 use neoumm_core::modules::{IndexEntry, Module};
 use neoumm_core::ops::Outcome;
-use neoumm_core::provider::{ProviderConfig, RemoteMod};
+use neoumm_core::provider::{Branch, Pick, ProviderConfig, RemoteMod};
 use neoumm_core::settings::Settings;
 use neoumm_core::{journal, layout, modules, ops, pending, provider, settings, state};
 use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker, col, el, row, text};
@@ -50,6 +50,8 @@ enum Msg {
     /// A page of mods, errors, whether a next page exists, and how many pages there are (when known).
     Remote(Vec<RemoteMod>, Vec<String>, bool, Option<u64>),
     Updates(Vec<(String, String, String)>),
+    /// Installed mods with branches: slug, the branch it is on, all of them.
+    Branches(Vec<(String, String, Vec<Branch>)>),
     Modules(Vec<Module>, Vec<IndexEntry>),
     Running(bool),
     Done(Result<String, String>),
@@ -92,6 +94,9 @@ struct App {
     remote_pages: Option<u64>,
     provider_tab: usize,
     updates: Vec<(String, String, String)>,
+    branches: Vec<(String, String, Vec<Branch>)>,
+    /// Explore: the branch picked for a mod (provider/slug) before installing it.
+    explore_branch: std::collections::HashMap<String, String>,
     installed_modules: Vec<Module>,
     available_modules: Vec<IndexEntry>,
     running: bool,
@@ -139,6 +144,8 @@ fn init() -> App {
         remote_pages: None,
         provider_tab: 0,
         updates: Vec::new(),
+        branches: Vec::new(),
+        explore_branch: Default::default(),
         installed_modules: Vec::new(),
         available_modules: Vec::new(),
         running: false,
@@ -218,6 +225,12 @@ impl App {
             }
             Ok(done.join(", "))
         });
+    }
+
+    /// Installs or updates a mod from a branch, which it then follows.
+    fn install(&mut self, label: &str, provider: &str, slug: String, branch: Pick) {
+        let Some(p) = self.providers().into_iter().find(|p| p.id == provider) else { return };
+        self.change(label, move |g| ops::install(g, &p, &slug, &branch).map(|v| v.into_iter().map(|(n, o)| format!("{n}: {}", outcome(o))).collect::<Vec<_>>().join(", ")));
     }
 
     fn providers(&self) -> Vec<ProviderConfig> {
@@ -360,6 +373,11 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
                 let queued = x.pending > 0 && !x.running;
                 let unprofiled = !foreign && !queued && !x.running && x.st.profiles.is_empty();
+                // Which installed mods have branches to choose from (the providers' lists, cached).
+                if !x.st.mods.is_empty() {
+                    let (g, ps) = (x.game.clone(), s.providers());
+                    s.job(t("브랜치 확인 중", "Checking branches"), move || Msg::Branches(ops::branches(&g, &ps, Adofai.id()).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
+                }
                 s.scan = Some(*x);
                 if unprofiled && !s.running {
                     s.change(t("기본 프로필 만드는 중", "Making the main profile"), |g| {
@@ -384,6 +402,10 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.notice = Some((t("모든 모드가 최신입니다", "Everything is up to date").into(), false));
                 }
                 s.updates = v;
+            }
+            Msg::Branches(v) => {
+                s.busy.pop();
+                s.branches = v;
             }
             Msg::Modules(m, a) => {
                 s.busy.pop();
@@ -599,13 +621,16 @@ fn check_updates(s: &mut App) {
         Msg::Updates(
             ops::updates(&g, &ps, Adofai.id())
                 .into_iter()
-                .map(|(i, r)| {
-                    let v = if i.beta { r.beta_version.clone().unwrap_or(r.version.clone()) } else { r.version.clone() };
-                    (i.slug, i.version, v)
-                })
+                .map(|(i, to)| (i.slug, i.version, to))
                 .collect(),
         )
     });
+}
+
+/// The branches of a mod that has more than one, `on` picked.
+fn branch_picker(k: &Kit, branches: &[Branch], on: &str, f: impl Fn(&mut App, String) + Clone + 'static) -> El {
+    let names: Vec<String> = branches.iter().map(|b| b.name.clone()).collect();
+    SegmentedControl::new(&names, names.iter().position(|n| n == on)).fit().label(t("브랜치", "Branch")).on_pick(move |s: &mut App, i: usize, _: &mut Tx| f(s, names[i].clone())).build(k)
 }
 
 /// NeoUMM's footer: a line, the hint (what is going on) on the left, the actions on the right.
@@ -844,14 +869,20 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                     r = r.child(tag(k, t("검증되지 않은 출처", "Unverified source"), "warning"));
                 }
                 if let Some((_, _, to)) = s.updates.iter().find(|u| u.0 == i.slug) {
-                    let slug = i.slug.clone();
-                    let pid = i.provider.clone();
-                    let beta = i.beta;
+                    let (slug, pid, pick) = (i.slug.clone(), i.provider.clone(), i.pick());
                     r = r.child(link(k, &icons::UPDATE, format!("{} {to}", t("업데이트", "Update")), move |s: &mut App| {
-                        let Some(p) = s.providers().into_iter().find(|p| p.id == pid) else { return };
-                        let slug = slug.clone();
                         s.updates.retain(|u| u.0 != slug);
-                        s.change(t("업데이트 중", "Updating"), move |g| ops::install(g, &p, &slug, beta).map(|v| v.into_iter().map(|(n, o)| format!("{n}: {}", outcome(o))).collect::<Vec<_>>().join(", ")));
+                        s.install(t("업데이트 중", "Updating"), &pid, slug.clone(), pick.clone());
+                    }));
+                }
+                // Picking another branch reinstalls from it; updates follow it from then on.
+                if let Some((_, on, bs)) = s.branches.iter().find(|b| b.0 == i.slug) {
+                    let (slug, pid, now) = (i.slug.clone(), i.provider.clone(), on.clone());
+                    r = r.child(branch_picker(k, bs, on, move |s: &mut App, name| {
+                        if name != now {
+                            s.updates.retain(|u| u.0 != slug);
+                            s.install(t("브랜치 변경 중", "Switching branch"), &pid, slug.clone(), Pick::Named(name));
+                        }
                     }));
                 }
             }
@@ -910,18 +941,29 @@ fn explore_screen(s: &App, k: &Kit) -> El {
             badges = badges.child(tag(k, t("이 게임 버전용 아님", "Not for this game version"), "danger"));
         }
         let (slug, pid) = (m.slug.clone(), m.provider.clone());
+        // The branch picked here; else the one the installed mod follows; else the default (or the marked beta, with
+        // the beta setting on). A mod without branches has none.
+        let id = format!("{}/{}", m.provider, m.slug);
+        let theirs = installed.and_then(|i| i.branch_of(&m.branches));
+        let picked = s.explore_branch.get(&id).and_then(|n| m.branches.iter().find(|b| &b.name == n)).or(theirs).or_else(|| m.branches.iter().find(|b| if s.settings.beta { b.beta } else { b.default }));
+        let pick = match picked {
+            Some(b) => Pick::Named(b.name.clone()),
+            None if s.settings.beta => Pick::Beta,
+            None => Pick::Default,
+        };
         let action = match installed {
-            Some(i) if !neoumm_core::version::is_newer(&m.version, &i.version) => Button::new(t("설치됨", "Installed")).variant(ButtonVariant::Ghost).disabled(true),
+            Some(_) if picked != theirs => Button::new(t("브랜치 변경", "Switch branch")).icon(&icons::UPDATE).variant(ButtonVariant::Submit),
+            // Versions of another branch aren't ordered against the default's: its updates come from "Check updates".
+            Some(i) if i.pick() != Pick::Default || !neoumm_core::version::is_newer(&m.version, &i.version) => Button::new(t("설치됨", "Installed")).variant(ButtonVariant::Ghost).disabled(true),
             Some(_) => Button::new(t("업데이트", "Update")).icon(&icons::UPDATE).variant(ButtonVariant::Submit),
             None => Button::new(t("설치", "Install")).icon(&icons::INSTALL).variant(ButtonVariant::Contrast),
         }
-        .on_press(move |s: &mut App| {
-            let Some(p) = s.providers().into_iter().find(|p| p.id == pid) else { return };
-            let slug = slug.clone();
-            let beta = s.settings.beta;
-            s.change(t("설치 중", "Installing"), move |g| ops::install(g, &p, &slug, beta).map(|v| v.into_iter().map(|(n, o)| format!("{n}: {}", outcome(o))).collect::<Vec<_>>().join(", ")));
-        })
+        .on_press(move |s: &mut App| s.install(t("설치 중", "Installing"), &pid, slug.clone(), pick.clone()))
         .build(k);
+        let action = match picked.filter(|_| m.branches.len() > 1) {
+            Some(b) => row().gap(8.0).center_y().child(branch_picker(k, &m.branches, &b.name, move |s: &mut App, name| drop(s.explore_branch.insert(id.clone(), name)))).child(action),
+            None => action,
+        };
         let about = col()
             .grow(1.0)
             .min_w(0.0)
@@ -1320,6 +1362,7 @@ fn demo_scan() -> Scan {
         files: files.iter().map(|f| f.to_string()).collect(),
         installed: String::new(),
         unverified: provider == "tuf",
+        branch: String::new(),
         beta: false,
     };
     let mut st = state::State::default();
@@ -1375,7 +1418,7 @@ fn demo_remote() -> Vec<RemoteMod> {
         game_versions: gv.iter().map(|s| s.to_string()).collect(),
         page_url: String::new(),
         verified,
-        beta_version: None,
+        branches: if slug == "quartz" { ["main", "alpha"].iter().map(|n| Branch { name: n.to_string(), version: String::new(), default: *n == "main", beta: *n == "alpha" }).collect() } else { Vec::new() },
         deprecated_after: None,
         download_url: String::new(),
         sha256: None,
@@ -1396,6 +1439,7 @@ fn scene(s: &mut App, screen: Screen) {
     s.remote = (0..4).flat_map(|i| demo_remote().into_iter().map(move |mut m| { m.slug = format!("{}-{i}", m.slug); m })).collect();
     (s.remote_page, s.remote_more, s.remote_pages) = (6, true, Some(12));
     s.updates = vec![("quartz".into(), "2.1.1".into(), "2.2.0".into())];
+    s.branches = demo_remote().into_iter().filter(|m| !m.branches.is_empty()).map(|m| (m.slug, "main".into(), m.branches)).collect();
     s.installed_modules = modules::installed();
 }
 

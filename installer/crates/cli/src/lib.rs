@@ -5,7 +5,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use neoumm_core::game::{GameInstall, GameModule, Step};
 use neoumm_core::ops::Outcome;
-use neoumm_core::provider::ProviderConfig;
+use neoumm_core::provider::{Pick, ProviderConfig};
 use neoumm_core::i18n::t;
 use neoumm_core::{journal, layout, modules, ops, pending, provider, settings, state};
 use std::path::PathBuf;
@@ -59,9 +59,15 @@ enum Cmd {
         slug: String,
         #[arg(long)]
         provider: Option<String>,
+        /// The branch to install and follow (default: the provider's default branch).
+        #[arg(long)]
+        branch: Option<String>,
+        /// The branch the provider marks as beta.
         #[arg(long)]
         beta: bool,
     },
+    /// Show an installed mod's branches; with a name, reinstall it from that branch and follow it.
+    Branch { slug: Option<String>, name: Option<String> },
     /// Remove a mod (installed slug, or a mod's key or name).
     Uninstall { target: String },
     Enable { target: String },
@@ -207,6 +213,8 @@ struct Found {
     compatible: bool,
     /// The installed version, or empty. (No nulls here: the game's JSON reader can't read one.)
     installed: String,
+    /// The branch the installed one follows, or the one an install takes when none is named; empty without branches.
+    branch: String,
     /// An install of it waits for the game to close.
     queued: bool,
 }
@@ -358,6 +366,12 @@ pub fn run() -> Result<()> {
                     .map(|r| Found {
                         compatible: r.compatible(&g.version),
                         installed: st.find(&r.slug).map(|i| i.version.clone()).unwrap_or_default(),
+                        branch: match st.find(&r.slug) {
+                            Some(i) => i.branch_of(&r.branches),
+                            None => r.branches.iter().find(|b| if s.beta { b.beta } else { b.default }).or(r.branches.iter().find(|b| b.default)),
+                        }
+                        .map(|b| b.name.clone())
+                        .unwrap_or_default(),
                         queued: queued.iter().any(|q| q.eq_ignore_ascii_case(&r.slug)),
                         r,
                     })
@@ -378,7 +392,7 @@ pub fn run() -> Result<()> {
                 println!("{:<28} {:<14} {:<10} {}{}", r.slug, r.version, r.provider, r.name, if flags.is_empty() { String::new() } else { format!("  ({flags})") });
             }
         }
-        Cmd::Install { slug, provider: pid, beta } => {
+        Cmd::Install { slug, provider: pid, branch, beta } => {
             let g = game(&cli, &s)?;
             // A file on this computer: a manual install.
             let file = std::path::Path::new(slug);
@@ -391,7 +405,38 @@ pub fn run() -> Result<()> {
             if !p.verified {
                 println!("{} {}", p.name, t("은(는) 검증되지 않은 출처입니다: 파일 해시는 기록되지만 아무도 검토하지 않았습니다.", "is an unverified source: the file is hash-recorded but nobody reviewed it."));
             }
-            for (name, o) in ops::install(&g, &p, slug, *beta || s.beta)? {
+            let pick = match branch {
+                Some(b) => Pick::Named(b.clone()),
+                None if *beta || s.beta => Pick::Beta,
+                None => Pick::Default,
+            };
+            for (name, o) in ops::install(&g, &p, slug, &pick)? {
+                println!("{name}: {}", show(&o));
+            }
+        }
+        Cmd::Branch { slug, name } => {
+            let g = game(&cli, &s)?;
+            let ps = modules::providers(&s, m.id());
+            let all = ops::branches(&g, &ps, m.id());
+            let Some(slug) = slug else {
+                if cli.json {
+                    let mods: Vec<_> = all.iter().map(|(i, on, b)| serde_json::json!({ "slug": i.slug, "name": i.name, "version": i.version, "branch": on, "branches": b })).collect();
+                    return print_json(&serde_json::json!({ "mods": mods }));
+                }
+                for (i, on, b) in &all {
+                    println!("{:<28} {:<14} {}", i.slug, i.version, b.iter().map(|b| if &b.name == on { format!("[{}]", b.name) } else { b.name.clone() }).collect::<Vec<_>>().join(" "));
+                }
+                return Ok(());
+            };
+            let (i, on, b) = all.iter().find(|(i, ..)| i.slug.eq_ignore_ascii_case(slug)).ok_or_else(|| anyhow!("{slug} is not an installed mod with branches"))?;
+            let Some(name) = name else {
+                for b in b {
+                    println!("{} {}{}", if &b.name == on { "*" } else { " " }, b.name, if b.default { "  (default)" } else { "" });
+                }
+                return Ok(());
+            };
+            let p = ps.into_iter().find(|p| p.id == i.provider).context("provider gone")?;
+            for (name, o) in ops::install(&g, &p, &i.slug, &Pick::Named(name.clone()))? {
                 println!("{name}: {}", show(&o));
             }
         }
@@ -411,15 +456,15 @@ pub fn run() -> Result<()> {
             if cli.json {
                 // What is newer, and (with a slug or --all) what came of installing it.
                 let mut out = Vec::new();
-                for (i, r) in &ups {
+                for (i, to) in &ups {
                     let go = *all || slug.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(&i.slug));
                     let result = go.then(|| {
                         let p = modules::providers(&s, m.id()).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
-                        ops::install(&g, &p, &i.slug, i.beta).map(|_| ())
+                        ops::install(&g, &p, &i.slug, &i.pick()).map(|_| ())
                     });
                     out.push(serde_json::json!({
                         "slug": i.slug, "name": i.name, "from": i.version,
-                        "to": if i.beta { r.beta_version.as_deref().unwrap_or(&r.version) } else { &r.version },
+                        "to": to,
                         "queued": matches!(result, Some(Ok(()))),
                         "error": result.and_then(|r| r.err()).map(|e| format!("{e:#}")).unwrap_or_default(),
                     }));
@@ -429,12 +474,12 @@ pub fn run() -> Result<()> {
             if ups.is_empty() {
                 println!("everything is up to date");
             }
-            for (i, r) in &ups {
+            for (i, to) in &ups {
                 let go = *all || slug.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(&i.slug));
-                println!("{} {} → {}{}", i.slug, i.version, if i.beta { r.beta_version.as_deref().unwrap_or(&r.version) } else { &r.version }, if go { "" } else { "  (neoumm update <slug>)" });
+                println!("{} {} → {to}{}", i.slug, i.version, if go { "" } else { "  (neoumm update <slug>)" });
                 if go {
                     let p = modules::providers(&s, m.id()).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
-                    for (name, o) in ops::install(&g, &p, &i.slug, i.beta)? {
+                    for (name, o) in ops::install(&g, &p, &i.slug, &i.pick())? {
                         println!("  {name}: {}", show(&o));
                     }
                 }
