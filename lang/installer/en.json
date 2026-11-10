@@ -132,5 +132,7 @@
   "migrate.unused_folder": "NeoUMM doesn't load this folder: what a mod uses moved into its folder, and no installed mod uses the rest (revert puts it back)",
   "migrate.bepinex": "BepInEx; NeoUMM loads BepInEx plugins itself",
   "migrate.duplicate": "the same mod as {{kept}}, which is kept",
-  "migrate.launch_option": "Set the Steam launch option of the game to: {{option}}"
+  "migrate.launch_option": "Set the Steam launch option of the game to: {{option}}",
+  "copy": "Copy",
+  "copied": "Copied"
 }

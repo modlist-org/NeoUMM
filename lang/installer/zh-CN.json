@@ -132,5 +132,7 @@
   "migrate.unused_folder": "NeoUMM 不加载此文件夹：模组用到的文件已移入其文件夹，其余文件没有已安装的模组使用（还原即可恢复）",
   "migrate.bepinex": "BepInEx；NeoUMM 会自行加载 BepInEx 插件",
   "migrate.duplicate": "与 {{kept}} 是同一个模组，只保留后者",
-  "migrate.launch_option": "请将游戏的 Steam 启动选项设置为：{{option}}"
+  "migrate.launch_option": "请将游戏的 Steam 启动选项设置为：{{option}}",
+  "copy": "复制",
+  "copied": "已复制"
 }

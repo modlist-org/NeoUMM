@@ -132,5 +132,7 @@
   "migrate.unused_folder": "NeoUMM은 이 폴더를 로드하지 않아요. 모드가 쓰는 파일은 모드 폴더로 옮겼고, 남은 파일은 쓰는 모드가 없어요 (되돌리기로 복구돼요)",
   "migrate.bepinex": "BepInEx예요. NeoUMM이 BepInEx 플러그인을 직접 로드해요",
   "migrate.duplicate": "같은 모드가 여러 개라 하나만 켜 둬요 (남기는 것: {{kept}})",
-  "migrate.launch_option": "Steam에서 게임 실행 옵션을 이렇게 설정하세요: {{option}}"
+  "migrate.launch_option": "Steam에서 게임 실행 옵션을 이렇게 설정하세요: {{option}}",
+  "copy": "복사",
+  "copied": "복사했어요"
 }

@@ -628,6 +628,25 @@ fn link(k: &Kit, glyph: &'static rune::Icon, s: impl Into<String>, f: impl Fn(&m
     row().gap(6.0).center_y().cursor(rune::Cursor::Pointer).on_press(f).child(rune::icon(glyph, 16.0).color(theme::accent())).child(text(s.into()).font(k.ty.ui_medium).color(theme::accent()))
 }
 
+/// Text to paste elsewhere (the launch option), with an icon that copies it.
+fn copyable(k: &Kit, s: String) -> El {
+    let copy = s.clone();
+    let icon = el()
+        .role("button")
+        .label(t!("copy"))
+        .focusable(true)
+        .px(4.0).py(4.0)
+        .radius(6.0)
+        .hover(k.c.surface_raised)
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+            tx.copy(copy.clone());
+            a.notice = Some((t!("copied").into(), false));
+        })
+        .child(rune::icon(&icons::COPY, 14.0).color(k.c.text_muted));
+    row().gap(4.0).center_y().child(text(s).font(k.ty.mono).color(k.c.text_strong).selectable(true)).child(icon)
+}
+
 fn check_updates(s: &mut App) {
     let (Some(g), ps) = (s.game(), s.providers()) else { return };
     s.job(t!("job.checking_updates"), move || {
@@ -822,7 +841,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         out = out.child(
             card(k, "launch-option")
                 .child(row().gap(8.0).center_y().child(tag(k, t!("launch_option.needed"), "warning")).child(label(k, t!("launch_option.where"))))
-                .child(text(opt).font(k.ty.mono).color(k.c.text_strong).selectable(true)),
+                .child(copyable(k, opt)),
         );
     }
     // Mods that didn't load last run and are still on: each can be turned off here.
@@ -1105,7 +1124,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
             .child(muted(k, format!("{} {} · {:?} · {:?} · {}{}", x.game.name, x.game.version, x.game.platform, x.game.runtime, x.game.store, x.game.branch.as_deref().map(|b| format!(" ({b})")).unwrap_or_default())))
             .child(muted(k, if x.setup.neoumm_current { t!("settings.neoumm_installed", version = boot.version) } else { t!("settings.neoumm_missing", version = boot.version) }));
         if let Some(opt) = &boot.launch_option {
-            c = c.child(row().gap(8.0).center_y().child(muted(k, t!("launch_option.label"))).child(text(opt.clone()).font(k.ty.mono).color(k.c.text_strong).selectable(true)).child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t!("launch_option.set"), "success") } else { tag(k, t!("launch_option.not_set"), "warning") }));
+            c = c.child(row().gap(8.0).center_y().child(muted(k, t!("launch_option.label"))).child(copyable(k, opt.clone())).child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t!("launch_option.set"), "success") } else { tag(k, t!("launch_option.not_set"), "warning") }));
         }
         c = c.child(
             row()
@@ -1357,7 +1376,7 @@ fn wizard_done(s: &App, k: &Kit) -> El {
             out = out.child(
                 card(k, "launch")
                     .child(label(k, t!("launch_option.where")))
-                    .child(text(opt.clone()).font(k.ty.mono).color(k.c.text_strong).selectable(true))
+                    .child(copyable(k, opt.clone()))
                     .child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t!("launch_option.already"), "success") } else { el() }),
             );
         }
