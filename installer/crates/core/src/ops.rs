@@ -439,9 +439,19 @@ pub fn updates(g: &GameInstall, providers: &[ProviderConfig], game_id: &str) -> 
         let Ok(remote) = provider::list(p, game_id, "") else { continue };
         for m in mine {
             if let Some(r) = remote.iter().find(|r| r.slug.eq_ignore_ascii_case(&m.slug)) {
-                let latest = r.beta_version.as_deref().filter(|b| m.beta && crate::version::is_newer(b, &r.version)).unwrap_or(&r.version);
-                if crate::version::is_newer(latest, &m.version) {
-                    out.push((m.clone(), r.clone()));
+                if !m.beta {
+                    if crate::version::is_newer(&r.version, &m.version) {
+                        out.push((m.clone(), r.clone()));
+                    }
+                    continue;
+                }
+                // A beta channel numbers its versions its own way (0.3.4-INDEV beside 0.4.1-BETA), so they can't be
+                // ordered against the release: an update is whatever the channel gives now that isn't installed.
+                let want = Want { os: g.platform.provider_os(), game_version: &g.version, beta: true };
+                if let Ok((_, d)) = provider::resolve(p, &m.slug, &want)
+                    && !d.version.eq_ignore_ascii_case(&m.version)
+                {
+                    out.push((m.clone(), RemoteMod { beta_version: Some(d.version), ..r.clone() }));
                 }
             }
         }
