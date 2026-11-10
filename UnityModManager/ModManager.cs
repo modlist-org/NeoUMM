@@ -358,6 +358,8 @@ namespace UnityModManagerNet
             }
 
             Logger.Log($"Starting.");
+            if (Installer.BootLog != null)
+                Logger.Log("Installer: " + Installer.BootLog);
 
             started = true;
 

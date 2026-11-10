@@ -8,6 +8,7 @@ namespace Doorstop
         public static void Start()
         {
             UnpreloadDoorstop();
+            UnityModManagerNet.UnityModManager.Installer.ApplyQueued();
             UnityModManagerNet.UnityModManager.Main();
         }
 

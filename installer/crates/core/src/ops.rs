@@ -397,11 +397,15 @@ pub fn profile_delete(g: &GameInstall, name: &str) -> Result<Outcome> {
 }
 
 /// Applies what `pending.json` holds. The game must be closed. Stops at the first failure and keeps the rest queued.
-pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapPlan) -> Result<usize> {
-    if g.running() {
+/// `at_boot`: the game itself asks while starting, before it loads a mod. Its runtime is in use, so a queued runtime
+/// update stays queued.
+pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapPlan, at_boot: bool) -> Result<usize> {
+    if !at_boot && g.running() {
         bail!("the game is still running");
     }
-    let ops = pending::load(&g.root).ops;
+    let mut ops = pending::load(&g.root).ops;
+    let kept: Vec<Op> = if at_boot { ops.iter().filter(|o| matches!(o, Op::Runtime)).cloned().collect() } else { Vec::new() };
+    ops.retain(|o| !at_boot || !matches!(o, Op::Runtime));
     for (i, op) in ops.iter().enumerate() {
         let r = match op {
             Op::Install { staged, record } => apply_install(&g.root, staged, record.clone()),
@@ -411,11 +415,15 @@ pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapP
             Op::Runtime => crate::game::update_runtime(g, &boot()),
         };
         if let Err(e) = r {
-            fsx::write_json(&join(&g.root, pending::FILE), &pending::Pending { schema: crate::SCHEMA, ops: ops[i..].to_vec() })?;
+            fsx::write_json(&join(&g.root, pending::FILE), &pending::Pending { schema: crate::SCHEMA, ops: [&ops[i..], &kept[..]].concat() })?;
             return Err(e.context("applying a pending change"));
         }
     }
-    pending::clear(&g.root)?;
+    if kept.is_empty() {
+        pending::clear(&g.root)?;
+    } else {
+        fsx::write_json(&join(&g.root, pending::FILE), &pending::Pending { schema: crate::SCHEMA, ops: kept })?;
+    }
     Ok(ops.len())
 }
 
@@ -431,7 +439,7 @@ pub fn updates(g: &GameInstall, providers: &[ProviderConfig], game_id: &str) -> 
         let Ok(remote) = provider::list(p, game_id, "") else { continue };
         for m in mine {
             if let Some(r) = remote.iter().find(|r| r.slug.eq_ignore_ascii_case(&m.slug)) {
-                let latest = if m.beta { r.beta_version.as_deref().unwrap_or(&r.version) } else { &r.version };
+                let latest = r.beta_version.as_deref().filter(|b| m.beta && crate::version::is_newer(b, &r.version)).unwrap_or(&r.version);
                 if crate::version::is_newer(latest, &m.version) {
                     out.push((m.clone(), r.clone()));
                 }
@@ -601,9 +609,9 @@ mod tests {
         g.processes = vec![std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()];
         assert_eq!(set_enabled(&g, "Mods/B.dll", false).unwrap(), Outcome::Pending);
         assert!(root.join("Mods/B.dll").is_file());
-        assert!(apply_pending(&g, &|| unreachable!()).is_err());
+        assert!(apply_pending(&g, &|| unreachable!(), false).is_err());
         g.processes = vec!["neoumm-no-such-process".into()];
-        assert_eq!(apply_pending(&g, &|| unreachable!()).unwrap(), 1);
+        assert_eq!(apply_pending(&g, &|| unreachable!(), false).unwrap(), 1);
         assert!(root.join("Mods/B.dll.disabled").is_file());
         assert!(!root.join(pending::FILE).exists());
     }

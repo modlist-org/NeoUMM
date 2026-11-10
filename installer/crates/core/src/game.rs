@@ -5,7 +5,7 @@ use crate::journal::{Transaction, Tx};
 use crate::layout::FoundMod;
 use anyhow::{Result, bail};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// How the game binary runs, which decides how the loader is injected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -234,4 +234,30 @@ pub fn update_runtime(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate::op
         return Err(e);
     }
     Ok(crate::ops::Outcome::Done(tx.commit()?.id))
+}
+
+/// Copies this program into the game folder (`NeoUMM/bin/neoumm`), unless that copy is this build already. The
+/// in-game NeoUMM runs it to find and update mods, and to apply queued changes as the game starts.
+pub fn install_helper(root: &Path) -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let dir = crate::fsx::join(root, "NeoUMM/bin");
+    if exe.starts_with(&dir) {
+        return Ok(());
+    }
+    let meta = std::fs::metadata(&exe)?;
+    let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let stamp = format!("{} {} {time}", env!("CARGO_PKG_VERSION"), meta.len());
+    if std::fs::read_to_string(dir.join("stamp")).is_ok_and(|s| s == stamp) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&dir)?;
+    let to = dir.join(if cfg!(windows) { "neoumm.exe" } else { "neoumm" });
+    crate::fsx::clone_file(&exe, &to)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755))?;
+    }
+    std::fs::write(dir.join("stamp"), stamp)?;
+    Ok(())
 }

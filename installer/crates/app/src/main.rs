@@ -182,6 +182,9 @@ impl App {
             let _ = journal::recover(&g.root);
             let setup = Adofai.scan_existing(&g);
             let plan = Adofai.migrate(&g, &setup);
+            if setup.loaders.iter().any(|l| l.kind == "neoumm") {
+                let _ = neoumm_core::game::install_helper(&g.root);
+            }
             Msg::Scanned(Box::new(Scan {
                 mods: layout::scan(&g.root),
                 st: state::load(&g.root).unwrap_or_default(),
@@ -328,7 +331,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
                 if closed && s.scan.as_ref().is_some_and(|x| x.pending > 0) {
                     s.change(t("대기 중인 변경 반영", "Applying queued changes"), |g| {
-                        ops::apply_pending(g, &|| Adofai.bootstrap(g)).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
+                        ops::apply_pending(g, &|| Adofai.bootstrap(g), false).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
                     });
                 }
                 continue;
@@ -367,7 +370,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 if queued && !s.running && !s.pending_tried {
                     s.pending_tried = true;
                     s.change(t("대기 중인 변경 반영", "Applying queued changes"), |g| {
-                        ops::apply_pending(g, &|| Adofai.bootstrap(g)).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
+                        ops::apply_pending(g, &|| Adofai.bootstrap(g), false).map(|n| format!("{n} {}", t("개 변경을 반영했습니다", "queued change(s) applied")))
                     });
                 }
             }
@@ -623,7 +626,7 @@ fn footer(s: &App, k: &Kit) -> El {
                     .on_press(|s: &mut App| {
                         s.change(t("실행", "Launch"), |g| {
                             if !pending::load(&g.root).ops.is_empty() {
-                                ops::apply_pending(g, &|| Adofai.bootstrap(g))?;
+                                ops::apply_pending(g, &|| Adofai.bootstrap(g), false)?;
                             }
                             Adofai.launch(g, false).map(|()| t("게임을 실행했습니다", "Game started").into())
                         })
@@ -1431,6 +1434,14 @@ fn fonts() -> &'static [&'static [u8]] {
 }
 
 fn main() {
+    // The copy in a game folder, run by the in-game NeoUMM: the command line, no window.
+    if std::env::args().any(|a| a == "--cli") {
+        if let Err(e) = neoumm_cli::run() {
+            eprintln!("Error: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(windows)]
     if let Some(code) = win::restart_under_wine_without_d3d12() {
         std::process::exit(code);

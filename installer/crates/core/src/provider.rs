@@ -381,7 +381,9 @@ pub fn resolve(cfg: &ProviderConfig, slug: &str, want: &Want) -> Result<(RemoteM
     match &cfg.api {
         _ if cfg.format == MODLIST => {
             let v = get_json(&format!("{}/api/mods/{slug}", base(cfg)))?;
-            let beta = want.beta && v["latestBetaVersion"].is_object();
+            // The beta channel only when it is ahead: a beta older than the release is not an update.
+            let version_of = |k: &str| v[k]["version"].as_str().unwrap_or_default().to_string();
+            let beta = want.beta && v["latestBetaVersion"].is_object() && (!v["latestVersion"].is_object() || version::is_newer(&version_of("latestBetaVersion"), &version_of("latestVersion")));
             let ver = if beta { &v["latestBetaVersion"] } else { &v["latestVersion"] };
             if !ver.is_object() {
                 bail!("{slug}: no approved version on {}", cfg.name);

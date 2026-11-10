@@ -29,9 +29,13 @@ namespace UnityModManagerNet
                 public const string Error = "\ue077";     // circle-alert
                 public const string Warning = "\ue193";   // triangle-alert
                 public const string Dropdown = "\ue06d";  // chevron-down: opens a list below
+                public const string Explore = "\ue09b";   // compass: mods on the providers
+                public const string Install = "\ue0b2";   // download
+                public const string Previous = "\ue06e";  // chevron-left
+                public const string Next = "\ue06f";      // chevron-right
             }
 
-            static string TabIcon(string tab) => tab == "Mods" ? Icon.Mods : tab == "Logs" ? Icon.Logs : tab == "Settings" ? Icon.Settings : null;
+            static string TabIcon(string tab) => tab == "Mods" ? Icon.Mods : tab == "Explore" ? Icon.Explore : tab == "Logs" ? Icon.Logs : tab == "Settings" ? Icon.Settings : null;
 
             static Font iconFont;
             static bool iconFontTried;

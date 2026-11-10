@@ -99,6 +99,7 @@ namespace UnityModManagerNet
                 if (Params.CheckUpdates == 2 || Params.CheckUpdates == 1 && Params.LastUpdateCheck.DayOfYear != DateTime.Now.DayOfYear)
                 {
                     CheckModUpdates();
+                    CheckInstallerUpdates(Params.AutoUpdate);
                 }
             }
 
@@ -111,6 +112,7 @@ namespace UnityModManagerNet
 
             private void Update()
             {
+                Installer.Poll();
                 if (Opened)
                 {
                     Cursor.lockState = CursorLockMode.None;
@@ -305,7 +307,7 @@ namespace UnityModManagerNet
             }
 
             public int tabId = 0;
-            public string[] tabs = { "Mods", "Logs", "Settings" };
+            public string[] tabs = { "Mods", "Explore", "Logs", "Settings" };
 
             /// <summary>A MelonLoader melon or BepInEx plugin, listed read-only in the Mods tab.</summary>
             internal sealed class ExternalMod
@@ -496,6 +498,10 @@ namespace UnityModManagerNet
                         DrawMods(tabId);
                         break;
 
+                    case "Explore":
+                        DrawExplore(tabId);
+                        break;
+
                     case "Logs":
                         {
                             var scrollToBottom = false;
@@ -583,6 +589,7 @@ namespace UnityModManagerNet
                 }
                 GUILayout.EndHorizontal();
                 GUILayout.Space(Scale(6));
+                DrawUpdates();
 
                 mScrollPosition[tabId] = GUILayout.BeginScrollView(mScrollPosition[tabId]);
                 // Opening or closing a mod waits for the next frame, so this frame draws what its Layout pass measured.
@@ -771,6 +778,14 @@ namespace UnityModManagerNet
                 Setting(T("Check for mod updates"));
                 ToggleGroup(Params.CheckUpdates, Array.ConvertAll(mCheckUpdateStrings, T), i => { Params.CheckUpdates = i; }, GUI.skin.button, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
+
+                if (Installer.Available)
+                {
+                    Setting(T("Install updates automatically"));
+                    Params.AutoUpdate = GUILayout.Toggle(Params.AutoUpdate, "", toggleSwitch);
+                    GUILayout.Label(T("When checking; they take effect at the next start"), valueLabel);
+                    GUILayout.EndHorizontal();
+                }
 
                 Setting(T("Open on startup"));
                 ToggleGroup(Params.ShowOnStart, Array.ConvertAll(mShowOnStartStrings, T), i => { Params.ShowOnStart = i; }, GUI.skin.button, GUILayout.ExpandWidth(false));

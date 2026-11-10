@@ -26,6 +26,8 @@ namespace UnityModManagerNet
             public static KeyBinding EscapeHotkey = new KeyBinding { keyCode = KeyCode.Escape };
             public KeyBinding Hotkey = new KeyBinding();
             public int CheckUpdates = 1;
+            /// <summary>Updates the installer finds when checking are queued at once; the next start installs them.</summary>
+            public bool AutoUpdate = true;
             public int ShowOnStart = 1;
             public float WindowWidth;
             public float WindowHeight;

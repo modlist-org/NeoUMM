@@ -13,6 +13,7 @@ path = "src/main.rs"
 neoumm-core.workspace = true
 neoumm-adofai.workspace = true
 neoumm-payload.workspace = true
+neoumm-cli.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit.workspace = true
 anyhow.workspace = true
