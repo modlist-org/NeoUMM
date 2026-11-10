@@ -851,7 +851,8 @@ namespace UnityModManagerNet
                     }
                     else
                     {
-                        if (float.TryParse(str, System.Globalization.NumberStyles.Any, System.Globalization.NumberFormatInfo.CurrentInfo, out var num))
+                        // Float, not Any: Any takes the group separator, so "1.5" read 15 in de-DE.
+                        if (float.TryParse(str, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.CurrentInfo, out var num))
                         {
                             result[i] = num;
                         }

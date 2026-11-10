@@ -170,11 +170,6 @@ namespace UnityModManagerNet
 
             Dictionary<long, MethodInfo> mCache = new Dictionary<long, MethodInfo>();
 
-            /// <summary>
-            /// [0.28.0]
-            /// </summary>
-            internal readonly List<TextureReplacer.Skin> Skins = new List<TextureReplacer.Skin>();
-
             bool mStarted = false;
 
             /// <summary>
@@ -201,6 +196,7 @@ namespace UnityModManagerNet
             public bool Loaded => Assembly != null || !HasAssembly && mStarted;
 
             bool mFirstLoading = true;
+            bool mLoading = false;
             int mReloaderCount = 0;
 
             bool mActive = false;
@@ -286,7 +282,7 @@ namespace UnityModManagerNet
                         var match = regex.Match(id);
                         if (match.Success)
                         {
-                            Requirements.Add(match.Groups[1].Value, ParseVersion(match.Groups[2].Value));
+                            Requirements[match.Groups[1].Value] = ParseVersion(match.Groups[2].Value);
                             continue;
                         }
                         if (!Requirements.ContainsKey(id))
@@ -305,6 +301,26 @@ namespace UnityModManagerNet
                 if (Loaded)
                     return !mErrorOnLoading;
 
+                // Two mods requiring each other would otherwise activate each other forever.
+                if (mLoading)
+                {
+                    this.Logger.Error($"Dependency cycle detected, already loading.");
+                    return false;
+                }
+
+                mLoading = true;
+                try
+                {
+                    return LoadCore();
+                }
+                finally
+                {
+                    mLoading = false;
+                }
+            }
+
+            bool LoadCore()
+            {
                 mErrorOnLoading = false;
 
                 this.Logger.Log($"Version '{Info.Version}'. Loading.");
@@ -390,8 +406,6 @@ namespace UnityModManagerNet
                 if (mErrorOnLoading)
                     return false;
 
-                //LoadSkins();
-
                 if (!HasAssembly)
                 {
                     mStarted = true;
@@ -400,7 +414,7 @@ namespace UnityModManagerNet
                 }
 
                 string assemblyPath = System.IO.Path.Combine(Path, Info.AssemblyName);
-                string pdbPath = assemblyPath.Replace(".dll", ".pdb");
+                string pdbPath = System.IO.Path.ChangeExtension(assemblyPath, ".pdb");
 
                 var replacedAssemblyPath = string.Empty;
                 var commandArgs = Environment.GetCommandLineArgs();
@@ -440,7 +454,8 @@ namespace UnityModManagerNet
                                 var assemblyCachePath = assemblyPath + $".{hash}.cache";
                                 if (!File.Exists(assemblyCachePath))
                                 {
-                                    foreach (var filepath in Directory.GetFiles(Path, "*.cache*"))
+                                    // Only this assembly's copies (and their .pdb), not other files the mod caches.
+                                    foreach (var filepath in Directory.GetFiles(System.IO.Path.GetDirectoryName(assemblyPath), System.IO.Path.GetFileName(assemblyPath) + ".*.cache*"))
                                     {
                                         try
                                         {
@@ -531,21 +546,6 @@ namespace UnityModManagerNet
                 {
                     modDef.Write(buf);
                     return buf.ToArray();
-                }
-            }
-
-            internal void LoadSkins()
-            {
-                foreach (var skin in Skins)
-                {
-                    if (!allSkins.Contains(skin))
-                        allSkins.Add(skin);
-
-                    foreach (var kv in skin.textures)
-                    {
-                        var tex = Utils.LoadTexture(kv.Value.Path);
-                        kv.Value.Texture = tex;
-                    }
                 }
             }
 

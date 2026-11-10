@@ -20,13 +20,12 @@ namespace BepInEx.Bootstrap
     {
         static readonly List<BaseUnityPlugin> _plugins = new List<BaseUnityPlugin>();
         static readonly Regex allowedGuidRegex = new Regex(@"^[a-zA-Z0-9\._\-]+$");
-        static readonly byte[] pluginMarker = Encoding.ASCII.GetBytes("BepInPlugin\0");
 
         // Plugins NeoUMM installed in their own folder in Mods/, beside BepInEx/plugins/.
         internal static List<string> ModFolders = new List<string>();
 
-        /// <summary>Whether a DLL names BepInEx's plugin attribute, without loading it.</summary>
-        internal static bool IsPlugin(string dll) => IndexOf(File.ReadAllBytes(dll), pluginMarker) >= 0;
+        /// <summary>Whether a DLL names BepInEx's plugin attribute, without loading it: NeoUMM's scan, so libraries beside a plugin stay unloaded.</summary>
+        internal static Func<string, bool> IsPlugin;
 
         public static Dictionary<string, PluginInfo> PluginInfos { get; } = new Dictionary<string, PluginInfo>();
 
@@ -60,105 +59,25 @@ namespace BepInEx.Bootstrap
 
                 var list = FindPlugins();
                 Logger.LogInfo($"{list.Count} plugin{(list.Count == 1 ? "" : "s")} to load");
-
-                var dependencyDict = new SortedDictionary<string, IEnumerable<string>>(StringComparer.InvariantCultureIgnoreCase);
-                var pluginsByGUID = new Dictionary<string, PluginInfo>();
-                foreach (var group in list.GroupBy(info => info.Metadata.GUID))
+                Resolve(list, info =>
                 {
-                    PluginInfo loaded = null;
-                    foreach (var info in group.OrderByDescending(x => x.Metadata.Version))
-                    {
-                        if (loaded != null)
-                        {
-                            Logger.LogWarning($"Skipping [{info}] because a newer version exists ({loaded})");
-                            continue;
-                        }
-                        var processes = info.Processes.ToList();
-                        if (processes.Count != 0 && processes.All(x => !string.Equals(x.ProcessName.Replace(".exe", ""), Paths.ProcessName, StringComparison.InvariantCultureIgnoreCase)))
-                        {
-                            Logger.LogWarning($"Skipping [{info}] because of process filters ({string.Join(", ", info.Processes.Select(p => p.ProcessName).ToArray())})");
-                            continue;
-                        }
-                        loaded = info;
-                        dependencyDict[info.Metadata.GUID] = info.Dependencies.Select(d => d.DependencyGUID);
-                        pluginsByGUID[info.Metadata.GUID] = info;
-                    }
-                }
-
-                foreach (var info in pluginsByGUID.Values.ToList())
-                {
-                    if (!info.Incompatibilities.Any(x => pluginsByGUID.ContainsKey(x.IncompatibilityGUID)))
-                        continue;
-                    pluginsByGUID.Remove(info.Metadata.GUID);
-                    dependencyDict.Remove(info.Metadata.GUID);
-                    var incompatible = info.Incompatibilities.Select(x => x.IncompatibilityGUID).Where(pluginsByGUID.ContainsKey).ToArray();
-                    var message = $"Could not load [{info}] because it is incompatible with: {string.Join(", ", incompatible)}";
-                    DependencyErrors.Add(message);
-                    Logger.LogError(message);
-                    Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.incompatible", string.Join(", ", incompatible) }));
-                }
-
-                var emptyDependencies = new string[0];
-                var sorted = Utility.TopologicalSort(dependencyDict.Keys, x => dependencyDict.TryGetValue(x, out var deps) ? deps : emptyDependencies).ToList();
-                var invalidPlugins = new HashSet<string>();
-                var processedPlugins = new Dictionary<string, Version>();
-                foreach (var guid in sorted)
-                {
-                    if (!pluginsByGUID.TryGetValue(guid, out var info))
-                        continue;
-                    var dependsOnInvalidPlugin = false;
-                    var missing = new List<BepInDependency>();
-                    foreach (var dependency in info.Dependencies)
-                    {
-                        if (!processedPlugins.TryGetValue(dependency.DependencyGUID, out var version) || version < dependency.MinimumVersion)
-                        {
-                            if (IsHardDependency(dependency))
-                                missing.Add(dependency);
-                        }
-                        else if (invalidPlugins.Contains(dependency.DependencyGUID) && IsHardDependency(dependency))
-                        {
-                            dependsOnInvalidPlugin = true;
-                            break;
-                        }
-                    }
-                    processedPlugins.Add(guid, info.Metadata.Version);
-
-                    if (dependsOnInvalidPlugin)
-                    {
-                        var message = $"Skipping [{info}] because it has a dependency that was not loaded. See previous errors for details.";
-                        DependencyErrors.Add(message);
-                        Logger.LogWarning(message);
-                        Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.dependency", null }));
-                        continue;
-                    }
-                    if (missing.Count != 0)
-                    {
-                        var names = missing.Select(s => IsEmptyVersion(s.MinimumVersion) ? s.DependencyGUID : $"{s.DependencyGUID} (v{s.MinimumVersion} or newer)").ToArray();
-                        var message = $"Could not load [{info}] because it has missing dependencies: {string.Join(", ", names)}";
-                        DependencyErrors.Add(message);
-                        Logger.LogError(message);
-                        var shortNames = missing.Select(s => IsEmptyVersion(s.MinimumVersion) ? s.DependencyGUID : $"{s.DependencyGUID} v{s.MinimumVersion}+");
-                        Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.missing", string.Join(", ", shortNames.ToArray()) }));
-                        invalidPlugins.Add(guid);
-                        continue;
-                    }
-
                     try
                     {
                         Logger.LogInfo($"Loading [{info}]");
-                        PluginInfos[guid] = info;
+                        PluginInfos[info.Metadata.GUID] = info;
                         info.Instance = (BaseUnityPlugin)ManagerObject.AddComponent(info.Type);
                         _plugins.Add(info.Instance);
+                        return true;
                     }
                     catch (Exception ex)
                     {
-                        invalidPlugins.Add(guid);
-                        PluginInfos.Remove(guid);
+                        PluginInfos.Remove(info.Metadata.GUID);
                         Logger.LogError($"Error loading [{info}] : {ex.Message}");
                         Logger.LogDebug(ex);
                         Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "{0}", ex.Message }));
+                        return false;
                     }
-                }
+                });
             }
             catch (Exception ex)
             {
@@ -166,6 +85,113 @@ namespace BepInEx.Bootstrap
                 Logger.LogFatal(ex.ToString());
             }
             Logger.LogMessage("Chainloader startup complete");
+        }
+
+        // Which plugins load, and in what order: the newest of each GUID, without incompatible ones, cycles or missing
+        // dependencies, each after what it needs. `load` starts one and says whether it worked; a plugin that needs
+        // one that didn't is skipped. Apart from `load`, no Unity: tests run it as is.
+        internal static void Resolve(List<PluginInfo> list, Func<PluginInfo, bool> load)
+        {
+            var dependencyDict = new SortedDictionary<string, IEnumerable<string>>(StringComparer.InvariantCultureIgnoreCase);
+            var pluginsByGUID = new Dictionary<string, PluginInfo>();
+            foreach (var group in list.GroupBy(info => info.Metadata.GUID))
+            {
+                PluginInfo loaded = null;
+                foreach (var info in group.OrderByDescending(x => x.Metadata.Version))
+                {
+                    if (loaded != null)
+                    {
+                        Logger.LogWarning($"Skipping [{info}] because a newer version exists ({loaded})");
+                        continue;
+                    }
+                    var processes = info.Processes.ToList();
+                    if (processes.Count != 0 && processes.All(x => !string.Equals(x.ProcessName.Replace(".exe", ""), Paths.ProcessName, StringComparison.InvariantCultureIgnoreCase)))
+                    {
+                        Logger.LogWarning($"Skipping [{info}] because of process filters ({string.Join(", ", info.Processes.Select(p => p.ProcessName).ToArray())})");
+                        continue;
+                    }
+                    loaded = info;
+                    dependencyDict[info.Metadata.GUID] = info.Dependencies.Select(d => d.DependencyGUID);
+                    pluginsByGUID[info.Metadata.GUID] = info;
+                }
+            }
+
+            foreach (var info in pluginsByGUID.Values.ToList())
+            {
+                if (!info.Incompatibilities.Any(x => pluginsByGUID.ContainsKey(x.IncompatibilityGUID)))
+                    continue;
+                pluginsByGUID.Remove(info.Metadata.GUID);
+                dependencyDict.Remove(info.Metadata.GUID);
+                var incompatible = info.Incompatibilities.Select(x => x.IncompatibilityGUID).Where(pluginsByGUID.ContainsKey).ToArray();
+                var message = $"Could not load [{info}] because it is incompatible with: {string.Join(", ", incompatible)}";
+                DependencyErrors.Add(message);
+                Logger.LogError(message);
+                Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.incompatible", string.Join(", ", incompatible) }));
+            }
+
+            // BepInEx stops every plugin on a dependency cycle; here only the plugins in a cycle fail.
+            bool Reaches(string from, string target, HashSet<string> seen)
+                => dependencyDict.TryGetValue(from, out var deps) && deps.Any(d => StringComparer.InvariantCultureIgnoreCase.Equals(d, target) || seen.Add(d) && Reaches(d, target, seen));
+            foreach (var guid in dependencyDict.Keys.Where(g => Reaches(g, g, new HashSet<string>(StringComparer.InvariantCultureIgnoreCase))).ToList())
+            {
+                var info = pluginsByGUID[guid];
+                pluginsByGUID.Remove(guid);
+                dependencyDict.Remove(guid);
+                var message = $"Could not load [{info}] because it has a cyclic dependency";
+                DependencyErrors.Add(message);
+                Logger.LogError(message);
+                Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.dependency", null }));
+            }
+
+            var emptyDependencies = new string[0];
+            var sorted = Utility.TopologicalSort(dependencyDict.Keys, x => dependencyDict.TryGetValue(x, out var deps) ? deps : emptyDependencies).ToList();
+            var invalidPlugins = new HashSet<string>();
+            var processedPlugins = new Dictionary<string, Version>();
+            foreach (var guid in sorted)
+            {
+                if (!pluginsByGUID.TryGetValue(guid, out var info))
+                    continue;
+                var dependsOnInvalidPlugin = false;
+                var missing = new List<BepInDependency>();
+                foreach (var dependency in info.Dependencies)
+                {
+                    if (!processedPlugins.TryGetValue(dependency.DependencyGUID, out var version) || version < dependency.MinimumVersion)
+                    {
+                        if (IsHardDependency(dependency))
+                            missing.Add(dependency);
+                    }
+                    else if (invalidPlugins.Contains(dependency.DependencyGUID) && IsHardDependency(dependency))
+                    {
+                        dependsOnInvalidPlugin = true;
+                        break;
+                    }
+                }
+                processedPlugins.Add(guid, info.Metadata.Version);
+
+                if (dependsOnInvalidPlugin)
+                {
+                    var message = $"Skipping [{info}] because it has a dependency that was not loaded. See previous errors for details.";
+                    DependencyErrors.Add(message);
+                    Logger.LogWarning(message);
+                    Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.dependency", null }));
+                    invalidPlugins.Add(guid);
+                    continue;
+                }
+                if (missing.Count != 0)
+                {
+                    var names = missing.Select(s => IsEmptyVersion(s.MinimumVersion) ? s.DependencyGUID : $"{s.DependencyGUID} (v{s.MinimumVersion} or newer)").ToArray();
+                    var message = $"Could not load [{info}] because it has missing dependencies: {string.Join(", ", names)}";
+                    DependencyErrors.Add(message);
+                    Logger.LogError(message);
+                    var shortNames = missing.Select(s => IsEmptyVersion(s.MinimumVersion) ? s.DependencyGUID : $"{s.DependencyGUID} v{s.MinimumVersion}+");
+                    Failed.Add(new KeyValuePair<PluginInfo, string[]>(info, new[] { "plugin.missing", string.Join(", ", shortNames.ToArray()) }));
+                    invalidPlugins.Add(guid);
+                    continue;
+                }
+
+                if (!load(info))
+                    invalidPlugins.Add(guid);
+            }
         }
 
         static bool IsEmptyVersion(Version v) => v.Major == 0 && v.Minor == 0 && v.Build <= 0 && v.Revision <= 0;
@@ -259,20 +285,6 @@ namespace BepInEx.Bootstrap
                 Type = type,
             };
         }
-
-        static int IndexOf(byte[] data, byte[] pattern)
-        {
-            var first = pattern[0];
-            for (var i = Array.IndexOf(data, first); i >= 0 && i <= data.Length - pattern.Length; i = Array.IndexOf(data, first, i + 1))
-            {
-                var j = 1;
-                while (j < pattern.Length && data[i + j] == pattern[j])
-                    j++;
-                if (j == pattern.Length)
-                    return i;
-            }
-            return -1;
-        }
     }
 
     // NeoUMM's stand-in for BepInEx's preloader: sets the paths, resolves plugin libraries, and starts the chainloader.
@@ -283,9 +295,10 @@ namespace BepInEx.Bootstrap
 
         static readonly List<string> searchDirectories = new List<string>();
 
-        internal static void Start(string bepinRoot, string gameRoot, string managed, List<string> modFolders, Action<int, string, string> sink)
+        internal static void Start(string bepinRoot, string gameRoot, string managed, List<string> modFolders, Func<string, bool> isPlugin, Action<int, string, string> sink)
         {
             Sink = sink;
+            Chainloader.IsPlugin = isPlugin;
             var executable = Environment.GetEnvironmentVariable("DOORSTOP_PROCESS_PATH") ?? Process.GetCurrentProcess().MainModule.FileName;
             Paths.Set(executable, gameRoot, managed, bepinRoot);
             Logger.Listeners.Add(new NeoUmmLogListener());

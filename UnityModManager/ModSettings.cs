@@ -40,11 +40,14 @@ namespace UnityModManagerNet
                 var filepath = data.GetPath(modEntry);
                 try
                 {
-                    using (var writer = new StreamWriter(filepath))
+                    var serializer = new XmlSerializer(data.GetType(), attributes);
+                    Utils.WriteAtomic(filepath, stream =>
                     {
-                        var serializer = new XmlSerializer(data.GetType(), attributes);
-                        serializer.Serialize(writer, data);
-                    }
+                        using (var writer = new StreamWriter(stream))
+                        {
+                            serializer.Serialize(writer, data);
+                        }
+                    });
                 }
                 catch (Exception e)
                 {

@@ -21,7 +21,12 @@ pub enum TxStatus {
     Open,
     Committed,
     Reverted,
+    /// Committed, and older than the last [`KEEP`]: its backups are deleted, so it can't be reverted.
+    Pruned,
 }
+
+/// How many committed transactions keep their backups (and can be reverted).
+pub const KEEP: usize = 50;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
@@ -57,14 +62,30 @@ pub struct Tx {
     root: PathBuf,
     dir: PathBuf,
     pub record: Transaction,
+    // Held until the transaction ends: the app, the CLI and the game's copy of it share one game folder.
+    _lock: fs::File,
 }
 
 pub fn journal_dir(root: &Path) -> PathBuf {
     root.join(crate::DATA_DIR).join("journal")
 }
 
+fn lock_file(root: &Path) -> Result<fs::File> {
+    let dir = root.join(crate::DATA_DIR);
+    fs::create_dir_all(&dir)?;
+    Ok(fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join("lock"))?)
+}
+
+/// Waits until no other transaction runs in this game folder, and keeps others out while the result lives.
+pub fn lock(root: &Path) -> Result<fs::File> {
+    let f = lock_file(root)?;
+    f.lock().context("lock the game folder")?;
+    Ok(f)
+}
+
 impl Tx {
     pub fn begin(root: &Path, kind: &str, description: &str) -> Result<Tx> {
+        let lock = lock(root)?;
         let base = journal_dir(root);
         fs::create_dir_all(&base)?;
         // Ordered ids: time, then a counter for transactions begun within the same millisecond.
@@ -88,6 +109,7 @@ impl Tx {
                 entries: Vec::new(),
                 conflicts: Vec::new(),
             },
+            _lock: lock,
         };
         tx.save()?;
         Ok(tx)
@@ -284,6 +306,7 @@ impl Tx {
         }
         self.record.status = TxStatus::Committed;
         self.save()?;
+        prune(&self.root)?;
         Ok(self.record)
     }
 
@@ -305,8 +328,28 @@ pub fn history(root: &Path) -> Vec<Transaction> {
     out
 }
 
-/// Rolls back transactions a crash left open. Returns their ids.
+// Deletes the backups of committed transactions older than the last KEEP; each replaced or removed file stays in
+// the journal until then. Their conflicts/ (files a revert set aside) stay: those are the user's.
+fn prune(root: &Path) -> Result<()> {
+    let committed: Vec<Transaction> = history(root).into_iter().filter(|t| t.status == TxStatus::Committed).collect();
+    for mut t in committed.into_iter().rev().skip(KEEP) {
+        let dir = journal_dir(root).join(&t.id);
+        t.status = TxStatus::Pruned;
+        fsx::write_json(&dir.join("journal.json"), &t)?;
+        let _ = fs::remove_dir_all(dir.join("files"));
+    }
+    Ok(())
+}
+
+/// Rolls back transactions a crash left open. Returns their ids. Nothing while another process (or thread) is in
+/// a transaction: its open one is still being written, not abandoned.
 pub fn recover(root: &Path) -> Result<Vec<String>> {
+    let lock = lock_file(root)?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => return Ok(Vec::new()),
+        Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+    }
     let mut done = Vec::new();
     for tx in history(root).into_iter().rev() {
         if tx.status == TxStatus::Open {
@@ -320,6 +363,7 @@ pub fn recover(root: &Path) -> Result<Vec<String>> {
 /// Reverts a committed transaction and every committed one after it (newest first), since later changes may build
 /// on it. Returns the reverted transactions, with any conflicts each one met.
 pub fn revert(root: &Path, id: &str) -> Result<Vec<Transaction>> {
+    let _lock = lock(root)?;
     let all = history(root);
     if !all.iter().any(|t| t.id == id && t.status == TxStatus::Committed) {
         bail!("no committed transaction {id}");
@@ -506,6 +550,39 @@ mod tests {
         assert_eq!(recover(root).unwrap().len(), 1);
         assert_eq!(snapshot(root), before);
         assert!(recover(root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn old_transactions_lose_their_backups() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        seed(root);
+        let mut ids = Vec::new();
+        for i in 0..KEEP + 2 {
+            let mut tx = Tx::begin(root, "t", "").unwrap();
+            tx.write("Mods/A/A.dll", format!("v{i}").as_bytes()).unwrap();
+            ids.push(tx.commit().unwrap().id);
+        }
+        let h = history(root);
+        assert_eq!(h.iter().filter(|t| t.status == TxStatus::Pruned).count(), 2);
+        assert!(!journal_dir(root).join(&ids[0]).join("files").exists());
+        assert!(journal_dir(root).join(&ids[2]).join("files/0").exists());
+        assert!(revert(root, &ids[1]).is_err());
+        assert_eq!(revert(root, &ids[2]).unwrap().len(), KEEP);
+        assert_eq!(fs::read_to_string(root.join("Mods/A/A.dll")).unwrap(), "v1");
+    }
+
+    #[test]
+    fn another_process_s_open_transaction_is_left_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        seed(root);
+        let mut tx = Tx::begin(root, "test", "t").unwrap();
+        tx.write("winhttp.dll", b"new").unwrap();
+        // Still being written (its lock is held): not a crash's leftover.
+        assert!(recover(root).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(root.join("winhttp.dll")).unwrap(), "new");
+        tx.commit().unwrap();
     }
 
     #[test]

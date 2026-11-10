@@ -144,26 +144,37 @@ namespace BepInEx.Configuration
                 var directory = Path.GetDirectoryName(ConfigFilePath);
                 if (directory != null)
                     Directory.CreateDirectory(directory);
-                using var writer = new StreamWriter(ConfigFilePath, false, Utility.UTF8NoBom);
-                if (_ownerMetadata != null)
-                {
-                    writer.WriteLine($"## Settings file was created by plugin {_ownerMetadata.Name} v{_ownerMetadata.Version}");
-                    writer.WriteLine("## Plugin GUID: " + _ownerMetadata.GUID);
-                    writer.WriteLine();
-                }
                 var all = Entries.Select(x => new { x.Key, entry = x.Value, value = x.Value.GetSerializedValue() })
-                    .Concat(OrphanedEntries.Select(x => new { x.Key, entry = (ConfigEntryBase)null, value = x.Value }));
-                foreach (var section in all.GroupBy(x => x.Key.Section).OrderBy(x => x.Key))
+                    .Concat(OrphanedEntries.Select(x => new { x.Key, entry = (ConfigEntryBase)null, value = x.Value })).ToList();
+                // Written to a temp file first so a throwing converter or a crash cannot truncate the real config.
+                var tmp = ConfigFilePath + ".tmp";
+                try
                 {
-                    writer.WriteLine("[" + section.Key + "]");
-                    foreach (var item in section)
+                    using var writer = new StreamWriter(tmp, false, Utility.UTF8NoBom);
+                    if (_ownerMetadata != null)
                     {
+                        writer.WriteLine($"## Settings file was created by plugin {_ownerMetadata.Name} v{_ownerMetadata.Version}");
+                        writer.WriteLine("## Plugin GUID: " + _ownerMetadata.GUID);
                         writer.WriteLine();
-                        item.entry?.WriteDescription(writer);
-                        writer.WriteLine(item.Key.Key + " = " + item.value);
                     }
-                    writer.WriteLine();
+                    foreach (var section in all.GroupBy(x => x.Key.Section).OrderBy(x => x.Key))
+                    {
+                        writer.WriteLine("[" + section.Key + "]");
+                        foreach (var item in section)
+                        {
+                            writer.WriteLine();
+                            item.entry?.WriteDescription(writer);
+                            writer.WriteLine(item.Key.Key + " = " + item.value);
+                        }
+                        writer.WriteLine();
+                    }
                 }
+                catch
+                {
+                    try { File.Delete(tmp); } catch { }
+                    throw;
+                }
+                Utility.ReplaceFile(tmp, ConfigFilePath);
             }
         }
 
@@ -655,7 +666,7 @@ namespace BepInEx.Configuration
             foreach (var part in s.Trim('{', '}').Replace(" ", "").Split(','))
             {
                 var pair = part.Split(':');
-                if (pair.Length != 2 || !float.TryParse(pair[1], out var value))
+                if (pair.Length != 2 || !float.TryParse(pair[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
                     continue;
                 switch (pair[0].Trim('"'))
                 {

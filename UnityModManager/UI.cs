@@ -156,14 +156,15 @@ namespace UnityModManagerNet
                 {
                     if (mod.Active && mod.Hotkey.Up())
                     {
-                        if (tabId == 0 && mOpened == true && mModFilter == mod.Info.DisplayName)
+                        var filter = string.IsNullOrEmpty(mod.Info.DisplayName) ? mod.Info.Id : mod.Info.DisplayName;
+                        if (tabId == 0 && mOpened == true && mModFilter == filter)
                         {
                             ToggleWindow(false);
                         }
                         else
                         {
                             tabId = 0;
-                            mModFilter = mod.Info.DisplayName;
+                            mModFilter = filter;
                             ToggleWindow(true);
                             var index = modEntries.FindIndex(x => x.Info.Id == mod.Info.Id);
                             if (index >= 0 && ShowModSettings != index)
@@ -486,6 +487,7 @@ namespace UnityModManagerNet
             }
 
             static List<string> mJoinList = new List<string>();
+            string[] mLogLines;
 
             private void DrawTab(int tabId, ref UnityAction buttons)
             {
@@ -512,9 +514,11 @@ namespace UnityModManagerNet
 
                             GUILayout.BeginVertical(panel);
 
-                            for (int c = Logger.history.Count, i = Mathf.Max(0, c - Logger.historyCapacity); i < c; i++)
+                            // Other threads log meanwhile, so Layout takes a copy and the passes after it draw that same copy.
+                            if (Event.current.type == EventType.Layout || mLogLines == null)
+                                mLogLines = Logger.HistoryTail();
+                            foreach (var line in mLogLines)
                             {
-                                var line = Logger.history[i];
                                 GUILayout.Label(line, line.Contains("[Error]") || line.Contains("[Exception]") ? logError : logLine);
                             }
 
@@ -561,6 +565,8 @@ namespace UnityModManagerNet
                 }
             }
 
+            int mFailedCount, mTotalCount;
+
             private void DrawMods(int tabId)
             {
                 var mods = modEntries;
@@ -576,8 +582,14 @@ namespace UnityModManagerNet
                 if (mModFilter.Length > 0 && IconButton(Icon.Close, T("clear"), link, GUILayout.ExpandWidth(false)))
                     mModFilter = "";
                 GUILayout.FlexibleSpace();
-                var failed = mods.Count(x => x.ErrorOnLoading) + externalMods.Count(x => x.Problem != null);
-                var total = mods.Count + externalMods.Count;
+                // Counted once per frame on Layout; each OnGUI pass after it reuses the result.
+                if (Event.current.type == EventType.Layout)
+                {
+                    mFailedCount = mods.Count(x => x.ErrorOnLoading) + externalMods.Count(x => x.Problem != null);
+                    mTotalCount = mods.Count + externalMods.Count;
+                }
+                var failed = mFailedCount;
+                var total = mTotalCount;
                 GUILayout.Label(Tn("mods.count", total), inlineMuted, GUILayout.ExpandWidth(false));
                 if (failed > 0)
                 {
@@ -654,7 +666,7 @@ namespace UnityModManagerNet
                     expanded = !expanded;
                 GUILayout.Label(mod.Info.Version, inlineMuted, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
-                var details = Details(mod);
+                var details = RowText(mod, DetailsKey(mod), null);
                 if (details != null)
                     GUILayout.Label(details, detail);
                 GUILayout.EndVertical();
@@ -719,13 +731,52 @@ namespace UnityModManagerNet
                 GUILayout.Label(mod.Name, mod.Problem == null ? modName : modNameOff, GUILayout.ExpandWidth(false));
                 GUILayout.Label(mod.Version, inlineMuted, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
-                var about = mod.Author == null ? T(mod.Detail) : T("mods.by", "what", T(mod.Detail), "author", mod.Author);
-                GUILayout.Label(mod.Problem == null ? about : $"<color={Html(cDanger)}>{T(mod.Problem, "name", mod.ProblemArg)}</color>", detail);
+                GUILayout.Label(RowText(null, LanguageKey(), mod), detail);
                 GUILayout.EndVertical();
                 if (mod.Problem != null)
                     IconLabel(Icon.Error, T("mods.failed"), inlineDanger, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
             }
+
+            // A row's text, kept until what it is built from changes: the language and, for a UMM mod, its
+            // custom requirements and the state of each mod it requires. The key is a hash of those, read without
+            // allocating, so an unchanged row costs no strings per frame.
+            private readonly Dictionary<object, KeyValuePair<int, string>> mRowText = new Dictionary<object, KeyValuePair<int, string>>();
+
+            private string RowText(ModEntry mod, int key, ExternalMod external)
+            {
+                var owner = (object)mod ?? external;
+                if (mRowText.TryGetValue(owner, out var cached) && cached.Key == key)
+                    return cached.Value;
+                var text = mod != null ? Details(mod) : About(external);
+                mRowText[owner] = new KeyValuePair<int, string>(key, text);
+                return text;
+            }
+
+            private static int LanguageKey() => CurrentLanguage.GetHashCode();
+
+            private static int DetailsKey(ModEntry mod)
+            {
+                unchecked
+                {
+                    var key = LanguageKey() * 31 + (mod.CustomRequirements?.GetHashCode() ?? 0);
+                    foreach (var item in mod.Requirements)
+                    {
+                        // FindMod's lambda would allocate on every frame.
+                        ModEntry found = null;
+                        for (var i = 0; i < modEntries.Count && found == null; i++)
+                            if (modEntries[i].Info.Id == item.Key)
+                                found = modEntries[i];
+                        key = key * 31 + (found == null ? 1 : found.Active ? 2 : 3);
+                        key = key * 31 + (found?.Version?.GetHashCode() ?? 0);
+                    }
+                    return key;
+                }
+            }
+
+            private static string About(ExternalMod mod) => mod.Problem != null
+                ? $"<color={Html(cDanger)}>{T(mod.Problem, "name", mod.ProblemArg)}</color>"
+                : mod.Author == null ? T(mod.Detail) : T("mods.by", "what", T(mod.Detail), "author", mod.Author);
 
             // Requirement problems in red; null when there is nothing to say.
             private static string Details(ModEntry mod)

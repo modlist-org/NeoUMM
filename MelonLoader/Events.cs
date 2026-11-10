@@ -33,6 +33,7 @@ namespace MelonLoader
             public bool unsubscribeOnFirstInvocation;
             public int priority;
             public MelonAssembly melonAssembly;
+            internal LemonAction unsubscribe;
         }
 
         readonly List<MelonEventSubscriber> actions = new List<MelonEventSubscriber>();
@@ -62,7 +63,8 @@ namespace MelonLoader
                     if (CheckIfSubscribed(d.Method, d.Target))
                         continue;
                     var sub = new MelonEventSubscriber { del = (T)(object)d, priority = priority, unsubscribeOnFirstInvocation = unsubscribeOnFirstInvocation, melonAssembly = MelonAssembly.GetMelonAssemblyOfMember(d.Method, d.Target) };
-                    sub.melonAssembly?.OnUnregister.Subscribe(() => Unsubscribe(sub.del), 0, true);
+                    sub.unsubscribe = () => Unsubscribe(sub.del);
+                    sub.melonAssembly?.OnUnregister.Subscribe(sub.unsubscribe, 0, true);
                     var index = actions.FindIndex(x => priority < x.priority);
                     actions.Insert(index < 0 ? actions.Count : index, sub);
                 }
@@ -84,9 +86,18 @@ namespace MelonLoader
                 return;
             if (method.IsStatic)
                 obj = null;
+            List<MelonEventSubscriber> removed;
             lock (actions)
-                if (actions.RemoveAll(x => x.del.Method == method && (obj == null || x.del.Target == obj)) > 0)
-                    cachedActions = actions.ToArray();
+            {
+                removed = actions.FindAll(x => x.del.Method == method && (obj == null || x.del.Target == obj));
+                if (removed.Count == 0)
+                    return;
+                actions.RemoveAll(removed.Contains);
+                cachedActions = actions.ToArray();
+            }
+            // Otherwise each subscribe/unsubscribe cycle leaves a closure on the assembly's OnUnregister.
+            foreach (var sub in removed)
+                sub.melonAssembly?.OnUnregister.Unsubscribe(sub.unsubscribe);
         }
 
         public void UnsubscribeAll()

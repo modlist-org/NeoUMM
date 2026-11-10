@@ -28,8 +28,15 @@ fn staging(root: &Path) -> std::path::PathBuf {
 
 /// Runs `f` in a transaction that ends by saving the state; rolls everything back if any step fails.
 fn transact(root: &Path, kind: &str, what: &str, f: impl FnOnce(&mut Tx, &mut State) -> Result<()>) -> Result<Outcome> {
-    let mut st = state::load(root)?;
+    // The state is read under the transaction's lock, so a change another process just made isn't written over.
     let mut tx = Tx::begin(root, kind, what)?;
+    let mut st = match state::load(root) {
+        Ok(st) => st,
+        Err(e) => {
+            tx.rollback()?;
+            return Err(e);
+        }
+    };
     let r = f(&mut tx, &mut st).and_then(|()| tx.write(state::FILE, &state::to_bytes(&st)?));
     match r {
         Ok(()) => {
@@ -92,12 +99,28 @@ fn unpack(g: &GameInstall, mut ex: crate::archive::Extracted, name: &str, slug: 
     if ex.files.iter().any(|(f, _)| f.starts_with(crate::DATA_DIR) || f.starts_with("UnityModManager/")) {
         bail!("{slug}: the archive writes into the loader's own folders");
     }
-    let id = format!("{}-{slug}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
+    clean_staging(&g.root, now);
+    // The slug comes from the provider: as a folder name it can't hold `/` or `..`, so it stays inside staging/.
+    let id = format!("{now}-{}", crate::archive::folder_name(slug, "mod"));
     let dir = staging(&g.root).join(&id);
     for (rel, data) in &ex.files {
         fsx::atomic_write(&join(&dir, rel), data)?;
     }
     Ok((id, ex))
+}
+
+/// Removes what a failed install left in `NeoUMM/staging/`: entries over a day old (`<ms>-<slug>`) that no queued
+/// change still needs. Younger ones may belong to an install another process is making now.
+fn clean_staging(root: &Path, now: u128) {
+    let queued: Vec<String> = pending::load(root).ops.into_iter().filter_map(|o| if let Op::Install { staged, .. } = o { Some(staged) } else { None }).collect();
+    for e in fs::read_dir(staging(root)).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let old = name.split('-').next().and_then(|ms| ms.parse::<u128>().ok()).is_some_and(|ms| ms + 86_400_000 < now);
+        if old && !queued.contains(&name) {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// Where a mod installed from a file on this computer comes from (`Installed::provider`).
@@ -201,6 +224,10 @@ fn install_rec(g: &GameInstall, cfg: &ProviderConfig, slug: &str, branch: &Pick,
 pub fn apply_install(root: &Path, staged: &str, record: Installed) -> Result<Outcome> {
     let dir = staging(root).join(staged);
     if !dir.is_dir() {
+        // Installed already, by a run that stopped before it could take the install off the queue.
+        if state::load(root)?.find(&record.slug).is_some_and(|m| m.sha256 == record.sha256 && m.version == record.version) {
+            return Ok(Outcome::Nothing);
+        }
         bail!("staged files for {} are gone", record.slug);
     }
     let what = format!("Install {} {}", record.name, record.version);
@@ -306,12 +333,15 @@ pub fn toggle_in(tx: &mut Tx, key: &str, on: bool) -> Result<()> {
 }
 
 /// Saves the mod folders as they are now (mods, which are off, their settings) as a profile, and makes it active.
+/// The first profile saved is also kept as `main`, so the setup before profiles can be switched back to.
 pub fn profile_save(g: &GameInstall, name: &str) -> Result<Outcome> {
-    let st = state::load(&g.root)?;
-    let live = snapshot::scan(&g.root, cached(&g.root, &st).as_ref())?;
-    let id = snapshot::commit(&g.root, &live)?;
     let out = transact(&g.root, "profile", &format!("Save profile {name}"), |_, st| {
-        st.profiles.insert(name.to_string(), profile_of(&g.root, st, id));
+        let live = snapshot::scan(&g.root, cached(&g.root, st).as_ref())?;
+        let p = profile_of(&g.root, st, snapshot::commit(&g.root, &live)?);
+        if st.profiles.is_empty() {
+            st.profiles.insert(MAIN_PROFILE.to_string(), p.clone());
+        }
+        st.profiles.insert(name.to_string(), p);
         st.active_profile = Some(name.to_string());
         Ok(())
     })?;
@@ -321,15 +351,6 @@ pub fn profile_save(g: &GameInstall, name: &str) -> Result<Outcome> {
 
 /// The profile a game folder starts with.
 pub const MAIN_PROFILE: &str = "main";
-
-/// Saves the mod folders as the profile `main` when there is no profile yet. `Nothing` otherwise, and while the
-/// game runs.
-pub fn ensure_profile(g: &GameInstall) -> Result<Outcome> {
-    if g.running() || !state::load(&g.root)?.profiles.is_empty() {
-        return Ok(Outcome::Nothing);
-    }
-    profile_save(g, MAIN_PROFILE)
-}
 
 // The active profile's snapshot, whose hashes spare rehashing unchanged files.
 fn cached(root: &Path, st: &State) -> Option<snapshot::Manifest> {
@@ -358,14 +379,13 @@ pub fn profile_apply(g: &GameInstall, name: &str) -> Result<Outcome> {
 }
 
 fn profile_apply_now(root: &Path, name: &str) -> Result<Outcome> {
-    let st = state::load(root)?;
-    let want = st.profiles.get(name).cloned().ok_or_else(|| anyhow!("no profile {name}"))?;
-    if st.active_profile.as_deref() == Some(name) {
+    if state::load(root)?.active_profile.as_deref() == Some(name) {
         return Ok(Outcome::Nothing);
     }
-    let live = snapshot::scan(root, cached(root, &st).as_ref())?;
-    let id = snapshot::commit(root, &live)?;
     let out = transact(root, "profile", &format!("Switch to profile {name}"), |tx, st| {
+        let want = st.profiles.get(name).cloned().ok_or_else(|| anyhow!("no profile {name}"))?;
+        let live = snapshot::scan(root, cached(root, st).as_ref())?;
+        let id = snapshot::commit(root, &live)?;
         if let Some(active) = st.active_profile.clone().filter(|a| st.profiles.contains_key(a)) {
             let p = profile_of(root, st, id);
             st.profiles.insert(active, p);
@@ -415,6 +435,11 @@ pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapP
     let mut ops = pending::load(&g.root).ops;
     let kept: Vec<Op> = if at_boot { ops.iter().filter(|o| matches!(o, Op::Runtime)).cloned().collect() } else { Vec::new() };
     ops.retain(|o| !at_boot || !matches!(o, Op::Runtime));
+    // What is left goes back to disk after every change, so a process killed halfway doesn't apply one twice.
+    let save = |rest: &[Op]| -> Result<()> {
+        let left = [rest, &kept[..]].concat();
+        if left.is_empty() { pending::clear(&g.root) } else { fsx::write_json(&join(&g.root, pending::FILE), &pending::Pending { schema: crate::SCHEMA, ops: left }) }
+    };
     for (i, op) in ops.iter().enumerate() {
         let r = match op {
             Op::Install { staged, record } => apply_install(&g.root, staged, record.clone()),
@@ -424,15 +449,12 @@ pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapP
             Op::Runtime => crate::game::update_runtime(g, &boot()),
         };
         if let Err(e) = r {
-            fsx::write_json(&join(&g.root, pending::FILE), &pending::Pending { schema: crate::SCHEMA, ops: [&ops[i..], &kept[..]].concat() })?;
+            save(&ops[i..])?;
             return Err(e.context("applying a pending change"));
         }
+        save(&ops[i + 1..])?;
     }
-    if kept.is_empty() {
-        pending::clear(&g.root)?;
-    } else {
-        fsx::write_json(&join(&g.root, pending::FILE), &pending::Pending { schema: crate::SCHEMA, ops: kept })?;
-    }
+    save(&[])?;
     Ok(ops.len())
 }
 
@@ -628,6 +650,31 @@ mod tests {
         profile_apply(&g, "tournament").unwrap();
         assert!(root.join("Mods/B.dll.disabled").is_file());
         assert!(root.join("Mods/A/Info.json").is_file());
+    }
+
+    #[test]
+    fn a_provider_slug_stays_inside_staging() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let ex = crate::archive::Extracted { loader: "umm".into(), files: vec![("Mods/X/Info.json".into(), b"{}".to_vec())] };
+        let (id, _) = unpack(&game(root), ex, "X", "../../../../escape").unwrap();
+        assert!(!id.contains(['/', '\\']) && !id.contains(".."), "{id}");
+        assert!(staging(root).join(&id).join("Mods/X/Info.json").is_file());
+    }
+
+    #[test]
+    fn a_queue_cut_short_after_an_install_goes_on() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let g = game(root);
+        let a = stage_files(root, "a", &[("Mods/A/Info.json", "{\"Id\":\"A\"}")]);
+        pending::push(root, Op::Install { staged: "a".into(), record: a.clone() }).unwrap();
+        pending::push(root, Op::Toggle { key: "Mods/A".into(), enabled: false }).unwrap();
+        // The run that installed it was killed before it took the install off the queue.
+        apply_install(root, "a", a).unwrap();
+        assert_eq!(apply_pending(&g, &|| unreachable!(), false).unwrap(), 2);
+        assert!(root.join("Mods/A/Info.json.disabled").is_file());
+        assert!(!root.join(pending::FILE).exists());
     }
 
     #[test]

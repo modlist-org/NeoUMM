@@ -302,19 +302,23 @@ namespace HarmonyLib
 					var operand => operand,
 				};
 
-			foreach (var handler in body.ExceptionHandlers)
+			// Handlers of one try region share one exception block: try{}catch(A){}catch(B){}, not nested trys.
+			foreach (var group in body.ExceptionHandlers.GroupBy(handler => new { handler.TryStart, handler.TryEnd }))
 			{
-				codeOf[handler.TryStart].blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginExceptionBlock));
-				codeOf[handler.HandlerEnd?.Previous ?? body.Instructions[body.Instructions.Count - 1]].blocks.Add(new ExceptionBlock(ExceptionBlockType.EndExceptionBlock));
-				var type = handler.HandlerType switch
+				codeOf[group.Key.TryStart].blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginExceptionBlock));
+				codeOf[group.Last().HandlerEnd?.Previous ?? body.Instructions[body.Instructions.Count - 1]].blocks.Add(new ExceptionBlock(ExceptionBlockType.EndExceptionBlock));
+				foreach (var handler in group)
 				{
-					ExceptionHandlerType.Catch => ExceptionBlockType.BeginCatchBlock,
-					ExceptionHandlerType.Filter => ExceptionBlockType.BeginExceptFilterBlock,
-					ExceptionHandlerType.Finally => ExceptionBlockType.BeginFinallyBlock,
-					_ => ExceptionBlockType.BeginFaultBlock,
-				};
-				var start = handler.HandlerType == ExceptionHandlerType.Filter ? handler.FilterStart : handler.HandlerStart;
-				codeOf[start].blocks.Add(new ExceptionBlock(type, type == ExceptionBlockType.BeginCatchBlock ? (Type)Reflect(handler.CatchType) : null));
+					var type = handler.HandlerType switch
+					{
+						ExceptionHandlerType.Catch => ExceptionBlockType.BeginCatchBlock,
+						ExceptionHandlerType.Filter => ExceptionBlockType.BeginExceptFilterBlock,
+						ExceptionHandlerType.Finally => ExceptionBlockType.BeginFinallyBlock,
+						_ => ExceptionBlockType.BeginFaultBlock,
+					};
+					var start = handler.HandlerType == ExceptionHandlerType.Filter ? handler.FilterStart : handler.HandlerStart;
+					codeOf[start].blocks.Add(new ExceptionBlock(type, type == ExceptionBlockType.BeginCatchBlock ? (Type)Reflect(handler.CatchType) : null));
+				}
 			}
 			return result;
 		}

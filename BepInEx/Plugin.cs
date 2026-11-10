@@ -191,6 +191,24 @@ namespace BepInEx
 
         public static Encoding UTF8NoBom { get; } = new UTF8Encoding(false);
 
+        // One step where the platform can; File.Replace is missing on some old Mono builds, so then delete-then-move.
+        internal static void ReplaceFile(string source, string destination)
+        {
+            if (File.Exists(destination))
+            {
+                try
+                {
+                    File.Replace(source, destination, null);
+                    return;
+                }
+                catch (Exception e) when (e is NotImplementedException || e is PlatformNotSupportedException || e is IOException)
+                {
+                }
+                File.Delete(destination);
+            }
+            File.Move(source, destination);
+        }
+
         public static bool TryDo(Action action, out Exception exception)
         {
             exception = null;

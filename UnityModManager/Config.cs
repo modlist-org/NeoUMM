@@ -47,16 +47,23 @@ namespace UnityModManagerNet
             {
                 try
                 {
-                    ModParams.Clear();
+                    // Updated in place so mods missing this run keep their saved entry.
                     foreach (var mod in modEntries)
                     {
-                        ModParams.Add(new Mod { Id = mod.Info.Id, Enabled = mod.Enabled, Hotkey = mod.Hotkey });
+                        var p = ModParams.Find(x => x.Id == mod.Info.Id);
+                        if (p == null)
+                            ModParams.Add(p = new Mod { Id = mod.Info.Id });
+                        p.Enabled = mod.Enabled;
+                        p.Hotkey = mod.Hotkey;
                     }
-                    using (var writer = new StreamWriter(filepath))
+                    var serializer = new XmlSerializer(typeof(Param));
+                    Utils.WriteAtomic(filepath, stream =>
                     {
-                        var serializer = new XmlSerializer(typeof(Param));
-                        serializer.Serialize(writer, this);
-                    }
+                        using (var writer = new StreamWriter(stream))
+                        {
+                            serializer.Serialize(writer, this);
+                        }
+                    });
                 }
                 catch (Exception e)
                 {

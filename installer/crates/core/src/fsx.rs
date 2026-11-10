@@ -16,7 +16,8 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
     }
-    replace(&tmp, path)?;
+    // Replaces an existing file on Windows too (MoveFileExW with MOVEFILE_REPLACE_EXISTING).
+    fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -33,18 +34,6 @@ pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
 
 pub fn strip_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
-}
-
-/// Renames over an existing file (Windows' rename refuses to replace).
-pub fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    match fs::rename(from, to) {
-        Ok(()) => Ok(()),
-        Err(e) if cfg!(windows) && to.is_file() => {
-            fs::remove_file(to)?;
-            fs::rename(from, to).map_err(|_| e)
-        }
-        Err(e) => Err(e),
-    }
 }
 
 /// A path inside a game folder, with `/` separators. Refuses absolute paths and `..`, so an archive or a provider

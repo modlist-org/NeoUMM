@@ -25,7 +25,7 @@ namespace UnityModManagerNet
                 {
                     var gameRoot = Path.GetDirectoryName(Application.dataPath);
                     var baseDirectory = Path.GetFullPath(gameRoot);
-                    if (!HasMelons(Path.Combine(baseDirectory, "Mods")))
+                    if (!HasMelons(modsPath))
                         return;
                     if (AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "MelonLoader"))
                     {
@@ -62,10 +62,10 @@ namespace UnityModManagerNet
             // Plugins: DLLs in the folder and in subfolders with a manifest.json. Mods: each MelonLoader mod has its own
             // folder (UMM mods' folders have an Info.json); loose DLLs count too, so the loader can say they aren't loaded.
             static bool HasMelons(string dir)
-                => Directory.Exists(dir) && (Directory.GetFiles(dir, "*.dll").Length > 0 || Directory.GetDirectories(dir).Any(d => File.Exists(Path.Combine(d, "manifest.json")) || (!Directory.GetFiles(d).Any(f => Path.GetFileName(f).ToLowerInvariant().StartsWith("info.json")) && Directory.GetFiles(d, "*.dll").Length > 0 && !BepInExPlugins.HoldsPlugin(d))));
+                => Directory.Exists(dir) && (Directory.GetFiles(dir, "*.dll").Length > 0 || Directory.GetDirectories(dir).Any(d => File.Exists(Path.Combine(d, "manifest.json")) || (!Directory.GetFiles(d).Any(f => Path.GetFileName(f).ToLowerInvariant().StartsWith("info.json")) && Directory.GetFiles(d, "*.dll").Length > 0 && !BepInExPlugins.ModFolders().Contains(d))));
 
             [MethodImpl(MethodImplOptions.NoInlining)]
-            static void StartPlugins(string baseDirectory, string gameRoot) => MelonLoader.Host.StartPlugins(baseDirectory, gameRoot, Log);
+            static void StartPlugins(string baseDirectory, string gameRoot) => MelonLoader.Host.StartPlugins(baseDirectory, gameRoot, modsPath, BepInExPlugins.ModFolders(), Log);
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             static void StartModsCore() => MelonLoader.Host.StartMods();

@@ -270,10 +270,23 @@ namespace MelonLoader
         {
             foreach (var entry in Entries)
             {
-                entry.CommitEdit();
-                var value = entry.GetValueAsString();
-                if (value != null && (!entry.DontSaveDefault || value != entry.GetDefaultValueAsString()))
-                    FileOrDefault.SetValue(Identifier, entry.Identifier, Toml.Write(entry.BoxedValue), entry.Description, entry.Comment);
+                try
+                {
+                    entry.CommitEdit();
+                    var value = entry.GetValueAsString();
+                    if (value != null && (!entry.DontSaveDefault || value != entry.GetDefaultValueAsString()))
+                        FileOrDefault.SetValue(Identifier, entry.Identifier, Toml.Write(entry.BoxedValue), entry.Description, entry.Comment);
+                    else
+                    {
+                        // Otherwise the old value stays in the file and comes back on the next load.
+                        FileOrDefault.RemoveValue(Identifier, entry.Identifier);
+                        FileOrDefault.RemoveTable(Identifier + "." + entry.Identifier);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MelonLogger.Warning($"Preferences entry '{Identifier}.{entry.Identifier}' could not be saved: {ex.Message}");
+                }
             }
         }
     }
@@ -455,7 +468,16 @@ namespace MelonLoader.Preferences
         {
             value ??= Activator.CreateInstance(SystemType);
             foreach (var member in Toml.Members(SystemType))
-                FileOrDefault.SetValue(Identifier, member.Name, Toml.Write(Toml.Get(member, value)), null, null);
+            {
+                try
+                {
+                    FileOrDefault.SetValue(Identifier, member.Name, Toml.Write(Toml.Get(member, value)), null, null);
+                }
+                catch (Exception ex)
+                {
+                    MelonLogger.Warning($"Preferences value '{Identifier}.{member.Name}' could not be saved: {ex.Message}");
+                }
+            }
         }
     }
 }

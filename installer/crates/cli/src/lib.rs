@@ -523,7 +523,6 @@ pub fn run() -> Result<()> {
         }
         Cmd::Profile(c) => {
             let g = game(&cli, &s)?;
-            ops::ensure_profile(&g)?;
             match c {
                 ProfileCmd::List => {
                     let st = state::load(&g.root)?;

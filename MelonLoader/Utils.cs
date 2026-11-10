@@ -56,6 +56,8 @@ namespace MelonLoader
                 queue.Remove(coroutineToken as IEnumerator);
             else if (coroutineToken is UnityEngine.Coroutine coroutine)
                 Host.component.StopCoroutine(coroutine);
+            else if (coroutineToken is IEnumerator routine)
+                Host.component.StopCoroutine(routine);
         }
     }
 
@@ -270,7 +272,7 @@ namespace MelonLoader.Utils
         public static string SupportModuleDirectory => Path.Combine(DependenciesDirectory, "SupportModules");
         public static string CompatibilityLayerDirectory => Path.Combine(DependenciesDirectory, "CompatibilityLayers");
         public static string Il2CppAssemblyGeneratorDirectory => Path.Combine(DependenciesDirectory, "Il2CppAssemblyGenerator");
-        public static string ModsDirectory => Path.Combine(MelonBaseDirectory, "Mods");
+        public static string ModsDirectory => Host.ModsDirectory ?? Path.Combine(MelonBaseDirectory, "Mods");
         // NeoUMM keeps everything of a MelonLoader mod in its own folder in Mods/: a mod asking for these gets that folder.
         public static string PluginsDirectory => Host.CallerFolder() ?? Path.Combine(MelonBaseDirectory, "Plugins");
         public static string UserLibsDirectory => Host.CallerFolder() ?? Path.Combine(MelonBaseDirectory, "UserLibs");

@@ -8,7 +8,7 @@ enum Part {
     Text(String),
 }
 
-fn parts(v: &str) -> (Vec<Part>, bool) {
+fn parts(v: &str) -> Vec<Part> {
     // Build metadata (`+…`) never orders versions; a pre-release tag (`-beta`, `_alpha`) sorts before the release.
     let v = v.trim().trim_start_matches(['v', 'V']);
     let v = v.split('+').next().unwrap_or("");
@@ -46,15 +46,13 @@ fn parts(v: &str) -> (Vec<Part>, bool) {
     if !pre && out.iter().any(|p| matches!(p, Part::Text(_))) {
         let i = out.iter().position(|p| matches!(p, Part::Text(_))).unwrap();
         out.insert(i, Part::Text(String::new()));
-        pre = true;
     }
-    (out, pre)
+    out
 }
 
 /// Orders two versions. Missing parts count as zero (`1.2` == `1.2.0`); a pre-release is older than its release.
 pub fn compare(a: &str, b: &str) -> Ordering {
-    let (pa, _) = parts(a);
-    let (pb, _) = parts(b);
+    let (pa, pb) = (parts(a), parts(b));
     let n = pa.len().max(pb.len());
     for i in 0..n {
         let x = pa.get(i);

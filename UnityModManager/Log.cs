@@ -167,6 +167,15 @@ namespace UnityModManagerNet
                 }
             }
 
+            internal static string[] HistoryTail()
+            {
+                lock (buffer)
+                {
+                    var start = Math.Max(0, history.Count - historyCapacity);
+                    return history.GetRange(start, history.Count - start).ToArray();
+                }
+            }
+
             private static float timer;
 
             internal static void Watcher(float dt)
@@ -228,27 +237,30 @@ namespace UnityModManagerNet
 
             public static void Clear()
             {
-                buffer.Clear();
-                history.Clear();
-                if (File.Exists(filepath) && !hasErrors)
+                lock (buffer)
                 {
-                    try
+                    buffer.Clear();
+                    history.Clear();
+                    if (File.Exists(filepath) && !hasErrors)
                     {
-                        File.Delete(filepath);
-                    }
-                    catch (UnauthorizedAccessException e)
-                    {
-                        hasErrors = true;
-                        Console.WriteLine(PrefixException + e.ToString());
-                        Console.WriteLine(Prefix + "Uncheck the read-only box from the UnityModManager folder.");
-                        history.Add(PrefixException + e.ToString());
-                        history.Add(Prefix + "Uncheck the read-only box from the UnityModManager folder.");
-                    }
-                    catch (Exception e)
-                    {
-                        hasErrors = true;
-                        Console.WriteLine(PrefixException + e.ToString());
-                        history.Add(PrefixException + e.ToString());
+                        try
+                        {
+                            File.Delete(filepath);
+                        }
+                        catch (UnauthorizedAccessException e)
+                        {
+                            hasErrors = true;
+                            Console.WriteLine(PrefixException + e.ToString());
+                            Console.WriteLine(Prefix + "Uncheck the read-only box from the UnityModManager folder.");
+                            history.Add(PrefixException + e.ToString());
+                            history.Add(Prefix + "Uncheck the read-only box from the UnityModManager folder.");
+                        }
+                        catch (Exception e)
+                        {
+                            hasErrors = true;
+                            Console.WriteLine(PrefixException + e.ToString());
+                            history.Add(PrefixException + e.ToString());
+                        }
                     }
                 }
             }

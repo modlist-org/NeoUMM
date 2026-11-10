@@ -138,6 +138,8 @@ pub fn checkout(tx: &mut Tx, live: &Manifest, id: &str) -> Result<()> {
 /// Removes store files nothing can reach: not the profiles in the state, nor those of any state a revert could
 /// bring back.
 pub fn gc(root: &Path) -> Result<()> {
+    // Snapshots are stored inside a transaction (under this lock) before the state names them.
+    let _lock = journal::lock(root)?;
     let mut ids = BTreeSet::new();
     let mut take = |st: &State| ids.extend(st.profiles.values().filter_map(|p| p.snapshot.clone()));
     take(&state::load(root)?);

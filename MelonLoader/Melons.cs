@@ -191,11 +191,14 @@ namespace MelonLoader
             catch (Exception ex)
             {
                 MelonLogger.Error($"Failed to register {MelonTypeName} '{MelonAssembly.Location}': Melon failed to initialize!\n{ex}");
-                Registered = false;
+                AbortRegister();
                 return false;
             }
             if (!RegisterInternal())
+            {
+                AbortRegister();
                 return false;
+            }
 
             _registeredMelons.Add(this);
             MelonLogger.Msg($"{MelonTypeName} '{Info.Name}' v{Info.Version} by {Info.Author}{(AdditionalCredits == null ? "" : $" ({AdditionalCredits.Credits})")} loaded from {Path.GetFileName(MelonAssembly.Location)}.");
@@ -211,6 +214,13 @@ namespace MelonLoader
             else
                 MelonEvents.OnApplicationLateStart.Subscribe(OnLateInitializeMelon, Priority, true);
             return true;
+        }
+
+        void AbortRegister()
+        {
+            Registered = false;
+            // Drops what RegisterCallbacks subscribed; an assembly holds only this one melon (LoadMelons).
+            MelonAssembly.OnUnregister.Invoke();
         }
 
         internal void HarmonyInit()

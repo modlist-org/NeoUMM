@@ -13,7 +13,6 @@ namespace UnityModManagerNet
     {
         private static readonly Version VER_0 = new Version();
         private static readonly Version VER_0_13 = new Version(0, 13);
-        private static readonly Version VER_2018_2 = new Version(2018, 2);
 
         /// <summary>
         /// Contains version of UnityEngine
@@ -41,11 +40,6 @@ namespace UnityModManagerNet
         /// Path to Mods folder
         /// </summary>
         public static string modsPath { get; private set; }
-
-        /// <summary>
-        /// [0.28.0]
-        /// </summary>
-        internal static readonly List<TextureReplacer.Skin> allSkins = new List<TextureReplacer.Skin>();
 
         /// <summary>
         /// [0.26.0]
@@ -412,9 +406,7 @@ namespace UnityModManagerNet
                     ResumeGC();
             }
 
-            //ApplySkins();
-
-            Logger.Log($"Finish. Successful loaded {modEntries.Count(x => !x.ErrorOnLoading)}/{countMods} mods.".ToUpper());
+            Logger.Log($"Finish. Successful loaded {modEntries.Count(x => !x.ErrorOnLoading)}/{countMods} mods.".ToUpperInvariant());
             if (bootClock != null)
                 Logger.Log($"Ready in {bootClock.ElapsedMilliseconds} ms since Doorstop entry.");
             Console.WriteLine();
@@ -480,9 +472,8 @@ namespace UnityModManagerNet
                     string jsonPath = Path.Combine(dir, Config.ModInfo);
                     if (!File.Exists(jsonPath))
                     {
-                        jsonPath = Path.Combine(dir, Config.ModInfo.ToLower());
+                        jsonPath = Path.Combine(dir, Config.ModInfo.ToLowerInvariant());
                     }
-                    ModEntry modEntry;
                     if (File.Exists(jsonPath))
                     {
                         countMods++;
@@ -509,58 +500,13 @@ namespace UnityModManagerNet
                                 }
                             }
 
-                            modEntry = new ModEntry(modInfo, dir + Path.DirectorySeparatorChar);
-                            mods.Add(modInfo.Id, modEntry);
+                            mods.Add(modInfo.Id, new ModEntry(modInfo, dir + Path.DirectorySeparatorChar));
                         }
                         catch (Exception exception)
                         {
                             Logger.Error($"Error parsing file '{jsonPath}'.");
                             Logger.LogException(exception);
                             continue;
-                        }
-
-                        var trFolder = Path.Combine(dir, "TextureReplacer");
-                        if (Directory.Exists(trFolder))
-                        {
-                            foreach (string skinDir in Directory.GetDirectories(trFolder))
-                            {
-                                try
-                                {
-                                    string trJsonPath = Path.Combine(skinDir, "skin.json");
-                                    TextureReplacer.Skin skin;
-                                    if (File.Exists(trJsonPath))
-                                    {
-                                        skin = TinyJson.JSONParser.FromJson<TextureReplacer.Skin>(File.ReadAllText(trJsonPath));
-                                    }
-                                    else
-                                    {
-                                        skin = new TextureReplacer.Skin() { Name = new DirectoryInfo(skinDir).Name };
-                                    }
-                                    skin.modEntry = modEntry;
-                                    skin.textures = new Dictionary<string, TextureReplacer.Skin.texture>();
-                                    modEntry.Skins.Add(skin);
-
-                                    foreach (string file in Directory.GetFiles(skinDir))
-                                    {
-                                        if (file.EndsWith("skin.json"))
-                                        {
-                                        }
-                                        else if (file.EndsWith(".png") || file.EndsWith(".jpg"))
-                                        {
-                                            skin.textures[Path.GetFileNameWithoutExtension(file)] = new TextureReplacer.Skin.texture { Path = file };
-                                        }
-                                        else
-                                        {
-                                            Logger.Log($"Unsupported file format for '{file}'.");
-                                        }
-                                    }
-                                }
-                                catch (Exception exception)
-                                {
-                                    Logger.Error($"Error");
-                                    Logger.LogException(exception);
-                                }
-                            }
                         }
                     }
                     else
@@ -581,74 +527,32 @@ namespace UnityModManagerNet
             }
         }
 
-        static MethodInfo GetTexturePropertyNames = typeof(Material).GetMethod("GetTexturePropertyNames", new Type[] { typeof(List<string>) });
-        static List<string> texturePropertyNames = new List<string>();
-
-        internal static void ApplySkins()
+        private static void DFS(string id, Dictionary<string, ModEntry> mods, HashSet<string> visited)
         {
-            if (unityVersion < VER_2018_2)
-                return;
-
-            Logger.Log($"Replacing textures.");
-
-            var materials = Resources.FindObjectsOfTypeAll<Material>();
-
-            foreach (var skin in allSkins)
-            {
-                if (skin.Conditions.IsEmpty)
-                {
-                    foreach(var mat in materials)
-                    {
-                        texturePropertyNames.Clear();
-                        GetTexturePropertyNames.Invoke(mat, new object[] { texturePropertyNames });
-
-                        foreach(var p in texturePropertyNames)
-                        {
-                            var tex = mat.GetTexture(p);
-                            if (tex && !string.IsNullOrEmpty(tex.name) && tex is Texture2D tex2d)
-                            {
-                                foreach(var kv in skin.textures)
-                                {
-                                    if (tex.name == kv.Key)
-                                    {
-                                        mat.SetTexture(p, kv.Value.Texture);
-                                        Logger.Log($"Replaced texture '{tex.name}' in material '{mat.name}'.");
-                                        if (!kv.Value.Previous)
-                                            kv.Value.Previous = tex2d;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        private static void DFS(string id, Dictionary<string, ModEntry> mods)
-        {
-            if (modEntries.Any(m => m.Info.Id == id))
+            // Marked before recursing so a dependency cycle terminates instead of overflowing the stack.
+            if (!visited.Add(id))
             {
                 return;
             }
             foreach (var req in mods[id].Requirements.Keys)
             {
                 if (mods.ContainsKey(req))
-                    DFS(req, mods);
+                    DFS(req, mods, visited);
             }
             foreach (var req in mods[id].LoadAfter)
             {
                 if (mods.ContainsKey(req))
-                    DFS(req, mods);
+                    DFS(req, mods, visited);
             }
             modEntries.Add(mods[id]);
         }
 
         private static void TopoSort(Dictionary<string, ModEntry> mods)
         {
+            var visited = new HashSet<string>();
             foreach (var id in mods.Keys)
             {
-                DFS(id, mods);
+                DFS(id, mods, visited);
             }
         }
 

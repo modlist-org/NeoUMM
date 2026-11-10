@@ -183,8 +183,8 @@ namespace UnityModManagerNet
         private static IEnumerator DownloadString(string url, UnityAction<string, string> handler)
         {
             var orgUrl = url;
-            var www = UnityWebRequest.Get(url);
-            if (ParseNexusUrl(url, out string nexusGame, out string nexusModId))
+            var nexus = ParseNexusUrl(url, out string nexusGame, out string nexusModId);
+            if (nexus)
             {
                 if (string.IsNullOrEmpty(InstallerParams.APIkey))
                 {
@@ -196,33 +196,37 @@ namespace UnityModManagerNet
                     yield break;
                 }
                 url = $"https://api.nexusmods.com/v1/games/{nexusGame}/mods/{nexusModId}.json";
-                www = UnityWebRequest.Get(url);
-                www.SetRequestHeader("Content-Type", "application/json");
-                www.SetRequestHeader("apikey", InstallerParams.APIkey);
-                www.SetRequestHeader("Application-Version", version.ToString());
-                www.SetRequestHeader("Application-Name", "UnityModManager");
             }
-            yield return www.Send();
+            using (var www = UnityWebRequest.Get(url))
+            {
+                if (nexus)
+                {
+                    www.SetRequestHeader("Content-Type", "application/json");
+                    www.SetRequestHeader("apikey", InstallerParams.APIkey);
+                    www.SetRequestHeader("Application-Version", version.ToString());
+                    www.SetRequestHeader("Application-Name", "UnityModManager");
+                }
+                yield return www.Send();
 
-            MethodInfo isError;
-            var ver = ParseVersion(Application.unityVersion);
-            if (ver.Major >= 2017)
-            {
-                isError = typeof(UnityWebRequest).GetMethod("get_isNetworkError");
-            }
-            else
-            {
-                isError = typeof(UnityWebRequest).GetMethod("get_isError");
-            }
+                MethodInfo isError;
+                if (unityVersion.Major >= 2017)
+                {
+                    isError = typeof(UnityWebRequest).GetMethod("get_isNetworkError");
+                }
+                else
+                {
+                    isError = typeof(UnityWebRequest).GetMethod("get_isError");
+                }
 
-            if (isError == null || (bool)isError.Invoke(www, null))
-            {
-                Logger.Log(www.error);
-                Logger.Log(string.Format("Error downloading '{0}'.", url));
-                yield break;
+                if (isError == null || (bool)isError.Invoke(www, null))
+                {
+                    Logger.Log(www.error);
+                    Logger.Log(string.Format("Error downloading '{0}'.", url));
+                    yield break;
+                }
+                Params.LastUpdateCheck = DateTime.Now;
+                handler(www.downloadHandler.text, orgUrl);
             }
-            Params.LastUpdateCheck = DateTime.Now;
-            handler(www.downloadHandler.text, orgUrl);
         }
 
         private static IEnumerator DownloadString_5_3(string url, UnityAction<string, string> handler)

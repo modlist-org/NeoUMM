@@ -24,6 +24,9 @@ namespace MelonLoader
 
         static readonly List<string> searchDirectories = new List<string>();
         static List<string> modFolders = new List<string>();
+        internal static string ModsDirectory;
+        // BepInEx plugins' folders in Mods/, found by NeoUMM (NeoUMM's BepInEx loads them).
+        static ICollection<string> bepInExFolders = new string[0];
 
         internal static void Log(int kind, string section, string text)
         {
@@ -67,7 +70,7 @@ namespace MelonLoader
             foreach (var dir in Directory.GetDirectories(root))
             {
                 var name = Path.GetFileName(dir);
-                if (name.StartsWith("~") || name.StartsWith(".") || name == "Broken" || name == "Retired" || name == "Disabled" || IsUmmFolder(dir) || IsBepInExFolder(dir))
+                if (name.StartsWith("~") || name.StartsWith(".") || name == "Broken" || name == "Retired" || name == "Disabled" || IsUmmFolder(dir) || bepInExFolders.Contains(dir))
                     continue;
                 result.AddRange(Folders(dir));
             }
@@ -103,34 +106,17 @@ namespace MelonLoader
             return null;
         }
 
-        /// <summary>A BepInEx plugin's folder (a DLL in it names BepInPlugin): NeoUMM's BepInEx loads it.</summary>
-        internal static bool IsBepInExFolder(string dir)
-        {
-            var marker = System.Text.Encoding.ASCII.GetBytes("BepInPlugin\0");
-            return Directory.GetFiles(dir, "*.dll", SearchOption.AllDirectories).Any(f =>
-            {
-                var data = File.ReadAllBytes(f);
-                for (var i = 0; i + marker.Length <= data.Length; i++)
-                {
-                    var j = 0;
-                    while (j < marker.Length && data[i + j] == marker[j])
-                        j++;
-                    if (j == marker.Length)
-                        return true;
-                }
-                return false;
-            });
-        }
-
         /// <summary>A UMM mod's folder: it has an Info.json, on or off.</summary>
         internal static bool IsUmmFolder(string dir)
             => Directory.GetFiles(dir).Any(f => { var n = Path.GetFileName(f).ToLowerInvariant(); return n == "info.json" || n == "info.json.disabled"; });
 
         /// <summary>MelonLoader's startup up to the plugins' OnApplicationEarlyStart. Runs before the UMM mods load.</summary>
-        internal static void StartPlugins(string baseDirectory, string gameRootDirectory, Action<int, string, string> sink)
+        internal static void StartPlugins(string baseDirectory, string gameRootDirectory, string modsDirectory, ICollection<string> bepInExModFolders, Action<int, string, string> sink)
         {
             BaseDirectory = baseDirectory;
             GameRootDirectory = gameRootDirectory;
+            ModsDirectory = modsDirectory;
+            bepInExFolders = bepInExModFolders;
             Sink = sink;
             MelonLogger.Msg($"MelonLoader API {Properties.BuildInfo.Version} for NeoUMM. Base directory: {BaseDirectory}");
 
@@ -213,13 +199,7 @@ namespace MelonLoader
                     continue;
                 var melonAssembly = MelonAssembly.LoadMelonAssembly(path, assembly, false);
                 melonAssembly.LoadMelons();
-                foreach (var melon in melonAssembly.LoadedMelons)
-                {
-                    if (melon is T typed)
-                        melons.Add(typed);
-                    else
-                        MelonLogger.Warning($"Failed to load Melon '{melon.Info.Name}' from '{path}': it is a {melon.MelonTypeName}, so it belongs in the {(melon is MelonPlugin ? "Plugins" : "Mods")} folder.");
-                }
+                melons.AddRange(melonAssembly.LoadedMelons.OfType<T>());
             }
             return melons;
         }

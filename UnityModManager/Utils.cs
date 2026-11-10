@@ -31,32 +31,30 @@ namespace UnityModManagerNet
             }).Start();
         }
 
+        // First digit run rather than leading digits, so "v1.2" still reads as 1.2.
+        static readonly Regex VersionDigits = new Regex(@"\d+");
+
         public static Version ParseVersion(string str)
         {
-            var array = str.Split('.');
-            if (array.Length >= 4)
+            if (string.IsNullOrEmpty(str))
+                return new Version();
+
+            // Pre-release and build suffixes ("1.0.0-rc1", "1.0.0+abc") are not part of the number.
+            var end = str.IndexOfAny(new[] { '-', '+' });
+            var array = (end == -1 ? str : str.Substring(0, end)).Split('.');
+            var parts = new int[4];
+            var count = Math.Min(Math.Max(array.Length, 2), 4);
+            for (int i = 0; i < array.Length && i < 4; i++)
             {
-                var regex = new Regex(@"\D");
-                return new Version(int.Parse(regex.Replace(array[0], "")), int.Parse(regex.Replace(array[1], "")), int.Parse(regex.Replace(array[2], "")), int.Parse(regex.Replace(array[3], "")));
-            }
-            else if (array.Length >= 3)
-            {
-                var regex = new Regex(@"\D");
-                return new Version(int.Parse(regex.Replace(array[0], "")), int.Parse(regex.Replace(array[1], "")), int.Parse(regex.Replace(array[2], "")));
-            }
-            else if (array.Length >= 2)
-            {
-                var regex = new Regex(@"\D");
-                return new Version(int.Parse(regex.Replace(array[0], "")), int.Parse(regex.Replace(array[1], "")));
-            }
-            else if (array.Length >= 1)
-            {
-                var regex = new Regex(@"\D");
-                return new Version(int.Parse(regex.Replace(array[0], "")), 0);
+                int.TryParse(VersionDigits.Match(array[i]).Value, out parts[i]);
             }
 
-            Logger.Error($"Error parsing version {str}");
-            return new Version();
+            switch (count)
+            {
+                case 2: return new Version(parts[0], parts[1]);
+                case 3: return new Version(parts[0], parts[1], parts[2]);
+                default: return new Version(parts[0], parts[1], parts[2], parts[3]);
+            }
         }
 
         public static bool ParseNexusUrl(string url, out string game, out string id)
@@ -155,6 +153,40 @@ namespace UnityModManagerNet
 
     public static partial class Utils
     {
+        /// <summary>
+        /// Writes to a temp file first so a failed write leaves the existing file intact.
+        /// </summary>
+        internal static void WriteAtomic(string path, Action<Stream> write)
+        {
+            var tmp = path + ".tmp";
+            try
+            {
+                using (var stream = File.Create(tmp))
+                {
+                    write(stream);
+                }
+            }
+            catch
+            {
+                try { File.Delete(tmp); } catch { }
+                throw;
+            }
+            if (File.Exists(path))
+            {
+                // One step where the platform can; File.Replace is missing on some old Mono builds.
+                try
+                {
+                    File.Replace(tmp, path, null);
+                    return;
+                }
+                catch (Exception e) when (e is NotImplementedException || e is PlatformNotSupportedException || e is IOException)
+                {
+                }
+                File.Delete(path);
+            }
+            File.Move(tmp, path);
+        }
+
         /// <summary>
         /// [0.18.0]
         /// </summary>

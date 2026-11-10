@@ -26,7 +26,8 @@ namespace UnityModManagerNet
             /// <summary>What the last start applied, for the log (the logger isn't up yet when it runs).</summary>
             public static string BootLog;
 
-            // An argument as one word: without the characters that would end it.
+            // An argument as one word: without the characters that would end it. Callers put values after "--" or as
+            // "--option=value", so one starting with '-' can't become a flag.
             public static string Word(string text) => "\"" + (text ?? "").Replace("\"", "").Replace("\\", "").Trim() + "\"";
 
             static int Run(string args, int timeout, out string output, out string error)
@@ -168,7 +169,7 @@ namespace UnityModManagerNet
 
             string mExploreQuery = "", mExploreError;
             FoundMod[] mExplore;
-            int mExplorePage = 1, mExplorePages;
+            int mExplorePage = 1, mExplorePages, mExploreRequest;
             bool mExploreMore, mExploreBusy;
             // Installs asked for in this run: slug to null (working), "" (queued) or the error.
             readonly Dictionary<string, string> mInstalls = new Dictionary<string, string>();
@@ -183,10 +184,11 @@ namespace UnityModManagerNet
             {
                 mExploreBusy = true;
                 mExploreError = null;
-                var query = mExploreQuery;
-                Installer.Ask("--json search " + Installer.Word(query) + " --page " + page, (ok, text) =>
+                var request = ++mExploreRequest;
+                Installer.Ask("--json search --page " + page + " -- " + Installer.Word(mExploreQuery), (ok, text) =>
                 {
-                    if (query != mExploreQuery && mExplore != null)
+                    // Answers can come out of order: only the last search's counts.
+                    if (request != mExploreRequest)
                         return;
                     mExploreBusy = false;
                     FoundPage found = null;
@@ -212,8 +214,8 @@ namespace UnityModManagerNet
             void Install(FoundMod mod)
             {
                 mInstalls[mod.slug] = null;
-                var branch = mBranches.TryGetValue(mod.slug, out var picked) ? " --branch " + Installer.Word(picked) : "";
-                Installer.Ask("install " + Installer.Word(mod.slug) + " --provider " + Installer.Word(mod.provider) + branch, (ok, text) =>
+                var branch = mBranches.TryGetValue(mod.slug, out var picked) ? " --branch=" + Installer.Word(picked) : "";
+                Installer.Ask("install --provider=" + Installer.Word(mod.provider) + branch + " -- " + Installer.Word(mod.slug), (ok, text) =>
                 {
                     mInstalls[mod.slug] = ok ? "" : text;
                     if (!ok)

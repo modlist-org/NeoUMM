@@ -383,18 +383,12 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.wizard = None;
                 }
                 let queued = x.pending > 0 && !x.running;
-                let unprofiled = !foreign && !queued && !x.running && x.st.profiles.is_empty();
                 // Which installed mods have branches to choose from (the providers' lists, cached).
                 if !x.st.mods.is_empty() {
                     let (g, ps) = (x.game.clone(), s.providers());
                     s.job(t!("job.checking_branches"), move || Msg::Branches(ops::branches(&g, &ps, &g.module).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
                 }
                 s.scan = Some(*x);
-                if unprofiled && !s.running {
-                    s.change(t!("job.making_profile"), |g| {
-                        ops::ensure_profile(g).map(|_| t!("profile.made", name = ops::MAIN_PROFILE))
-                    });
-                }
                 // Changes queued while the game ran, and it isn't running now (it closed while the app was shut).
                 if queued && !s.running && !s.pending_tried {
                     s.pending_tried = true;

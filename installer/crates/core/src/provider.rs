@@ -357,18 +357,6 @@ fn text(v: &Value, path: &Option<String>) -> Option<String> {
     }
 }
 
-fn mapped_list(cfg: &ProviderConfig, api: &JsonApi) -> Result<Vec<RemoteMod>> {
-    let mut out = Vec::new();
-    for page in 1..=200 {
-        let p = mapped_page(cfg, api, "", page)?;
-        out.extend(p.mods);
-        if !p.more {
-            break;
-        }
-    }
-    Ok(out)
-}
-
 fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> Result<Page> {
     let f = &api.fields;
     let mut out = Vec::new();
@@ -426,8 +414,9 @@ pub fn resolve(cfg: &ProviderConfig, slug: &str, want: &Want) -> Result<(RemoteM
         _ if cfg.format == MODLIST => {
             modlist_download(cfg, slug, &get_json(&format!("{}/api/mods/{slug}", base(cfg)))?, want)
         }
-        Some(api) => {
-            let m = mapped_list(cfg, api)?.into_iter().find(|m| m.slug.eq_ignore_ascii_case(slug)).ok_or_else(|| anyhow!("{slug} is not on {}", cfg.name))?;
+        Some(_) => {
+            // A mapped list URL doesn't name the game.
+            let m = list(cfg, "", "")?.into_iter().find(|m| m.slug.eq_ignore_ascii_case(slug)).ok_or_else(|| anyhow!("{slug} is not on {}", cfg.name))?;
             if m.download_url.is_empty() {
                 bail!("{slug} has no download on {}", cfg.name);
             }

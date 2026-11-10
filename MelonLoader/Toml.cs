@@ -42,7 +42,25 @@ namespace MelonLoader
             if (error)
                 return;
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-            File.WriteAllText(FilePath, Toml.Serialize(tables));
+            // Temp file then a replace, so a failed write keeps the old file. File.Replace is missing on some old Mono
+            // builds: then delete-and-move.
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, Toml.Serialize(tables));
+            var replaced = false;
+            if (File.Exists(FilePath))
+            {
+                try
+                {
+                    File.Replace(tmp, FilePath, null);
+                    replaced = true;
+                }
+                catch (Exception e) when (e is NotImplementedException || e is PlatformNotSupportedException || e is IOException)
+                {
+                    File.Delete(FilePath);
+                }
+            }
+            if (!replaced)
+                File.Move(tmp, FilePath);
             MelonPreferences.OnPreferencesSaved.Invoke(FilePath);
         }
 
@@ -223,7 +241,7 @@ namespace MelonLoader
                 case double d: return Float(d, d.ToString("R", Inv));
                 case decimal m: return Float((double)m, m.ToString(Inv));
                 case IConvertible i when IsInteger(value.GetType()): return i.ToString(Inv);
-                case IDictionary dict: return InlineTable(dict.Keys.Cast<object>().Select(k => new KeyValuePair<string, object>(k.ToString(), dict[k])));
+                case IDictionary dict: return InlineTable(dict.Keys.Cast<object>().Select(k => new KeyValuePair<string, object>(Convert.ToString(k, Inv), dict[k])));
                 case IEnumerable list: return "[" + string.Join(", ", list.Cast<object>().Select(Write).ToArray()) + "]";
             }
             var array = UnityArray(value);
@@ -317,7 +335,7 @@ namespace MelonLoader
                 var keyType = type.GetGenericArguments()[0];
                 var valueType = type.GetGenericArguments()[1];
                 foreach (var pair in table)
-                    dict[To(pair.Key, keyType)] = To(pair.Value, valueType);
+                    dict[keyType.IsAssignableFrom(typeof(string)) ? pair.Key : keyType.IsEnum ? Enum.Parse(keyType, pair.Key, true) : Convert.ChangeType(pair.Key, keyType, Inv)] = To(pair.Value, valueType);
                 return dict;
             }
             if (type.IsGenericType && typeof(IList).IsAssignableFrom(type))

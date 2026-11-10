@@ -70,6 +70,8 @@ namespace TinyJson
             {
                 if (json[i] == '\\')
                 {
+                    if (i + 1 == json.Length)
+                        break;
                     if (appendEscapeCharacter)
                         stringBuilder.Append(json[i]);
                     stringBuilder.Append(json[i + 1]);

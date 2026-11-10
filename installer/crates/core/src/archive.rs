@@ -16,6 +16,9 @@ use crate::fsx::safe_rel;
 use anyhow::{Context, Result, bail};
 use std::io::Read;
 
+/// The most an archive may unpack to.
+const MAX_UNPACKED: u64 = 4 << 30;
+
 pub struct Extracted {
     /// `umm`, `melonloader` or `bepinex`.
     pub loader: String,
@@ -67,14 +70,20 @@ pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extract
     }
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("open zip")?;
     let mut entries = Vec::new();
+    // The sizes in a zip's headers are the archive's word only: read up to a cap instead of trusting them.
+    let mut left = MAX_UNPACKED;
     for i in 0..zip.len() {
-        let mut f = zip.by_index(i)?;
+        let f = zip.by_index(i)?;
         if f.is_dir() {
             continue;
         }
         let name = safe_rel(f.name())?;
-        let mut buf = Vec::with_capacity(f.size() as usize);
-        f.read_to_end(&mut buf)?;
+        let mut buf = Vec::new();
+        let n = f.take(left + 1).read_to_end(&mut buf)? as u64;
+        if n > left {
+            bail!("{file_name}: unpacks to more than {} GiB", MAX_UNPACKED >> 30);
+        }
+        left -= n;
         entries.push((name, buf));
     }
 

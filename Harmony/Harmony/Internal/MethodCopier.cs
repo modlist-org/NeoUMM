@@ -269,19 +269,29 @@ namespace HarmonyLib
 		//
 		void ParseExceptions()
 		{
-			foreach (var exception in exceptions)
+			// Clauses sharing one try (`try {} catch (A) {} catch (B) {}`) are one block: a block per clause would nest
+			// the trys, and an exception thrown in the first handler would then be caught by the second.
+			static bool SameTry(ExceptionHandlingClause a, ExceptionHandlingClause b) => a.TryOffset == b.TryOffset && a.TryLength == b.TryLength;
+			for (var i = 0; i < exceptions.Count; i++)
 			{
+				var exception = exceptions[i];
 				var try_start = exception.TryOffset;
 				// var try_end = exception.TryOffset + exception.TryLength - 1;
 
 				var handler_start = exception.HandlerOffset;
 				var handler_end = exception.HandlerOffset + exception.HandlerLength - 1;
 
-				var instr1 = GetInstruction(try_start, false);
-				instr1.blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginExceptionBlock, null));
+				if (!exceptions.Take(i).Any(e => SameTry(e, exception)))
+				{
+					var instr1 = GetInstruction(try_start, false);
+					instr1.blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginExceptionBlock, null));
+				}
 
-				var instr2 = GetInstruction(handler_end, true);
-				instr2.blocks.Add(new ExceptionBlock(ExceptionBlockType.EndExceptionBlock, null));
+				if (!exceptions.Any(e => SameTry(e, exception) && e.HandlerOffset > exception.HandlerOffset))
+				{
+					var instr2 = GetInstruction(handler_end, true);
+					instr2.blocks.Add(new ExceptionBlock(ExceptionBlockType.EndExceptionBlock, null));
+				}
 
 				// The FilterOffset property is meaningful only for Filter clauses.
 				// The CatchType property is not meaningful for Filter or Finally clauses.

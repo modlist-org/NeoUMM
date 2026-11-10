@@ -1,6 +1,6 @@
 # NeoUMM Installer
 
-Installs NeoUMM into a game and manages its mods; it replaces the modlist.org app. It moves an existing Unity Mod Manager, MelonLoader, MelonLoader + UMMBridge or BepInEx setup over to NeoUMM, after a preview and your consent. Every change can be undone.
+Installs NeoUMM into a game and manages its mods; it replaces the modlist.org app. It moves an existing Unity Mod Manager, MelonLoader, MelonLoader + UMMBridge or BepInEx setup over to NeoUMM, after a preview and your consent. The last 50 changes can be undone.
 
 - `crates/core`: the game-neutral core. Everything that changes a game folder lives here: the journal, migration, installs, providers and modules.
 - `crates/games`: the game modules, one for each game modlist.org lists (A Dance of Fire and Ice, Rhythm Doctor, Dancing Line). A game is its modlist.org id, name and Steam app; finding it, the loader files it needs and the migration rules are the same for every Unity game.
@@ -25,7 +25,8 @@ macOS from Linux: `cargo check --target aarch64-apple-darwin` (or `x86_64-apple-
 
 ### How changes are kept safe
 - Each change to a game folder is a transaction under `<game>/NeoUMM/journal/`. The installer writes each step down before it makes it.
-- A deleted or replaced file is moved into the journal, so nothing is lost.
+- A deleted or replaced file is moved into the journal, so nothing is lost. The journal keeps them for the last 50 changes; an older change stays in the history but can't be reverted.
+- One change runs at a time in a game folder: the app, the CLI and the game's copy of it wait for each other (`<game>/NeoUMM/lock`).
 - A transaction left half done by a crash is rolled back on the next start.
 - Reverting a transaction also reverts every transaction after it.
 - Settings that mods changed since are kept. Files that differ from what the installer wrote go to the journal's `conflicts/` folder, not the bin.
