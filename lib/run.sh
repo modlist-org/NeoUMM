@@ -307,6 +307,18 @@ doorstop_directory="${BASEDIR}/"
 doorstop_name="libdoorstop.${lib_extension}"
 
 export LD_LIBRARY_PATH="${doorstop_directory}:${corlib_dir}:${LD_LIBRARY_PATH}"
+# NeoUMM: a mod folder with native libraries (a BepInEx plugin's, which a hand install puts beside the executable)
+# is searched like the game folder. Linux reads LD_LIBRARY_PATH only at start, and Unity loads a native plugin's
+# dependencies then: from anywhere else they'd come from the system, a second copy beside the mod's own.
+for mod_dir in "${BASEDIR}"/Mods/*/; do
+    case "$mod_dir" in *:*) continue ;; esac
+    for lib in "$mod_dir"*.so "$mod_dir"*.so.*; do
+        if [ -f "$lib" ]; then
+            export LD_LIBRARY_PATH="${mod_dir%/}:${LD_LIBRARY_PATH}"
+            break
+        fi
+    done
+done
 if [ -z "$LD_PRELOAD" ]; then
     export LD_PRELOAD="${doorstop_name}"
 else
