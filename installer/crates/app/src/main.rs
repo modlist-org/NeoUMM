@@ -1242,11 +1242,13 @@ fn open_path(p: &std::path::Path) {
 }
 
 fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
-    let steps = [t!("wizard.step_game"), t!("wizard.step_preview"), t!("outcome.done")];
-    let at = [Wizard::Detect, Wizard::Preview, Wizard::Done].iter().position(|x| *x == w).unwrap();
+    // Picking a game isn't setup: only moving one over to NeoUMM has steps.
+    let steps = [t!("wizard.step_preview"), t!("outcome.done")];
+    let at = [Wizard::Preview, Wizard::Done].iter().position(|x| *x == w);
     let mut progress = row().gap(8.0).center_y();
-    for (i, st) in steps.iter().enumerate() {
-        progress = progress.child(text(format!("{}. {st}", i + 1)).font(if i == at { k.ty.ui_medium } else { k.ty.ui }).color(if i == at { k.c.text_strong } else { k.c.text_faint }));
+    for (i, st) in steps.iter().enumerate().filter(|_| at.is_some()) {
+        let on = at == Some(i);
+        progress = progress.child(text(format!("{}. {st}", i + 1)).font(if on { k.ty.ui_medium } else { k.ty.ui }).color(if on { k.c.text_strong } else { k.c.text_faint }));
     }
     let body = match w {
         Wizard::Detect => wizard_detect(s, k),
@@ -1254,11 +1256,11 @@ fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
         Wizard::Done => wizard_done(s, k),
     };
     col().key("wizard").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(12.0)
-        .child(row().h(40.0).center_y().child(title(k)).child(muted(k, t!("wizard.setup")).pl(8.0)))
+        .child(row().h(40.0).center_y().child(title(k)).child(muted(k, if at.is_some() { t!("wizard.setup") } else { t!("wizard.step_game") }).pl(8.0)))
         .child(el().w_full().h(1.0).fill(theme::line()).mt(-12.0))
         .child(progress)
         .child(status_bar(s, k))
-        .child(col().key(format!("wizard-{at}")).w_full().gap(12.0).child(body).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)))
+        .child(col().key(format!("wizard-{at:?}")).w_full().gap(12.0).child(body).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)))
 }
 
 fn wizard_detect(s: &App, k: &Kit) -> El {
@@ -1286,7 +1288,7 @@ fn wizard_detect(s: &App, k: &Kit) -> El {
                 Err(e) => s.notice = Some((format!("{e:#}"), true)),
             }).build(k)),
     )
-    .child(if s.scan.is_some() { Button::new(t!("skip")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = None).build(k) } else { el() })
+    .child(if s.scan.is_some() { Button::new(t!("back")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = None).build(k) } else { el() })
 }
 
 fn pick_game(s: &mut App, g: GameInstall) {

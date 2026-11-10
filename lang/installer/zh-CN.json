@@ -94,7 +94,6 @@
   "wizard.use_this": "使用这个",
   "wizard.none_found": "未在 Steam 中找到支持的游戏。请在下方输入游戏文件夹。",
   "wizard.folder_path": "游戏文件夹路径",
-  "skip": "跳过",
   "wizard.loaders": "已有的加载器：",
   "none": "无",
   "wizard.changes": "将要更改的内容",

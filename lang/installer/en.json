@@ -94,7 +94,6 @@
   "wizard.use_this": "Use this",
   "wizard.none_found": "No supported game was found in Steam. Type a game's folder below.",
   "wizard.folder_path": "Game folder path",
-  "skip": "Skip",
   "wizard.loaders": "Loaders found:",
   "none": "none",
   "wizard.changes": "What changes",
