@@ -16,6 +16,8 @@ The window and the installer are in English, Korean or Simplified Chinese, follo
 
 There is no `Config.xml`: as with MelonLoader, mods start in every game when Unity first calls `SceneManager.Internal_ActiveSceneChanged` (else after `Display.RecreateDisplayList`).
 
+Versions are year-based: 26.x is 2026. That is above every UMM 0.x, so a mod's `ManagerVersion` is always met, and UMM's own installer sees a newer manager and doesn't offer to replace it. A mod can tell NeoUMM from UMM by `UnityModManager.version.Major >= 26`.
+
 ### Build
 `dotnet build UnityModManager -c Release` writes the release layout to `dist/`.
 

@@ -20,6 +20,7 @@ fn main() {
     let mut files = Vec::new();
     walk(&dist, "", &mut files);
     assert!(files.iter().any(|(r, _)| r == "UnityModManager/UnityModManager.dll"), "no NeoUMM build in {}: run `dotnet build UnityModManager/UnityModManager.csproj -c Release`", dist.display());
+    println!("cargo:rerun-if-changed={}", repo.join("UnityModManager/UnityModManager.csproj").display());
     let csproj = std::fs::read_to_string(repo.join("UnityModManager/UnityModManager.csproj")).unwrap_or_default();
     let version = csproj.split("<Version>").nth(1).and_then(|s| s.split('<').next()).unwrap_or("0.0.0");
     let mut src = format!("pub const VERSION: &str = {version:?};\npub static FILES: &[(&str, &[u8])] = &[\n");
