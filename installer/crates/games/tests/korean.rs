@@ -1,6 +1,6 @@
 //! The migration preview in Korean (its own test binary: the language switch is process-wide).
 
-use neoumm_games::ADOFAI;
+use neoumm_games::UNITY;
 use neoumm_core::game::{GameModule, Step};
 use std::fs;
 
@@ -20,8 +20,8 @@ fn the_migration_explains_itself_in_korean() {
         fs::write(r.join(rel), body).unwrap();
     }
     neoumm_core::i18n::set_language("ko");
-    let g = ADOFAI.open(r.to_path_buf()).unwrap();
-    let plan = ADOFAI.migrate(&g, &ADOFAI.scan_existing(&g));
+    let g = UNITY.open(r.to_path_buf()).unwrap();
+    let plan = UNITY.migrate(&g, &UNITY.scan_existing(&g));
     let whys: Vec<&str> = plan
         .steps
         .iter()

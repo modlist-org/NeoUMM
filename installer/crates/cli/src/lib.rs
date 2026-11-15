@@ -119,6 +119,8 @@ enum ModulesCmd {
     /// Install the modules the detected games need.
     Sync,
     Install { id: String },
+    /// Install a module from a file or an https:// address, not from the index; its providers are unverified.
+    Load { src: String },
     Remove { id: String },
 }
 
@@ -139,38 +141,38 @@ enum ProvidersCmd {
     Remove { id: String },
 }
 
-/// The games this installer knows; the command line and the app reach every game through this list.
-pub fn games() -> &'static [&'static dyn GameModule] {
-    &neoumm_games::ALL
+/// The game module; the command line and the app reach every game through it.
+pub fn module() -> &'static dyn GameModule {
+    &neoumm_games::UNITY
 }
 
-/// The module of a game install ([`GameInstall::module`]).
-pub fn module(id: &str) -> &'static dyn GameModule {
-    // Every install comes from a module of this list.
-    games().iter().copied().find(|m| m.id() == id).unwrap_or(games()[0])
+/// The officially supported games' ids (`adofai`): the games modlist.org lists.
+pub fn official() -> Vec<&'static str> {
+    neoumm_games::OFFICIAL.iter().map(|o| o.id).collect()
 }
 
-/// Every install of every known game.
+/// Every Unity game in the Steam libraries, the officially supported ones first.
 pub fn detect() -> Vec<GameInstall> {
-    games().iter().flat_map(|m| m.detect()).collect()
+    module().detect()
 }
 
-/// A game folder picked by hand: whichever game it is.
+/// A game folder picked by hand: any Unity game.
 pub fn open(root: PathBuf) -> Result<GameInstall> {
-    let known = || games().iter().map(|m| m.name()).collect::<Vec<_>>().join(", ");
-    games().iter().find_map(|m| m.open(root.clone()).ok()).ok_or_else(|| anyhow!("{} is not the folder of a supported game ({})", root.display(), known()))
+    module().open(root)
 }
 
-/// The game folder saved in the settings, opened: the game last picked, else the first that has one.
+/// The game folder saved in the settings, opened: the game last picked, else the first that has one (an officially
+/// supported one first).
 pub fn saved(s: &settings::Settings) -> Option<Result<GameInstall>> {
-    let of = |m: &&dyn GameModule| s.games.get(m.id()).map(|p| m.open(PathBuf::from(p)));
-    games().iter().filter(|m| m.id() == s.current).find_map(of).or_else(|| games().iter().find_map(of))
+    let of = |id: &str| s.games.get(id).map(|p| open(PathBuf::from(p)));
+    std::iter::once(s.current.as_str()).chain(official()).chain(s.games.keys().map(String::as_str)).find_map(of)
 }
 
-/// The game a command without a game folder is about: `--game`'s, else the saved one's, else the first known.
-fn pick(cli: &Cli, s: &settings::Settings) -> &'static dyn GameModule {
-    let of_folder = cli.game.as_ref().and_then(|p| open(p.clone()).ok()).map(|g| module(&g.module));
-    of_folder.or_else(|| saved(s).and_then(Result::ok).map(|g| module(&g.module))).unwrap_or(games()[0])
+/// The game a command without a game folder is about: `--game`'s, else the saved one's, else the first officially
+/// supported one.
+fn pick(cli: &Cli, s: &settings::Settings) -> String {
+    let of_folder = cli.game.as_ref().and_then(|p| open(p.clone()).ok()).map(|g| g.module);
+    of_folder.or_else(|| saved(s).and_then(Result::ok).map(|g| g.module)).unwrap_or_else(|| official()[0].into())
 }
 
 fn game(cli: &Cli, s: &settings::Settings) -> Result<GameInstall> {
@@ -251,7 +253,7 @@ struct Found {
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     let mut s = settings::load();
-    let m = pick(&cli, &s);
+    let (m, gid) = (module(), pick(&cli, &s));
     match &cli.cmd {
         Cmd::Detect => {
             let found = detect();
@@ -259,10 +261,10 @@ pub fn run() -> Result<()> {
                 return print_json(&found);
             }
             if found.is_empty() {
-                println!("no game found in Steam (known: {})", games().iter().map(|m| m.name()).collect::<Vec<_>>().join(", "));
+                println!("no Unity game found in Steam; pass --game <folder>");
             }
             for g in &found {
-                println!("{} {} ({:?}, {:?}, {}{})", g.name, g.version, g.platform, g.runtime, g.store, g.branch.as_deref().map(|b| format!(", branch {b}")).unwrap_or_default());
+                println!("{}{} {} ({:?}, {:?}, {}{})", g.name, if g.official { " [officially supported]" } else { "" }, g.version, g.platform, g.runtime, g.store, g.branch.as_deref().map(|b| format!(", branch {b}")).unwrap_or_default());
                 println!("  {}", g.root.display());
             }
             if !found.is_empty() {
@@ -334,7 +336,7 @@ pub fn run() -> Result<()> {
             let tx = neoumm_core::game::apply_migration(&g, &plan, &m.bootstrap(&g))?;
             neoumm_core::game::install_helper(&g.root)?;
             println!("migrated ({}); revert with: neoumm revert {}", tx.id, tx.id);
-            s.games.insert(m.id().into(), g.root.display().to_string());
+            s.games.insert(g.module.clone(), g.root.display().to_string());
             settings::save(&s)?;
         }
         Cmd::Runtime => {
@@ -379,7 +381,7 @@ pub fn run() -> Result<()> {
             }
         }
         Cmd::Search { query, provider: pid, page } => {
-            let gid = m.id();
+            let gid = gid.as_str();
             let gv = s.games.get(gid).and_then(|p| m.open(PathBuf::from(p)).ok()).map(|g| g.version).unwrap_or_default();
             let mut all = Vec::new();
             if let Some(page) = page {
@@ -440,7 +442,7 @@ pub fn run() -> Result<()> {
                 println!("{name}: {}", show(&o));
                 return Ok(());
             }
-            let p = provider_for(&s, m.id(), pid.as_deref(), slug)?;
+            let p = provider_for(&s, &gid, pid.as_deref(), slug)?;
             if !p.verified {
                 println!("{}", t!("cli.unverified_warning", name = p.name));
             }
@@ -455,8 +457,8 @@ pub fn run() -> Result<()> {
         }
         Cmd::Branch { slug, name } => {
             let g = game(&cli, &s)?;
-            let ps = modules::providers(&s, m.id());
-            let all = ops::branches(&g, &ps, m.id());
+            let ps = modules::providers(&s, &gid);
+            let all = ops::branches(&g, &ps, &gid);
             let Some(slug) = slug else {
                 if cli.json {
                     let mods: Vec<_> = all.iter().map(|(i, on, b)| serde_json::json!({ "slug": i.slug, "name": i.name, "version": i.version, "branch": on, "branches": b })).collect();
@@ -491,14 +493,14 @@ pub fn run() -> Result<()> {
         }
         Cmd::Update { slug, all } => {
             let g = game(&cli, &s)?;
-            let ups = ops::updates(&g, &modules::providers(&s, m.id()), m.id());
+            let ups = ops::updates(&g, &modules::providers(&s, &gid), &gid);
             if cli.json {
                 // What is newer, and (with a slug or --all) what came of installing it.
                 let mut out = Vec::new();
                 for (i, to) in &ups {
                     let go = *all || slug.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(&i.slug));
                     let result = go.then(|| {
-                        let p = modules::providers(&s, m.id()).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
+                        let p = modules::providers(&s, &gid).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
                         ops::install(&g, &p, &i.slug, &i.pick()).map(|_| ())
                     });
                     out.push(serde_json::json!({
@@ -517,7 +519,7 @@ pub fn run() -> Result<()> {
                 let go = *all || slug.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(&i.slug));
                 println!("{} {} → {to}{}", i.slug, i.version, if go { "" } else { "  (neoumm update <slug>)" });
                 if go {
-                    let p = modules::providers(&s, m.id()).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
+                    let p = modules::providers(&s, &gid).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
                     for (name, o) in ops::install(&g, &p, &i.slug, &i.pick())? {
                         println!("  {name}: {}", show(&o));
                     }
@@ -651,13 +653,17 @@ pub fn run() -> Result<()> {
                 let x = modules::install(&url, e)?;
                 println!("installed {} {}", x.name, x.version);
             }
+            ModulesCmd::Load { src } => {
+                let x = modules::load(src)?;
+                println!("installed {} {} (for {})", x.name, x.version, if x.games.is_empty() { "every game".into() } else { x.games.join(", ") });
+            }
             ModulesCmd::Remove { id } => {
                 modules::remove(id)?;
                 println!("removed {id}");
             }
         },
         Cmd::Providers(c) => {
-            let gid = m.id();
+            let gid = gid.as_str();
             match c {
                 ProvidersCmd::List => {
                     for p in modules::providers(&s, gid) {

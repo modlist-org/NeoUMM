@@ -4,7 +4,7 @@
   "name": "Base",
   "version": "1.0.0",
   "description": "modlist.org, for every game it lists.",
-  "games": [],
+  "games": ["adofai", "rhythm-doctor", "dancing-line"],
   "providers": [
     { "id": "modlist", "name": "modlist.org", "format": "modlist", "url": "https://modlist.org", "verified": true }
   ]

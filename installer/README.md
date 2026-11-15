@@ -3,9 +3,9 @@
 Installs NeoUMM into a game and manages its mods; it replaces the modlist.org app. It moves an existing Unity Mod Manager, MelonLoader, MelonLoader + UMMBridge or BepInEx setup over to NeoUMM, after a preview and your consent. The last 50 changes can be undone.
 
 - `crates/core`: the game-neutral core. Everything that changes a game folder lives here: the journal, migration, installs, providers and modules.
-- `crates/games`: the game modules, one for each game modlist.org lists (A Dance of Fire and Ice, Rhythm Doctor, Dancing Line). A game is its modlist.org id, name and Steam app; finding it, the loader files it needs and the migration rules are the same for every Unity game.
+- `crates/games`: the game module, one for every Unity game: finding it, the loader files it needs and the migration rules are read from the folder. The games modlist.org lists (A Dance of Fire and Ice, Rhythm Doctor, Dancing Line) are supported officially: they are listed first, marked "공식 지원" (Officially supported), and go by modlist.org's id. Any other game's id is its executable's name in lowercase letters and digits (`Hollow Knight` → `hollowknight`). The start screen lists every officially supported game in the Steam libraries and every other Mono one; any Unity folder can also be opened by path.
 - `crates/payload`: the NeoUMM runtime (`../dist`), embedded at build time. Build NeoUMM first with `dotnet build UnityModManager/UnityModManager.csproj -c Release`.
-- `crates/cli`: `neoumm`, the command line. The app and the command line reach every game through its `games()`.
+- `crates/cli`: `neoumm`, the command line. The app and the command line reach every game through its `module()`.
 - `crates/app`: `neoumm-installer`, the window (rune).
 
 ### Build
@@ -44,7 +44,9 @@ NeoUMM loads a MelonLoader mod (its plugins, mods and libraries) only from its o
 A mod file on this computer (a zip or a DLL) installs like a download: "직접 설치" (Install from file) in Mods opens the system's file dialog, and a file dropped on the window installs too; on the CLI, `neoumm install <file>`. A UMM mod is named by its `Info.json`, a MelonLoader mod by the file. It is recorded as from `local`, so update checks skip it; installing the same mod again replaces it. Like every change, it is journaled and can be reverted.
 
 ### Providers and modules
-Providers are data: a format and an address. The base module is built in and holds modlist.org. So is TUF (`modules/tuf.json`, for ADOFAI): it can't be removed, only its provider turned off. Other modules come from `modules/index.json`; each names the games it is for and is downloaded only when one of them is installed. A newer index version of a built-in module is downloaded the same way.
+Providers are data: a format and an address. The base module is built in and holds modlist.org, for the games it lists. So is TUF (`modules/tuf.json`, for ADOFAI): it can't be removed, only its provider turned off. Other modules come from `modules/index.json`; each names the games it is for and is downloaded only when one of them is installed. A newer index version of a built-in module is downloaded the same way.
+
+A game that isn't officially supported has no providers until a module names it in `games`: load one from a file or an `https://` address in Settings > Modules ("불러오기"), or with `neoumm modules load <file|url>`. Nothing vouches for a module loaded this way, so its providers are unverified whatever it says.
 
 A module can't run code. A new format is a JSON mapping of the site's API; see the TUF module. Lists come a page at a time (the app's Explore shows them as numbered pages; a module's `total` field numbers them); `{query}` in a format's list URL makes the site search, otherwise each page is filtered here. modlist.org searches on its side. Mods from a provider that isn't verified are marked "Unverified source" ("검증되지 않은 출처" in Korean). Downloads must be HTTPS, redirects included.
 

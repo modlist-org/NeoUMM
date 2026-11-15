@@ -113,6 +113,8 @@ struct App {
     profile: TextEdit,
     prov_id: TextEdit,
     prov_url: TextEdit,
+    /// A module file or address to load.
+    module_src: TextEdit,
     prov_format: usize,
 }
 
@@ -156,6 +158,7 @@ fn init() -> App {
         profile: TextEdit::new(""),
         prov_id: TextEdit::new(""),
         prov_url: TextEdit::new("https://"),
+        module_src: TextEdit::new(""),
         prov_format: 0,
     }
 }
@@ -232,7 +235,7 @@ impl App {
 
     /// The id of the game in use (before one is picked, the first known game's).
     fn game_id(&self) -> String {
-        self.scan.as_ref().map_or_else(|| neoumm_cli::games()[0].id().to_string(), |x| x.game.module.clone())
+        self.scan.as_ref().map_or_else(|| neoumm_cli::official()[0].to_string(), |x| x.game.module.clone())
     }
 
     fn providers(&self) -> Vec<ProviderConfig> {
@@ -286,8 +289,8 @@ impl App {
 }
 
 /// The game module of an install: everything specific to one game goes through it.
-fn module_of(g: &GameInstall) -> &'static dyn GameModule {
-    neoumm_cli::module(&g.module)
+fn module_of(_: &GameInstall) -> &'static dyn GameModule {
+    neoumm_cli::module()
 }
 
 fn outcome(o: Outcome) -> String {
@@ -1034,7 +1037,9 @@ fn explore_screen(s: &App, k: &Kit) -> El {
         found.push(row().key(format!("remote-{}-{}", m.provider, m.slug)).w_full().py(9.0).gap(12.0).center_y().child(about).child(action));
     }
     out = out.child(rows("remote", found));
-    if s.remote.is_empty() && s.busy.is_empty() {
+    if ps.is_empty() {
+        out = out.child(muted(k, t!("explore.no_providers")));
+    } else if s.remote.is_empty() && s.busy.is_empty() {
         out = out.child(muted(k, t!("explore.empty")));
     }
     out
@@ -1221,6 +1226,21 @@ fn settings_screen(s: &App, k: &Kit) -> El {
     for e in &s.available_modules {
         mc = mc.child(row().w_full().gap(10.0).center_y().child(label(k, e.name.clone())).child(muted(k, format!("{} · {}", e.version, e.description))).child(tag(k, t!("modules.available"), "info")));
     }
+    mc = mc.child(muted(k, t!("modules.load_hint"))).child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(TextInput::new(&s.module_src).placeholder(t!("modules.load_placeholder")).on_edit(|s: &mut App| &mut s.module_src).width(Some(420.0)).build(k))
+            .child(Button::new(t!("modules.load")).control_size(ControlSize::Small).on_press(|s: &mut App| {
+                let src = std::mem::replace(&mut s.module_src, TextEdit::new("")).text.trim().to_string();
+                s.remote.clear();
+                s.job(t!("job.checking_modules"), move || match modules::load(&src) {
+                    Ok(_) => Msg::Modules(modules::installed(), Vec::new()),
+                    Err(e) => Msg::Done(Err(format!("{e:#}"))),
+                });
+            }).build(k)),
+    );
     out = out.child(mc);
     // History
     if let Some(x) = &s.scan {
@@ -1301,7 +1321,7 @@ fn wizard_detect(s: &App, k: &Kit) -> El {
         let g2 = g.clone();
         out = out.child(
             card(k, format!("game-{}", g.root.display()))
-                .child(row().w_full().gap(10.0).center_y().child(heading(k, format!("{} {}", g.name, g.version))).child(muted(k, format!("{:?} · {}{}", g.platform, g.store, g.branch.as_deref().map(|b| format!(" · {b}")).unwrap_or_default()))).child(spacer()).child(Button::new(t!("wizard.use_this")).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(move |s: &mut App| pick_game(s, g2.clone())).build(k)))
+                .child(row().w_full().gap(10.0).center_y().child(heading(k, format!("{} {}", g.name, g.version))).child(if g.official { Badge::new(t!("wizard.official")).build(k) } else { el() }).child(muted(k, format!("{:?} · {}{}", g.platform, g.store, g.branch.as_deref().map(|b| format!(" · {b}")).unwrap_or_default()))).child(spacer()).child(Button::new(t!("wizard.use_this")).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(move |s: &mut App| pick_game(s, g2.clone())).build(k)))
                 .child(muted(k, g.root.display().to_string())),
         );
     }
@@ -1403,6 +1423,8 @@ fn demo_scan() -> Scan {
     let game = GameInstall {
         module: "adofai".into(),
         name: "A Dance of Fire and Ice".into(),
+        official: true,
+        appid: "977950".into(),
         root: "/home/user/.local/share/Steam/steamapps/common/A Dance of Fire and Ice".into(),
         store: "steam".into(),
         branch: None,
@@ -1514,7 +1536,8 @@ fn scene(s: &mut App, screen: Screen) {
 const SCENES: &[(&str, fn(&mut App))] = &[
     ("wizard", |s| {
         i18n::set_language("ko");
-        s.games = vec![demo_scan().game];
+        let other = GameInstall { module: "hollowknight".into(), name: "Hollow Knight".into(), official: false, appid: "367520".into(), root: "/home/user/.local/share/Steam/steamapps/common/Hollow Knight".into(), version: "1.5.78".into(), ..demo_scan().game };
+        s.games = vec![demo_scan().game, other];
         s.wizard = Some(Wizard::Detect);
     }),
     ("preview", |s| {

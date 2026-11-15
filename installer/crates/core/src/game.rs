@@ -39,8 +39,15 @@ pub enum Runtime {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GameInstall {
+    /// The game's id: modlist.org's for an officially supported game (`adofai`), else its executable's plain name
+    /// (`hollowknight`). Modules name games by it.
     pub module: String,
     pub name: String,
+    /// One of the games modlist.org lists, which NeoUMM supports officially.
+    pub official: bool,
+    /// The Steam app, when the folder is one's.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub appid: String,
     pub root: PathBuf,
     /// `steam` or `manual`.
     pub store: String,
@@ -157,8 +164,7 @@ pub struct MigrationPlan {
 }
 
 pub trait GameModule: Send + Sync {
-    fn id(&self) -> &str;
-    fn name(&self) -> &str;
+    /// Every install found, the officially supported games first.
     fn detect(&self) -> Vec<GameInstall>;
     /// A game folder picked by hand.
     fn open(&self, root: PathBuf) -> Result<GameInstall>;

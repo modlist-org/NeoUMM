@@ -1,8 +1,10 @@
 //! Modules: bundles of providers and provider formats, as data.
-//! - The base module is built in and holds modlist.org. So is TUF, shipped as its index copy (only for ADOFAI).
+//! - The base module is built in and holds modlist.org, for the officially supported games (the ones it lists). So
+//!   is TUF, shipped as its index copy (only for ADOFAI).
 //! - Other modules come from a module index and live in `<app data>/modules/<id>.json`. A module names the games it
 //!   is for, and is only offered (and downloaded) when one of them is installed. A newer index copy of a built-in
 //!   module is downloaded the same way.
+//! - A module can also be loaded by hand from a file or address ([`load`]); that is how another game gets Explore.
 //!
 //! Modules are JSON only. They describe where mods are listed and downloaded; they can never run code, so a module
 //! from anywhere can at worst list mods, which are hash-checked and marked unverified like any third-party source.
@@ -190,6 +192,19 @@ pub fn install(index_url: &str, e: &IndexEntry) -> Result<Module> {
     Ok(m)
 }
 
+/// Installs a module from a file or an `https://` address, not from the index: how a game outside modlist.org gets
+/// Explore. Nothing vouches for it, so its providers are unverified whatever it says.
+pub fn load(src: &str) -> Result<Module> {
+    let bytes = if src.starts_with("https://") { crate::provider::fetch(src)?.0 } else { std::fs::read(src.strip_prefix("file://").unwrap_or(src)).with_context(|| format!("read {src}"))? };
+    let mut m: Module = serde_json::from_slice(fsx::strip_bom(&bytes)).with_context(|| format!("{src} is not a module"))?;
+    if m.id.is_empty() || fsx::safe_rel(&m.id)?.contains('/') || installed().iter().any(|x| x.id == m.id && x.builtin) {
+        bail!("module {} can't be loaded under that id", m.id);
+    }
+    m.providers.iter_mut().for_each(|p| p.verified = false);
+    fsx::atomic_write(&dir().join(format!("{}.json", m.id)), &serde_json::to_vec_pretty(&m)?)?;
+    Ok(m)
+}
+
 /// Installs every index module for the detected games (TUF once ADOFAI is found). Returns what it installed.
 pub fn sync(settings: &Settings, games: &[String]) -> Result<Vec<Module>> {
     let url = index_url(settings);
@@ -252,7 +267,9 @@ mod tests {
         let s = crate::settings::load();
         let ids = |g: &str| providers(&s, g).into_iter().map(|p| p.id).collect::<Vec<_>>();
         assert_eq!(ids("adofai"), ["modlist", "tuf"]);
-        assert_eq!(ids("other"), ["modlist"]);
+        assert_eq!(ids("rhythm-doctor"), ["modlist"]);
+        // modlist.org only lists its own games.
+        assert!(ids("hollowknight").is_empty());
         assert!(providers(&s, "adofai")[1].api.is_some());
 
         // A newer index copy is wanted, only for its games, and hash-checked.
@@ -270,5 +287,16 @@ mod tests {
         // Removing it fails, downloaded copy or not: it stays.
         assert!(remove("tuf").unwrap_err().to_string().contains("built in"));
         assert_eq!(ids("adofai"), ["modlist", "tuf"]);
+
+        // A module loaded by hand gives another game Explore; its providers are unverified whatever it says.
+        let f = t.path().join("hk.json");
+        std::fs::write(&f, r#"{"schema":1,"id":"hk","name":"HK","version":"1.0.0","games":["hollowknight"],"providers":[{"id":"hkmods","name":"HK mods","format":"modlist","url":"https://example.org","verified":true}]}"#).unwrap();
+        load(f.to_str().unwrap()).unwrap();
+        let p = providers(&s, "hollowknight");
+        assert_eq!((p.len(), p[0].id.as_str(), p[0].verified), (1, "hkmods", false));
+        std::fs::write(&f, r#"{"schema":1,"id":"tuf","name":"Fake","version":"9.0.0"}"#).unwrap();
+        assert!(load(f.to_str().unwrap()).is_err());
+        remove("hk").unwrap();
+        assert!(ids("hollowknight").is_empty());
     }
 }

@@ -563,6 +563,8 @@ mod tests {
         GameInstall {
             module: "test".into(),
             name: "Test".into(),
+            official: false,
+            appid: String::new(),
             root: root.into(),
             store: "manual".into(),
             branch: None,

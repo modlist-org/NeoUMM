@@ -46,12 +46,13 @@ pub fn values(text: &str, key: &str) -> Vec<String> {
 }
 
 pub struct AppInstall {
+    pub appid: String,
     pub dir: PathBuf,
     pub branch: Option<String>,
 }
 
-/// Install folders of a Steam app in every library.
-pub fn find_app(appid: &str) -> Vec<AppInstall> {
+/// Every installed Steam app in every library.
+pub fn apps() -> Vec<AppInstall> {
     let mut out: Vec<AppInstall> = Vec::new();
     for root in roots() {
         let mut libs = vec![root.clone()];
@@ -59,18 +60,24 @@ pub fn find_app(appid: &str) -> Vec<AppInstall> {
             libs.extend(values(&t, "path").into_iter().map(PathBuf::from));
         }
         for lib in libs {
-            let Ok(acf) = std::fs::read_to_string(lib.join(format!("steamapps/appmanifest_{appid}.acf"))) else { continue };
-            let Some(dir) = values(&acf, "installdir").into_iter().next() else { continue };
-            let Ok(dir) = lib.join("steamapps/common").join(dir).canonicalize() else { continue };
-            if out.iter().any(|a| a.dir == dir) {
-                continue;
+            let mut manifests: Vec<String> = std::fs::read_dir(lib.join("steamapps")).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+            manifests.sort();
+            for m in manifests {
+                let Some(appid) = m.strip_prefix("appmanifest_").and_then(|r| r.strip_suffix(".acf")) else { continue };
+                let Ok(acf) = std::fs::read_to_string(lib.join("steamapps").join(&m)) else { continue };
+                let Some(dir) = values(&acf, "installdir").into_iter().next() else { continue };
+                let Ok(dir) = lib.join("steamapps/common").join(dir).canonicalize() else { continue };
+                if out.iter().any(|a| a.dir == dir) {
+                    continue;
+                }
+                let branch = values(&acf, "BetaKey").into_iter().next().filter(|b| !b.is_empty());
+                out.push(AppInstall { appid: appid.into(), dir, branch });
             }
-            let branch = values(&acf, "BetaKey").into_iter().next().filter(|b| !b.is_empty());
-            out.push(AppInstall { dir, branch });
         }
     }
     out
 }
+
 
 /// The launch options set for an app, read from every Steam user's `localconfig.vdf` (first one found).
 pub fn launch_option(appid: &str) -> Option<String> {

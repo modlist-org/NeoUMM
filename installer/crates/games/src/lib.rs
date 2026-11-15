@@ -1,7 +1,7 @@
-//! The game modules: the Unity games modlist.org lists. A game is its id there, its name and its Steam app; the rest
-//! is read from the folder (the executable, the data folder, the log's place), so one module does every game:
+//! The game module: every Unity game, read from its folder (the executable, the data folder, the log's place):
 //! finding it, the NeoUMM files it needs, and moving an existing UMM, MelonLoader, UMMBridge or BepInEx setup over
-//! to NeoUMM.
+//! to NeoUMM. The games modlist.org lists are supported officially: they come first, under modlist.org's id and
+//! name. Any other game's id is its executable's plain name (`hollowknight`), which a module's `games` can name.
 
 use anyhow::{Result, bail};
 use neoumm_core::fsx::{self, join};
@@ -12,19 +12,24 @@ use neoumm_core::{hash, steam, version};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub struct Game {
+/// A game NeoUMM supports officially: one modlist.org lists.
+pub struct Official {
     /// The game's id on modlist.org (`?game=`).
     pub id: &'static str,
     pub name: &'static str,
     pub appid: &'static str,
 }
 
-pub const ADOFAI: Game = Game { id: "adofai", name: "A Dance of Fire and Ice", appid: "977950" };
-pub const RHYTHM_DOCTOR: Game = Game { id: "rhythm-doctor", name: "Rhythm Doctor", appid: "774181" };
-pub const DANCING_LINE: Game = Game { id: "dancing-line", name: "Dancing Line", appid: "4395300" };
-
 /// Every game modlist.org lists.
-pub static ALL: [&dyn GameModule; 3] = [&ADOFAI, &RHYTHM_DOCTOR, &DANCING_LINE];
+pub const OFFICIAL: [Official; 3] = [
+    Official { id: "adofai", name: "A Dance of Fire and Ice", appid: "977950" },
+    Official { id: "rhythm-doctor", name: "Rhythm Doctor", appid: "774181" },
+    Official { id: "dancing-line", name: "Dancing Line", appid: "4395300" },
+];
+
+/// The module for every Unity game.
+pub struct UnityGames;
+pub static UNITY: UnityGames = UnityGames;
 
 fn fs_names(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()
@@ -113,62 +118,61 @@ const ML_FILES: [&str; 11] = [
 const UMM_PATCHED: [&str; 2] = ["UnityEngine.CoreModule.dll", "UnityEngine.dll"];
 const BACKUP_SUFFIXES: [&str; 4] = [".original_", ".backup_", ".original", ".bak"];
 
-impl Game {
-    /// `named`: the folder must hold this game by name. Steam's own folder for the app needs no such check.
-    fn open_as(&self, root: PathBuf, named: bool) -> Result<GameInstall> {
-        let Some(Unity { platform, data, exe }) = unity(&root).filter(|u| !named || plain(&u.exe) == plain(self.name)) else { bail!("{} is not a {} folder", root.display(), self.name) };
-        let version = find_version(&read(&root, &format!("{data}/globalgamemanagers"))).unwrap_or_default();
-        let runtime = if exists(&root, &format!("{data}/Managed/Assembly-CSharp.dll")) {
-            Runtime::Mono
-        } else if exists(&root, "GameAssembly.dll") || exists(&root, "GameAssembly.so") || exists(&root, &format!("{data}/il2cpp_data")) {
-            Runtime::Il2cpp
-        } else {
-            Runtime::Unknown
-        };
-        // A folder in a Steam library is a Steam install even when opened by path.
-        let store = if root.ancestors().any(|a| a.file_name().is_some_and(|n| n == "steamapps")) { "steam" } else { "manual" };
-        Ok(GameInstall {
-            module: self.id.into(),
-            name: self.name.into(),
-            store: store.into(),
-            branch: None,
-            platform,
-            version,
-            runtime,
-            processes: match platform {
-                Platform::Linux => vec![exe],
-                // The process is the bundle's executable, named in its Info.plist.
-                Platform::Mac => bundle_executable(&read(&root, &format!("{exe}.app/Contents/Info.plist"))).into_iter().chain([exe]).collect(),
-                _ => vec![format!("{exe}.exe")],
-            },
-            root,
-        })
+/// The game in a folder; `app`: the Steam app it is the folder of. An officially supported game is known by its
+/// appid, or else by its executable's name.
+fn open_in(root: PathBuf, app: Option<steam::AppInstall>) -> Result<GameInstall> {
+    let Some(Unity { platform, data, exe }) = unity(&root) else { bail!("{} is not a Unity game folder", root.display()) };
+    let appid = app.as_ref().map(|a| a.appid.clone()).unwrap_or_default();
+    let official = OFFICIAL.iter().find(|o| if appid.is_empty() { plain(&exe) == plain(o.name) } else { o.appid == appid });
+    let (module, name) = match official {
+        Some(o) => (o.id.to_string(), o.name.to_string()),
+        None => (plain(&exe), exe.clone()),
+    };
+    if module.is_empty() {
+        bail!("{} is not a Unity game folder", root.display());
     }
+    let version = find_version(&read(&root, &format!("{data}/globalgamemanagers"))).unwrap_or_default();
+    let runtime = if exists(&root, &format!("{data}/Managed/Assembly-CSharp.dll")) {
+        Runtime::Mono
+    } else if exists(&root, "GameAssembly.dll") || exists(&root, "GameAssembly.so") || exists(&root, &format!("{data}/il2cpp_data")) {
+        Runtime::Il2cpp
+    } else {
+        Runtime::Unknown
+    };
+    // A folder in a Steam library is a Steam install even when opened by path.
+    let store = if app.is_some() || root.ancestors().any(|a| a.file_name().is_some_and(|n| n == "steamapps")) { "steam" } else { "manual" };
+    Ok(GameInstall {
+        module,
+        name,
+        official: official.is_some(),
+        appid,
+        store: store.into(),
+        branch: app.and_then(|a| a.branch),
+        platform,
+        version,
+        runtime,
+        processes: match platform {
+            Platform::Linux => vec![exe],
+            // The process is the bundle's executable, named in its Info.plist.
+            Platform::Mac => bundle_executable(&read(&root, &format!("{exe}.app/Contents/Info.plist"))).into_iter().chain([exe]).collect(),
+            _ => vec![format!("{exe}.exe")],
+        },
+        root,
+    })
 }
 
-impl GameModule for Game {
-    fn id(&self) -> &str {
-        self.id
-    }
-
-    fn name(&self) -> &str {
-        self.name
-    }
-
+impl GameModule for UnityGames {
+    /// The Unity games in the Steam libraries: the officially supported ones, then the other Mono ones by name.
     fn detect(&self) -> Vec<GameInstall> {
-        steam::find_app(self.appid)
-            .into_iter()
-            .filter_map(|a| {
-                let mut g = self.open_as(a.dir, false).ok()?;
-                g.store = "steam".into();
-                g.branch = a.branch;
-                Some(g)
-            })
-            .collect()
+        let mut v: Vec<GameInstall> = steam::apps().into_iter().filter_map(|a| open_in(a.dir.clone(), Some(a)).ok()).filter(|g| g.official || g.runtime == Runtime::Mono).collect();
+        v.sort_by_key(|g| (OFFICIAL.iter().position(|o| o.id == g.module).unwrap_or(OFFICIAL.len()), g.name.to_lowercase()));
+        v
     }
 
     fn open(&self, root: PathBuf) -> Result<GameInstall> {
-        self.open_as(root, true)
+        let dir = root.canonicalize().ok();
+        let app = steam::apps().into_iter().find(|a| Some(&a.dir) == dir.as_ref());
+        open_in(root, app)
     }
 
     fn bootstrap(&self, g: &GameInstall) -> BootstrapPlan {
@@ -228,7 +232,7 @@ impl GameModule for Game {
             mods,
             loaders,
             neoumm_current,
-            launch_option: if g.store == "steam" { steam::launch_option(self.appid) } else { None },
+            launch_option: if g.appid.is_empty() { None } else { steam::launch_option(&g.appid) },
         }
     }
 
@@ -372,7 +376,7 @@ impl GameModule for Game {
             Platform::Linux => home.join(".config/unity3d").join(tail),
             Platform::Mac => home.join("Library/Logs").join(tail),
             Platform::Windows => home.join("AppData/LocalLow").join(tail),
-            Platform::Proton => g.root.join("../../compatdata").join(self.appid).join("pfx/drive_c/users/steamuser/AppData/LocalLow").join(tail),
+            Platform::Proton => g.root.join("../../compatdata").join(&g.appid).join("pfx/drive_c/users/steamuser/AppData/LocalLow").join(tail),
         });
         v
     }
@@ -409,12 +413,18 @@ impl GameModule for Game {
                 if vanilla {
                     bail!("a vanilla start of this build goes through Steam: clear the launch option, then start it there");
                 }
+                if g.appid.is_empty() {
+                    bail!("this build starts through Steam, and {} is not a Steam app here", g.name);
+                }
                 let mut c = Command::new(if g.platform == Platform::Mac { "open" } else { "xdg-open" });
-                c.arg(format!("steam://rungameid/{}", self.appid));
+                c.arg(format!("steam://rungameid/{}", g.appid));
                 c
             }
         };
-        cmd.current_dir(r).env("SteamAppId", self.appid).env("SteamGameId", self.appid).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if !g.appid.is_empty() {
+            cmd.env("SteamAppId", &g.appid).env("SteamGameId", &g.appid);
+        }
+        cmd.current_dir(r).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let mut child = cmd.spawn()?;
         // Reap it when it exits: an unreaped game stays a zombie under its old name, and looks like it is running.
         std::thread::spawn(move || child.wait());
@@ -587,6 +597,23 @@ pub fn parse_log(text: &str) -> Option<LoadReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn any_unity_folder_is_a_game_and_modlist_org_s_are_official() {
+        let at = |exe: &str| {
+            let t = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(t.path().join(format!("{exe}_Data/Managed"))).unwrap();
+            for f in [format!("{exe}_Data/globalgamemanagers"), format!("{exe}_Data/Managed/Assembly-CSharp.dll"), exe.to_string(), format!("{exe}.exe")] {
+                std::fs::write(t.path().join(f), b"").unwrap();
+            }
+            let g = UNITY.open(t.path().to_path_buf()).unwrap();
+            (g.module, g.name, g.official)
+        };
+        assert_eq!(at("ADanceOfFireAndIce"), ("adofai".into(), "A Dance of Fire and Ice".into(), true));
+        assert_eq!(at("Hollow Knight"), ("hollowknight".into(), "Hollow Knight".into(), false));
+        assert!(UNITY.open(tempfile::tempdir().unwrap().path().to_path_buf()).is_err());
+    }
 
     #[test]
     fn reads_the_game_version() {

@@ -2,7 +2,7 @@
 //! The bar: migrate → revert gives back the folder byte for byte, and migrate → the game runs and mods save
 //! settings → revert keeps those settings.
 
-use neoumm_games::ADOFAI;
+use neoumm_games::UNITY;
 use neoumm_core::game::{GameInstall, GameModule, Step, apply_migration};
 use neoumm_core::{fsx, hash, journal};
 use std::collections::BTreeMap;
@@ -121,23 +121,23 @@ fn snapshot(root: &Path) -> Snap {
 }
 
 fn open(root: &Path) -> GameInstall {
-    let mut g = ADOFAI.open(root.to_path_buf()).unwrap();
+    let mut g = UNITY.open(root.to_path_buf()).unwrap();
     g.processes = vec!["neoumm-test-no-such-process".into()];
     g
 }
 
 fn migrate(root: &Path) -> (GameInstall, String) {
     let g = open(root);
-    let s = ADOFAI.scan_existing(&g);
-    let plan = ADOFAI.migrate(&g, &s);
+    let s = UNITY.scan_existing(&g);
+    let plan = UNITY.migrate(&g, &s);
     assert_eq!(plan.blocked, None);
-    let tx = apply_migration(&g, &plan, &ADOFAI.bootstrap(&g)).unwrap();
+    let tx = apply_migration(&g, &plan, &UNITY.bootstrap(&g)).unwrap();
     (g, tx.id)
 }
 
 /// After a migration: NeoUMM is the only loader, and every mod is where NeoUMM loads it from.
 fn check_migrated(g: &GameInstall) {
-    let s = ADOFAI.scan_existing(g);
+    let s = UNITY.scan_existing(g);
     let kinds: Vec<&str> = s.loaders.iter().map(|l| l.kind.as_str()).collect();
     assert_eq!(kinds, ["neoumm"], "{:?}", s.loaders);
     assert!(s.neoumm_current);
@@ -206,7 +206,7 @@ fn stock_umm_doorstop() {
     let (g, _) = migrate(t.path());
     assert!(t.path().join("winhttp.dll").is_file() && t.path().join("doorstop_config.ini").is_file());
     assert!(!t.path().join("A Dance of Fire and Ice_Data/Managed/UnityModManager").exists());
-    assert_eq!(ADOFAI.bootstrap(&g).launch_option.as_deref(), Some("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%"));
+    assert_eq!(UNITY.bootstrap(&g).launch_option.as_deref(), Some("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%"));
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn duplicate_installs_keep_one() {
     let t = tempfile::tempdir().unwrap();
     duplicates(t.path());
     let g = open(t.path());
-    let plan = ADOFAI.migrate(&g, &ADOFAI.scan_existing(&g));
+    let plan = UNITY.migrate(&g, &UNITY.scan_existing(&g));
     let disabled: Vec<&str> = plan.steps.iter().filter_map(|s| if let Step::Disable { key, .. } = s { Some(key.as_str()) } else { None }).collect();
     // Alpha 1.1.0 in Mods/ beats 1.0.0 from UMMMods; Quartz's UMM build beats its ML bootstrap.
     assert_eq!(disabled, ["Mods/Alpha (UMMMods)", "Mods/Quartz.Bootstrap"]);
@@ -292,9 +292,9 @@ fn a_patched_game_without_a_clean_copy_is_refused() {
     broken(t.path());
     let before = snapshot(t.path());
     let g = open(t.path());
-    let plan = ADOFAI.migrate(&g, &ADOFAI.scan_existing(&g));
+    let plan = UNITY.migrate(&g, &UNITY.scan_existing(&g));
     assert!(plan.blocked.as_deref().unwrap().contains("Verify"));
-    assert!(apply_migration(&g, &plan, &ADOFAI.bootstrap(&g)).is_err());
+    assert!(apply_migration(&g, &plan, &UNITY.bootstrap(&g)).is_err());
     assert_eq!(snapshot(t.path()), before);
 }
 
@@ -306,7 +306,7 @@ fn a_crash_halfway_is_rolled_back() {
     ml_ummbridge(root);
     let before = snapshot(root);
     let g = open(root);
-    let plan = ADOFAI.migrate(&g, &ADOFAI.scan_existing(&g));
+    let plan = UNITY.migrate(&g, &UNITY.scan_existing(&g));
     let mut tx = journal::Tx::begin(root, "migrate", "crash test").unwrap();
     for step in plan.steps.iter().take(4) {
         if let Step::Remove { path, .. } = step {
