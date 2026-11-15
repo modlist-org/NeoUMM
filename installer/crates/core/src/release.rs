@@ -1,0 +1,170 @@
+//! NeoUMM releases on GitHub: the newest one, and replacing this installer with it.
+//!
+//! A release is tagged with the NeoUMM version (`v26.0.1`) and carries each program for each platform as a bare
+//! file: `neoumm-installer-linux-x64`, `neoumm-windows-x64.exe`, … (platforms: linux-x64, windows-x64, macos-arm64,
+//! macos-x64). GitHub publishes each file's sha256, which is checked.
+
+use crate::fsx;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// The newest release. `NEOUMM_RELEASES` points elsewhere (`file://…` works, for a local copy of the API's answer).
+pub const LATEST: &str = "https://api.github.com/repos/modlist-org/NeoUMM/releases/latest";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Release {
+    /// The NeoUMM version, without the tag's `v`.
+    pub version: String,
+    /// The release's page.
+    pub url: String,
+    #[serde(skip)]
+    assets: Vec<Asset>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+    /// `sha256:<hex>`.
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    #[serde(default)]
+    html_url: String,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+fn get(url: &str) -> Result<Vec<u8>> {
+    match url.strip_prefix("file://") {
+        Some(path) => std::fs::read(path).with_context(|| format!("read {path}")),
+        None => crate::provider::fetch(url).map(|r| r.0),
+    }
+}
+
+pub fn latest() -> Result<Release> {
+    let url = std::env::var("NEOUMM_RELEASES").unwrap_or_else(|_| LATEST.into());
+    let r: GitHubRelease = serde_json::from_slice(&get(&url)?).with_context(|| format!("{url} is not a release"))?;
+    Ok(Release { version: r.tag_name.trim_start_matches('v').to_string(), url: r.html_url, assets: r.assets })
+}
+
+/// This build's platform, as release files name it.
+pub fn platform() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", _) => "windows-x64",
+        ("macos", "aarch64") => "macos-arm64",
+        ("macos", _) => "macos-x64",
+        _ => "linux-x64",
+    }
+}
+
+impl Release {
+    pub fn newer_than(&self, current: &str) -> bool {
+        crate::version::is_newer(&self.version, current)
+    }
+
+    /// Replaces this program, and the other NeoUMM program beside it (the installer and `neoumm`), with this
+    /// release's. The old files are kept as `<name>.old` until the next start ([`clean_old`]): a running program
+    /// can be renamed, but on Windows not deleted. Returns the files replaced; the new ones run from the next start.
+    pub fn install(&self) -> Result<Vec<PathBuf>> {
+        let exe = std::env::current_exe()?;
+        let dir = exe.parent().context("no folder for this program")?;
+        let ext = if cfg!(windows) { ".exe" } else { "" };
+        // Every file is downloaded and checked before any is replaced: never one program new and the other old.
+        let mut got = Vec::new();
+        for name in ["neoumm-installer", "neoumm"] {
+            let path = dir.join(format!("{name}{ext}"));
+            if !path.is_file() {
+                continue;
+            }
+            let file = format!("{name}-{}{ext}", platform());
+            let asset = self.assets.iter().find(|a| a.name == file).with_context(|| format!("release {} has no {file}", self.version))?;
+            let bytes = get(&asset.browser_download_url)?;
+            if let Some(want) = asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")) {
+                let sha = crate::hash::sha256_bytes(&bytes);
+                if !sha.eq_ignore_ascii_case(want) {
+                    bail!("{file}: sha256 {sha} is not the {want} the release lists");
+                }
+            }
+            got.push((path, bytes));
+        }
+        if got.is_empty() {
+            bail!("no NeoUMM program in {}", dir.display());
+        }
+        for (path, bytes) in &got {
+            replace(path, bytes)?;
+        }
+        Ok(got.into_iter().map(|(p, _)| p).collect())
+    }
+}
+
+fn old(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".old");
+    PathBuf::from(s)
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    let new = PathBuf::from(new);
+    fsx::atomic_write(&new, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let _ = std::fs::remove_file(old(path));
+    std::fs::rename(path, old(path)).with_context(|| format!("move {} aside", path.display()))?;
+    if let Err(e) = std::fs::rename(&new, path) {
+        // Put the running one back rather than leave no program.
+        let _ = std::fs::rename(old(path), path);
+        return Err(e).with_context(|| format!("put the new {} in place", path.display()));
+    }
+    Ok(())
+}
+
+/// Removes what [`Release::install`] moved aside last time.
+pub fn clean_old() {
+    let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
+    for name in ["neoumm-installer", "neoumm"] {
+        let ext = if cfg!(windows) { ".exe" } else { "" };
+        let _ = std::fs::remove_file(old(&dir.join(format!("{name}{ext}"))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replaces_a_file_and_keeps_the_old_one_aside() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("neoumm");
+        std::fs::write(&p, b"old").unwrap();
+        replace(&p, b"new").unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"new");
+        assert_eq!(std::fs::read(old(&p)).unwrap(), b"old");
+        // Again: the previous `.old` makes way.
+        replace(&p, b"newer").unwrap();
+        assert_eq!((std::fs::read(&p).unwrap(), std::fs::read(old(&p)).unwrap()), (b"newer".to_vec(), b"new".to_vec()));
+    }
+
+    #[test]
+    fn reads_a_github_release() {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("latest.json");
+        std::fs::write(&f, r#"{"tag_name":"v26.1.0","html_url":"https://github.com/modlist-org/NeoUMM/releases/tag/v26.1.0","assets":[{"name":"neoumm-linux-x64","browser_download_url":"https://x/neoumm-linux-x64","digest":"sha256:00"}]}"#).unwrap();
+        // SAFETY: the only test that sets NEOUMM_RELEASES.
+        unsafe { std::env::set_var("NEOUMM_RELEASES", format!("file://{}", f.display())) };
+        let r = latest().unwrap();
+        assert_eq!(r.version, "26.1.0");
+        assert!(r.newer_than("26.0.0") && !r.newer_than("26.1.0") && !r.newer_than("27.0.0"));
+        assert_eq!(r.assets[0].digest.as_deref(), Some("sha256:00"));
+    }
+}

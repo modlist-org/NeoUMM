@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use neoumm_core::game::{GameInstall, GameModule, Step};
 use neoumm_core::ops::Outcome;
 use neoumm_core::provider::{Pick, ProviderConfig};
-use neoumm_core::{journal, layout, modules, ops, pending, provider, settings, state};
+use neoumm_core::{journal, layout, modules, ops, pending, provider, release, settings, state};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -38,6 +38,10 @@ enum Cmd {
     },
     /// Install or update the NeoUMM runtime only.
     Runtime,
+    /// The newest NeoUMM release.
+    Release,
+    /// Replace this program (and the installer beside it) with the newest NeoUMM release.
+    SelfUpdate,
     /// Every change made to the game folder.
     History,
     /// Undo a change, and every change after it.
@@ -139,6 +143,8 @@ enum ProvidersCmd {
     Disable { id: String },
     Remove { id: String },
 }
+
+pub use neoumm_games::RUNTIME_VERSION;
 
 /// The game module; the command line and the app reach every game through it.
 pub fn module() -> &'static dyn GameModule {
@@ -342,6 +348,25 @@ pub fn run() -> Result<()> {
             let g = game(&cli, &s)?;
             println!("{}", show(&neoumm_core::game::update_runtime(&g, &m.bootstrap(&g))?));
             neoumm_core::game::install_helper(&g.root)?;
+        }
+        Cmd::Release => {
+            let r = release::latest()?;
+            if cli.json {
+                return print_json(&r);
+            }
+            let newer = if r.newer_than(neoumm_games::RUNTIME_VERSION) { "newer than" } else { "not newer than" };
+            println!("NeoUMM {} ({newer} this {}): {}", r.version, neoumm_games::RUNTIME_VERSION, r.url);
+        }
+        Cmd::SelfUpdate => {
+            release::clean_old();
+            let r = release::latest()?;
+            if !r.newer_than(neoumm_games::RUNTIME_VERSION) {
+                println!("NeoUMM {} is the newest", neoumm_games::RUNTIME_VERSION);
+                return Ok(());
+            }
+            for p in r.install()? {
+                println!("updated {} to NeoUMM {}", p.display(), r.version);
+            }
         }
         Cmd::History => {
             let g = game(&cli, &s)?;

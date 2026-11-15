@@ -27,6 +27,9 @@ pub const OFFICIAL: [Official; 3] = [
     Official { id: "dancing-line", name: "Dancing Line", appid: "4395300" },
 ];
 
+/// The NeoUMM version this installer puts in games.
+pub const RUNTIME_VERSION: &str = neoumm_payload::VERSION;
+
 /// The module for every Unity game.
 pub struct UnityGames;
 pub static UNITY: UnityGames = UnityGames;

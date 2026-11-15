@@ -97,6 +97,7 @@ namespace UnityModManagerNet
                 {
                     CheckModUpdates();
                     CheckInstallerUpdates(Params.AutoUpdate);
+                    CheckRelease();
                 }
             }
 

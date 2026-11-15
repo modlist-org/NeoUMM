@@ -171,6 +171,11 @@ namespace UnityModManagerNet
                 public List<FoundUpdate> updates;
             }
 
+            class FoundRelease
+            {
+                public string version, url;
+            }
+
             static readonly FoundMod[] noMods = new FoundMod[0];
 
             // mExploreProvider: the id of the provider searched, or empty for all of them.
@@ -187,6 +192,8 @@ namespace UnityModManagerNet
             // Updates the installer knows of (mods it installed), and whether a check or an install of them runs.
             FoundUpdate[] mUpdates = new FoundUpdate[0];
             bool mUpdatesBusy;
+            // A NeoUMM release newer than this one, which the installer updates to.
+            string mNewRelease;
 
             void Explore(int page)
             {
@@ -256,9 +263,36 @@ namespace UnityModManagerNet
                 });
             }
 
-            // Above the mod list: what can be updated, or what the next start will install.
+            /// <summary>Asks the installer for the newest NeoUMM release. Updating is the installer's: opening it updates itself and the game.</summary>
+            void CheckRelease()
+            {
+                if (!Installer.Available)
+                    return;
+                Installer.Ask("--json release", (ok, text) =>
+                {
+                    var found = ok ? TinyJson.JSONParser.FromJson<FoundRelease>(text) : null;
+                    if (found == null || string.IsNullOrEmpty(found.version))
+                    {
+                        // Offline, no release yet, or an installer from before releases.
+                        Logger.Log("Could not check for a NeoUMM release: " + text);
+                        return;
+                    }
+                    if (ParseVersion(found.version) > version)
+                    {
+                        mNewRelease = found.version;
+                        Logger.Log($"NeoUMM {found.version} is out: {found.url}");
+                    }
+                });
+            }
+
+            // Above the mod list: a newer NeoUMM, what can be updated, or what the next start will install.
             void DrawUpdates()
             {
+                if (mNewRelease != null)
+                {
+                    IconLabel(Icon.Update, T("updates.neoumm", "version", mNewRelease), inlineAccent, GUILayout.ExpandWidth(false));
+                    GUILayout.Space(Scale(6));
+                }
                 if (mUpdates.Length == 0)
                     return;
                 var waiting = Array.FindAll(mUpdates, u => !u.queued);

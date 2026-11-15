@@ -20,6 +20,7 @@
   "update_all": "Update all",
   "branch.switch": "Switch branch",
   "updates.list": "Updates: {{mods}}",
+  "updates.neoumm": "NeoUMM {{version}} is out. Open the NeoUMM installer to update.",
   "updates.queued.one": "1 update is installed the next time the game starts",
   "updates.queued.other": "{{count}} updates are installed the next time the game starts",
   "settings.auto_update": "Install updates automatically",

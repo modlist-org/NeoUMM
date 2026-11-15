@@ -20,6 +20,7 @@
   "update_all": "모두 업데이트",
   "branch.switch": "브랜치 변경",
   "updates.list": "업데이트: {{mods}}",
+  "updates.neoumm": "NeoUMM {{version}} 업데이트가 있어요. NeoUMM 설치 프로그램을 열어 업데이트하세요.",
   "updates.queued.other": "업데이트 {{count}}개가 다음 게임 실행 때 설치돼요",
   "settings.auto_update": "업데이트 자동 설치",
   "settings.auto_update_hint": "확인할 때 받아 두고, 다음 실행부터 적용돼요",

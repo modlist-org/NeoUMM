@@ -52,6 +52,11 @@ A module can't run code. A new format is a JSON mapping of the site's API; see t
 
 When the index can't be reached (offline, or before it is published), the copy built into the installer is used; modules are still checked against its sha256. `NEOUMM_MODULE_INDEX` overrides the index address (`file://…` works for a local copy), and `NEOUMM_INSTALLER_HOME` moves the app data folder.
 
+### Updates
+On start, the installer checks the newest [GitHub release](https://github.com/modlist-org/NeoUMM/releases). If it is newer, the installer downloads it, checks each file's sha256, and replaces itself and the `neoumm` beside it. The new version runs from the next start. When a game is read, an older NeoUMM in that game is updated to the installer's version; if the game is running, the update waits until it closes. In the game, NeoUMM shows that a newer release is out and points to the installer. `neoumm release` shows the newest release, and `neoumm self-update` installs it.
+
+A release is tagged `v<version>` (`v26.0.1`). Its assets are the bare programs, `neoumm-installer-<platform>` and `neoumm-<platform>` (with `.exe` on Windows); the platforms are `linux-x64`, `windows-x64`, `macos-arm64` and `macos-x64`. `NEOUMM_RELEASES` overrides the release address (`file://…` works).
+
 ### CLI
 ```sh
 neoumm detect                      # find the game; get its modules

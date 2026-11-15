@@ -22,6 +22,7 @@ pub mod modules;
 pub mod ops;
 pub mod pending;
 pub mod provider;
+pub mod release;
 pub mod settings;
 pub mod snapshot;
 pub mod state;

@@ -57,6 +57,8 @@ enum Msg {
     Queue,
     Done(Result<String, String>),
     Migrated(Result<String, String>),
+    /// The release check at the start: the version this installer was replaced with, if any.
+    SelfUpdated(Result<Option<String>, String>),
 }
 
 struct Scan {
@@ -70,6 +72,8 @@ struct Scan {
     pending: usize,
     /// Whether the game was running when the folder was read.
     running: bool,
+    /// The NeoUMM version in the folder, when it has one.
+    runtime: Option<String>,
 }
 
 struct App {
@@ -103,6 +107,8 @@ struct App {
     running: bool,
     /// Queued changes were applied once with the game closed (a failure isn't retried until it runs again).
     pending_tried: bool,
+    /// Game folders whose older NeoUMM was updated this session (once each: one queued while the game runs stays old).
+    runtime_tried: Vec<std::path::PathBuf>,
     /// The failed mods of the last run whose notice was dismissed.
     failed_dismissed: Vec<String>,
     busy: Vec<String>,
@@ -149,6 +155,7 @@ fn init() -> App {
         available_modules: Vec::new(),
         running: false,
         pending_tried: false,
+        runtime_tried: Vec::new(),
         failed_dismissed: Vec::new(),
         busy: Vec::new(),
         notice: None,
@@ -199,6 +206,7 @@ impl App {
                 history: journal::history(&g.root),
                 pending: pending::load(&g.root).ops.len(),
                 running: g.running(),
+                runtime: neoumm_core::game::runtime_version(&g.root),
                 game: g,
                 setup,
                 plan,
@@ -353,6 +361,12 @@ fn setup(s: &mut App, waker: Waker) {
         None => s.wizard = Some(Wizard::Detect),
     }
     s.job(t!("job.finding_games"), || Msg::Detected(neoumm_cli::detect()));
+    // A newer NeoUMM release replaces this installer; it runs from the next start, and then updates the games.
+    s.job(t!("job.checking_release"), || {
+        neoumm_core::release::clean_old();
+        let r = neoumm_core::release::latest().and_then(|r| if r.newer_than(neoumm_cli::RUNTIME_VERSION) { r.install().map(|_| Some(r.version)) } else { Ok(None) });
+        Msg::SelfUpdated(r.map_err(|e| format!("{e:#}")))
+    });
 }
 
 fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
@@ -408,6 +422,10 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.wizard = None;
                 }
                 let queued = x.pending > 0 && !x.running;
+                // A NeoUMM older than this installer's is updated on its own (a newer or unknown one is left alone).
+                let boot = module_of(&x.game).bootstrap(&x.game);
+                let outdated = (!foreign && neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &boot) && !s.runtime_tried.contains(&x.game.root))
+                    .then(|| (x.runtime.clone().unwrap_or_default(), boot.version.clone()));
                 // Which installed mods have branches to choose from (the providers' lists, cached).
                 if !x.st.mods.is_empty() {
                     let (g, ps) = (x.game.clone(), s.providers());
@@ -420,6 +438,24 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.change(t!("job.applying_pending"), |g| {
                         ops::apply_pending(g, &|| module_of(g).bootstrap(g), false).map(|n| t!("pending.applied", count = n))
                     });
+                }
+                if let (Some((from, to)), Some(g)) = (outdated, s.game()) {
+                    s.runtime_tried.push(g.root);
+                    s.change(t!("job.updating_runtime"), move |g| {
+                        neoumm_core::game::update_runtime(g, &module_of(g).bootstrap(g)).map(|o| match o {
+                            Outcome::Pending => t!("runtime.update_queued", to = to).to_string(),
+                            _ => t!("runtime.updated", from = from, to = to).to_string(),
+                        })
+                    });
+                }
+            }
+            Msg::SelfUpdated(r) => {
+                s.busy.pop();
+                match r {
+                    Ok(Some(v)) => s.notice = Some((t!("release.updated", version = v).into(), false)),
+                    Ok(None) => {}
+                    // Offline, or no release yet: nothing to tell.
+                    Err(e) => eprintln!("release check: {e}"),
                 }
             }
             Msg::Remote(v, e, more, pages) => {
@@ -1494,6 +1530,7 @@ fn demo_scan() -> Scan {
         history: vec![tx("1-migrate", "migrate", "Move the existing mod setup to NeoUMM", TxStatus::Committed), tx("2-install", "install", "Install TUFReplay 1.2.2", TxStatus::Committed)],
         pending: 0,
         running: false,
+        runtime: Some("26.0.0".into()),
         game,
     }
 }

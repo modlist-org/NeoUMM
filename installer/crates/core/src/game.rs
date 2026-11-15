@@ -242,6 +242,29 @@ pub fn update_runtime(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate::op
     Ok(crate::ops::Outcome::Done(tx.commit()?.id))
 }
 
+/// The version of the NeoUMM runtime in a game folder: its DLL's `FileVersion` (a UTF-16 string in the version
+/// resource). `None` when there is no NeoUMM or it has no such string.
+pub fn runtime_version(root: &Path) -> Option<String> {
+    let dll = std::fs::read(crate::fsx::join(root, "UnityModManager/UnityModManager.dll")).ok()?;
+    file_version(&dll)
+}
+
+fn file_version(dll: &[u8]) -> Option<String> {
+    let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    let key = utf16("FileVersion\0");
+    let at = dll.windows(key.len()).position(|w| w == key)? + key.len();
+    // The value starts at the next 32-bit boundary, after padding.
+    let mut words = dll[at..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).skip_while(|c| *c == 0);
+    let v = String::from_utf16_lossy(&words.by_ref().take_while(|c| *c != 0).collect::<Vec<u16>>());
+    Some(v).filter(|v| !v.is_empty())
+}
+
+/// Whether a game's NeoUMM is an older version than `boot` installs: what the installer updates on its own. An
+/// unknown or newer one is left alone.
+pub fn runtime_outdated(installed: Option<&str>, boot: &BootstrapPlan) -> bool {
+    installed.is_some_and(|v| crate::version::is_newer(&boot.version, v))
+}
+
 /// Copies this program into the game folder (`NeoUMM/bin/neoumm`), unless that copy is this build already. The
 /// in-game NeoUMM runs it to find and update mods, and to apply queued changes as the game starts.
 pub fn install_helper(root: &Path) -> Result<()> {
@@ -266,4 +289,21 @@ pub fn install_helper(root: &Path) -> Result<()> {
     }
     std::fs::write(dir.join("stamp"), stamp)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_runtime_version_and_updates_only_an_older_one() {
+        let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        // As in a version resource: the key, padding to 32 bits, the value.
+        let dll = [b"MZ..".to_vec(), utf16("FileVersion\0"), vec![0, 0], utf16("0.33.3\0"), utf16("ProductVersion\0")].concat();
+        assert_eq!(file_version(&dll).as_deref(), Some("0.33.3"));
+        assert_eq!(file_version(b"no version here"), None);
+        let boot = BootstrapPlan { version: "26.0.0".into(), files: Vec::new(), launch_option: None };
+        assert!(runtime_outdated(Some("0.33.3"), &boot));
+        assert!(!runtime_outdated(Some("26.0.0"), &boot) && !runtime_outdated(Some("27.0.0"), &boot) && !runtime_outdated(None, &boot));
+    }
 }
