@@ -330,15 +330,10 @@ fn setup(s: &mut App, waker: Waker) {
             std::thread::sleep(Duration::from_secs(2));
         }
     });
-    // The modlist.org app's settings, once: the game folder and the language.
+    // The modlist.org app's settings, once: the game folder.
     if let Some(m) = settings::import_flutter() {
         if let Some(g) = m.game_path.and_then(|p| neoumm_cli::open(p.into()).ok()) {
             s.settings.games.entry(g.module).or_insert(g.root.display().to_string());
-        }
-        if s.settings.locale.is_empty()
-            && let Some(l) = m.locale
-        {
-            i18n::set_language(&l);
         }
     }
     match neoumm_cli::saved(&s.settings).and_then(Result::ok) {
@@ -1261,12 +1256,12 @@ fn settings_screen(s: &App, k: &Kit) -> El {
         }
         out = out.child(lc);
     }
-    // Language
+    // Language: Auto (the system's, an empty locale), then each language.
     let languages = i18n::languages();
-    let labels: Vec<&str> = languages.iter().map(|l| l.1).collect();
-    let current = languages.iter().position(|l| l.0 == i18n::language());
+    let labels: Vec<&str> = std::iter::once(t!("language.auto")).chain(languages.iter().map(|l| l.1)).collect();
+    let current = if s.settings.locale.is_empty() { Some(0) } else { languages.iter().position(|l| l.0 == i18n::language()).map(|i| i + 1) };
     out.child(card(k, "lang").child(heading(k, t!("language"))).child(SegmentedControl::new(&labels, current).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
-        let id = i18n::languages()[i].0;
+        let id = if i == 0 { "" } else { i18n::languages()[i - 1].0 };
         i18n::set_language(id);
         s.settings.locale = id.into();
         s.save_settings();

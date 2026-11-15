@@ -64,7 +64,6 @@ pub struct Migration {
     pub source: String,
     pub game_path: Option<String>,
     pub api_base_url: Option<String>,
-    pub locale: Option<String>,
     pub imported: String,
 }
 
@@ -95,7 +94,6 @@ pub fn import_flutter() -> Option<Migration> {
         source: prefs.display().to_string(),
         game_path: get("flutter.adofai_install_path"),
         api_base_url: get("flutter.modlist_api_base_url"),
-        locale: get("flutter.modlist_app_locale"),
         imported: fsx::now_iso(),
     };
     let _ = fsx::write_json(&path, &m);

@@ -65,7 +65,7 @@ neoumm check                       # did mods load, is the launch option set
 neoumm launch [--vanilla]
 neoumm modules list|available|sync|install|remove
 neoumm providers list|add|enable|disable|remove
-neoumm import-flutter              # the modlist.org app's game folder and language (never its login)
+neoumm import-flutter              # the modlist.org app's game folder (never its login)
 ```
 
 ### Headless screens

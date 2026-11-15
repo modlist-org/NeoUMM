@@ -612,9 +612,6 @@ pub fn run() -> Result<()> {
                         s.providers.push(ProviderConfig { id: "modlist-custom".into(), name: u.into(), format: provider::MODLIST.into(), url: u.into(), verified: false, enabled: true, api: None, module: String::new() });
                     }
                 }
-                if let Some(l) = &x.locale {
-                    s.locale = l.clone();
-                }
                 settings::save(&s)?;
                 println!("saved to {}", settings::dir().join("migration.json").display());
             }
