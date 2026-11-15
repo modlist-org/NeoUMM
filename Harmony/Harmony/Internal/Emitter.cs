@@ -18,6 +18,8 @@ namespace HarmonyLib
 		readonly ILGenerator il;
 		readonly Dictionary<int, CodeInstruction> instructions = [];
 		readonly bool debug;
+		// A filter is open: the catch block after it is the filter's handler, which takes no exception type.
+		bool inFilter;
 
 		internal Emitter(ILGenerator il, bool debug)
 		{
@@ -147,7 +149,8 @@ namespace HarmonyLib
 						FileLog.LogBuffered("{");
 						FileLog.ChangeIndent(1);
 					}
-					il.BeginCatchBlock(block.catchType);
+					il.BeginCatchBlock(inFilter ? null : block.catchType);
+					inFilter = false;
 					return;
 
 				case ExceptionBlockType.BeginExceptFilterBlock:
@@ -164,6 +167,7 @@ namespace HarmonyLib
 						FileLog.ChangeIndent(1);
 					}
 					il.BeginExceptFilterBlock();
+					inFilter = true;
 					return;
 
 				case ExceptionBlockType.BeginFaultBlock:

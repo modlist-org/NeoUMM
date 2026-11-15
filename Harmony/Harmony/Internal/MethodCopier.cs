@@ -301,6 +301,9 @@ namespace HarmonyLib
 					case ExceptionHandlingClauseOptions.Filter:
 						var instr3 = GetInstruction(exception.FilterOffset, false);
 						instr3.blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginExceptFilterBlock, null));
+						// The filter's handler: BeginCatchBlock(null) ends the filter (emitting its endfilter) and starts it.
+						var instr3h = GetInstruction(handler_start, false);
+						instr3h.blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginCatchBlock, null));
 						break;
 
 					case ExceptionHandlingClauseOptions.Finally:
@@ -451,6 +454,13 @@ namespace HarmonyLib
 
 				var code = codeInstruction.opcode;
 				var operand = codeInstruction.operand;
+
+				// BeginCatchBlock emits a filter's endfilter: this one's labels, marked above, land on that one
+				if (code == OpCodes.Endfilter)
+				{
+					codeInstruction.blocks.Do(block => emitter.MarkBlockAfter(block));
+					return;
+				}
 
 				// replace RET with a jump to the end (outside this code)
 				if (code == OpCodes.Ret)
