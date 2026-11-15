@@ -635,6 +635,23 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_deleted_by_hand_is_not_installed() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let g = game(root);
+        apply_install(root, "a", stage_files(root, "a", &[("Mods/A/Info.json", "{\"Id\":\"A\"}"), ("Mods/A/A.dll", "1")])).unwrap();
+        apply_install(root, "b", stage_files(root, "b", &[("Mods/B.dll", "b")])).unwrap();
+        // Off still counts: only its main file is renamed.
+        set_enabled(&g, "Mods/B.dll", false).unwrap();
+        fs::remove_dir_all(root.join("Mods/A")).unwrap();
+        let slugs: Vec<String> = state::load(root).unwrap().mods.into_iter().map(|m| m.slug).collect();
+        assert_eq!(slugs, ["b"]);
+        // Installed again, not skipped as already there.
+        assert!(matches!(apply_install(root, "a", stage_files(root, "a", &[("Mods/A/Info.json", "{\"Id\":\"A\"}")])).unwrap(), Outcome::Done(_)));
+        assert!(root.join("Mods/A/Info.json").is_file());
+    }
+
+    #[test]
     fn profiles_switch_mod_sets() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path();

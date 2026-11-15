@@ -125,12 +125,17 @@ pub fn path(root: &Path) -> PathBuf {
     fsx::join(root, FILE)
 }
 
+/// Without the records of mods whose files were all deleted outside the installer: those aren't installed. The next
+/// transaction that writes the state drops them for good.
 pub fn load(root: &Path) -> Result<State> {
     let p = path(root);
     if !p.exists() {
         return Ok(State::default());
     }
-    fsx::read_json(&p)
+    let mut st: State = fsx::read_json(&p)?;
+    let on_disk = |f: &String| fsx::join(root, f).is_file() || fsx::join(root, &format!("{f}{}", crate::layout::DISABLED)).is_file();
+    st.mods.retain(|m| m.files.iter().any(on_disk));
+    Ok(st)
 }
 
 pub fn to_bytes(s: &State) -> Result<Vec<u8>> {
