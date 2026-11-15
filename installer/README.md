@@ -44,7 +44,7 @@ NeoUMM loads a MelonLoader mod (its plugins, mods and libraries) only from its o
 A mod file on this computer (a zip or a DLL) installs like a download: "직접 설치" (Install from file) in Mods opens the system's file dialog, and a file dropped on the window installs too; on the CLI, `neoumm install <file>`. A UMM mod is named by its `Info.json`, a MelonLoader mod by the file. It is recorded as from `local`, so update checks skip it; installing the same mod again replaces it. Like every change, it is journaled and can be reverted.
 
 ### Providers and modules
-Providers are data: a format and an address. The base module is built in and holds modlist.org. Other modules come from `modules/index.json`; each names the games it is for and is downloaded only when one of them is installed. TUF (`modules/tuf.json`) is for ADOFAI.
+Providers are data: a format and an address. The base module is built in and holds modlist.org. So is TUF (`modules/tuf.json`, for ADOFAI): it can't be removed, only its provider turned off. Other modules come from `modules/index.json`; each names the games it is for and is downloaded only when one of them is installed. A newer index version of a built-in module is downloaded the same way.
 
 A module can't run code. A new format is a JSON mapping of the site's API; see the TUF module. Lists come a page at a time (the app's Explore shows them as numbered pages; a module's `total` field numbers them); `{query}` in a format's list URL makes the site search, otherwise each page is filtered here. modlist.org searches on its side. Mods from a provider that isn't verified are marked "Unverified source" ("검증되지 않은 출처" in Korean). Downloads must be HTTPS, redirects included.
 

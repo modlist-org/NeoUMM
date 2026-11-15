@@ -1,7 +1,8 @@
 //! Modules: bundles of providers and provider formats, as data.
-//! - The base module is built in and holds modlist.org.
+//! - The base module is built in and holds modlist.org. So is TUF, shipped as its index copy (only for ADOFAI).
 //! - Other modules come from a module index and live in `<app data>/modules/<id>.json`. A module names the games it
-//!   is for, and is only offered (and downloaded) when one of them is installed: TUF needs ADOFAI.
+//!   is for, and is only offered (and downloaded) when one of them is installed. A newer index copy of a built-in
+//!   module is downloaded the same way.
 //!
 //! Modules are JSON only. They describe where mods are listed and downloaded; they can never run code, so a module
 //! from anywhere can at worst list mods, which are hash-checked and marked unverified like any third-party source.
@@ -71,7 +72,8 @@ pub fn dir() -> PathBuf {
     crate::settings::dir().join("modules")
 }
 
-/// The base module and every installed one.
+/// The base module and every installed one. The modules this build ships (TUF) are built in: there without a
+/// download, and not removable; a newer copy from the index takes their place.
 pub fn installed() -> Vec<Module> {
     let mut base: Module = serde_json::from_str(BASE).expect("built-in base module");
     base.builtin = true;
@@ -81,6 +83,15 @@ pub fn installed() -> Vec<Module> {
     for p in files.into_iter().filter(|p| p.extension().is_some_and(|e| e == "json")) {
         if let Ok(m) = fsx::read_json::<Module>(&p) {
             out.push(m);
+        }
+    }
+    for (_, bytes) in SHIPPED.iter().filter(|(name, _)| *name != "index.json") {
+        let mut shipped: Module = serde_json::from_slice(fsx::strip_bom(bytes)).expect("shipped module");
+        shipped.builtin = true;
+        match out.iter_mut().find(|m| m.id == shipped.id) {
+            Some(m) if !crate::version::is_newer(&shipped.version, &m.version) => m.builtin = true,
+            Some(m) => *m = shipped,
+            None => out.push(shipped),
         }
     }
     out
@@ -158,7 +169,7 @@ pub fn wanted(index: &Index, games: &[String]) -> Vec<IndexEntry> {
         .modules
         .iter()
         .filter(|e| e.games.is_empty() || e.games.iter().any(|g| games.contains(g)))
-        .filter(|e| have.iter().find(|m| m.id == e.id).is_none_or(|m| !m.builtin && crate::version::is_newer(&e.version, &m.version)))
+        .filter(|e| have.iter().find(|m| m.id == e.id).is_none_or(|m| crate::version::is_newer(&e.version, &m.version)))
         .cloned()
         .collect()
 }
@@ -187,6 +198,9 @@ pub fn sync(settings: &Settings, games: &[String]) -> Result<Vec<Module>> {
 }
 
 pub fn remove(id: &str) -> Result<()> {
+    if installed().iter().any(|m| m.id == id && m.builtin) {
+        bail!("module {id} is built in; turn its providers off instead");
+    }
     let p = dir().join(format!("{}.json", fsx::safe_rel(id)?));
     if !p.is_file() {
         bail!("module {id} is not installed");
@@ -233,22 +247,28 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
         let url = format!("file://{}", root.join("index.json").display());
         let index = fetch_index(&url).unwrap();
-        assert!(wanted(&index, &["rhythm-doctor".into()]).is_empty());
-        let w = wanted(&index, &["adofai".into()]);
-        assert_eq!(w.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["tuf"]);
-        install(&url, &w[0]).unwrap();
+        // TUF is built in: there for ADOFAI without a download.
         assert!(wanted(&index, &["adofai".into()]).is_empty());
-
         let s = crate::settings::load();
         let ids = |g: &str| providers(&s, g).into_iter().map(|p| p.id).collect::<Vec<_>>();
         assert_eq!(ids("adofai"), ["modlist", "tuf"]);
         assert_eq!(ids("other"), ["modlist"]);
         assert!(providers(&s, "adofai")[1].api.is_some());
 
+        // A newer index copy is wanted, only for its games, and hash-checked.
+        let mut newer = index.clone();
+        newer.modules[0].version = "99.0.0".into();
+        assert!(wanted(&newer, &["rhythm-doctor".into()]).is_empty());
+        let w = wanted(&newer, &["adofai".into()]);
+        assert_eq!(w.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["tuf"]);
         let mut bad = w[0].clone();
         bad.sha256 = "00".into();
         assert!(install(&url, &bad).unwrap_err().to_string().contains("sha256"));
-        remove("tuf").unwrap();
-        assert_eq!(ids("adofai"), ["modlist"]);
+        install(&url, &index.modules[0]).unwrap();
+        assert_eq!(installed().iter().filter(|m| m.id == "tuf" && m.builtin).count(), 1);
+
+        // Removing it fails, downloaded copy or not: it stays.
+        assert!(remove("tuf").unwrap_err().to_string().contains("built in"));
+        assert_eq!(ids("adofai"), ["modlist", "tuf"]);
     }
 }
