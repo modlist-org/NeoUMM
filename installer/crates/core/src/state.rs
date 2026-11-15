@@ -78,9 +78,6 @@ pub struct Installed {
     /// Every file it wrote, relative to the game folder.
     pub files: Vec<String>,
     pub installed: String,
-    /// From a provider that isn't verified ("검증되지 않은 출처" / "Unverified source").
-    #[serde(default)]
-    pub unverified: bool,
     /// The branch it follows, by name; empty for the provider's default branch.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub branch: String,

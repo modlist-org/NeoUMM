@@ -46,9 +46,9 @@ A mod file on this computer (a zip or a DLL) installs like a download: "직접 �
 ### Providers and modules
 Providers are data: a format and an address. The base module is built in and holds modlist.org, for the games it lists. So is TUF (`modules/tuf.json`, for ADOFAI): it can't be removed, only its provider turned off. Other modules come from `modules/index.json`; each names the games it is for and is downloaded only when one of them is installed. A newer index version of a built-in module is downloaded the same way.
 
-A game that isn't officially supported has no providers until a module names it in `games`: load one from a file or an `https://` address in Settings > Modules ("불러오기"), or with `neoumm modules load <file|url>`. Nothing vouches for a module loaded this way, so its providers are unverified whatever it says.
+A game that isn't officially supported has no providers until a module names it in `games`: add one in Settings > Modules > "모듈 추가" (Add a module), from a JSON file or an `https://` address, or with `neoumm modules load <file|url>`. A JSON file put into `<app data>/neoumm-installer/modules/` by hand works too.
 
-A module can't run code. A new format is a JSON mapping of the site's API; see the TUF module. Lists come a page at a time (the app's Explore shows them as numbered pages; a module's `total` field numbers them); `{query}` in a format's list URL makes the site search, otherwise each page is filtered here. modlist.org searches on its side. Mods from a provider that isn't verified are marked "Unverified source" ("검증되지 않은 출처" in Korean). Downloads must be HTTPS, redirects included.
+A module can't run code. A new format is a JSON mapping of the site's API; see the TUF module. Lists come a page at a time (the app's Explore shows them as numbered pages; a module's `total` field numbers them); `{query}` in a format's list URL makes the site search, otherwise each page is filtered here. modlist.org searches on its side. Downloads must be HTTPS, redirects included, and each one's sha256 is recorded.
 
 When the index can't be reached (offline, or before it is published), the copy built into the installer is used; modules are still checked against its sha256. `NEOUMM_MODULE_INDEX` overrides the index address (`file://…` works for a local copy), and `NEOUMM_INSTALLER_HOME` moves the app data folder.
 

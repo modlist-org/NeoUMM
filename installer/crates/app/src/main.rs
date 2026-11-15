@@ -288,6 +288,15 @@ impl App {
     }
 }
 
+/// Adds a module from a JSON file or an address, then lists the modules again.
+fn load_module(s: &mut App, src: String) {
+    s.remote.clear();
+    s.job(t!("job.checking_modules"), move || match modules::load(&src) {
+        Ok(_) => Msg::Modules(modules::installed(), Vec::new()),
+        Err(e) => Msg::Done(Err(format!("{e:#}"))),
+    });
+}
+
 /// The game module of an install: everything specific to one game goes through it.
 fn module_of(_: &GameInstall) -> &'static dyn GameModule {
     neoumm_cli::module()
@@ -929,9 +938,6 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                 .child(muted(k, version));
             if let Some(i) = managed {
                 r = r.child(Badge::new(if i.provider == ops::LOCAL { t!("source.manual").to_string() } else { i.provider.clone() }).build(k));
-                if i.unverified {
-                    r = r.child(tag(k, t!("source.unverified"), "warning"));
-                }
                 if let Some((_, _, to)) = s.updates.iter().find(|u| u.0 == i.slug) {
                     let (slug, pid, pick) = (i.slug.clone(), i.provider.clone(), i.pick());
                     r = r.child(link(k, &icons::UPDATE, t!("mods.update_to", version = to), move |s: &mut App| {
@@ -998,9 +1004,6 @@ fn explore_screen(s: &App, k: &Kit) -> El {
     for m in &s.remote {
         let installed = st.and_then(|st| st.find(&m.slug)).filter(|i| i.provider == m.provider);
         let mut badges = row().gap(6.0).center_y().child(Badge::new(format!("from {}", ps.iter().find(|p| p.id == m.provider).map_or(m.provider.as_str(), |p| p.name.as_str()))).build(k));
-        if !m.verified {
-            badges = badges.child(tag(k, t!("source.unverified"), "warning"));
-        }
         if !m.compatible(&gv) {
             badges = badges.child(tag(k, t!("explore.wrong_version"), "danger"));
         }
@@ -1168,9 +1171,6 @@ fn settings_screen(s: &App, k: &Kit) -> El {
             s.save_settings();
             s.remote.clear();
         })).child(label(k, p.name.clone())).child(muted(k, format!("{} · {} · {from}", p.format, p.url)));
-        if !p.verified {
-            r = r.child(tag(k, t!("source.unverified"), "warning"));
-        }
         if p.module.is_empty() {
             let id = p.id.clone();
             r = r.child(spacer()).child(Button::new(t!("remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Mini).on_press(move |s: &mut App| {
@@ -1198,7 +1198,7 @@ fn settings_screen(s: &App, k: &Kit) -> El {
                     return;
                 }
                 let format = formats.get(s.prov_format).cloned().unwrap_or_else(|| provider::MODLIST.into());
-                s.settings.providers.push(ProviderConfig { id, name, format, url, verified: false, enabled: true, api: None, module: String::new() });
+                s.settings.providers.push(ProviderConfig { id, name, format, url, enabled: true, api: None, module: String::new() });
                 s.save_settings();
                 s.prov_id = TextEdit::new("");
                 s.prov_url = TextEdit::new("https://");
@@ -1226,19 +1226,24 @@ fn settings_screen(s: &App, k: &Kit) -> El {
     for e in &s.available_modules {
         mc = mc.child(row().w_full().gap(10.0).center_y().child(label(k, e.name.clone())).child(muted(k, format!("{} · {}", e.version, e.description))).child(tag(k, t!("modules.available"), "info")));
     }
-    mc = mc.child(muted(k, t!("modules.load_hint"))).child(
+    mc = mc.child(label(k, t!("modules.add_title")).mt(6.0)).child(muted(k, t!("modules.add_hint"))).child(
         row()
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(TextInput::new(&s.module_src).placeholder(t!("modules.load_placeholder")).on_edit(|s: &mut App| &mut s.module_src).width(Some(420.0)).build(k))
-            .child(Button::new(t!("modules.load")).control_size(ControlSize::Small).on_press(|s: &mut App| {
-                let src = std::mem::replace(&mut s.module_src, TextEdit::new("")).text.trim().to_string();
-                s.remote.clear();
-                s.job(t!("job.checking_modules"), move || match modules::load(&src) {
-                    Ok(_) => Msg::Modules(modules::installed(), Vec::new()),
-                    Err(e) => Msg::Done(Err(format!("{e:#}"))),
+            .child(Button::new(t!("modules.add_file")).icon(&icons::MANUAL).control_size(ControlSize::Small).on_press_tx(|_: &mut App, tx: &mut Tx| {
+                let options = rune::FileDialogOptions { title: t!("modules.add_file_title").into(), ..Default::default() }.filter(t!("kind.module"), &["json"]);
+                tx.open_file(options, |s: &mut App, r, _| {
+                    if let Ok(Some(p)) = r {
+                        load_module(s, p.display().to_string());
+                    }
                 });
+            }).build(k))
+            .child(muted(k, t!("modules.or")))
+            .child(TextInput::new(&s.module_src).placeholder(t!("modules.url_placeholder")).on_edit(|s: &mut App| &mut s.module_src).width(Some(320.0)).build(k))
+            .child(Button::new(t!("modules.add_url")).control_size(ControlSize::Small).on_press(|s: &mut App| {
+                let src = std::mem::replace(&mut s.module_src, TextEdit::new("")).text.trim().to_string();
+                load_module(s, src);
             }).build(k)),
     );
     out = out.child(mc);
@@ -1451,7 +1456,6 @@ fn demo_scan() -> Scan {
         loader: "umm".into(),
         files: files.iter().map(|f| f.to_string()).collect(),
         installed: String::new(),
-        unverified: provider == "tuf",
         branch: String::new(),
         beta: false,
     };
@@ -1495,7 +1499,7 @@ fn demo_scan() -> Scan {
 }
 
 fn demo_remote() -> Vec<RemoteMod> {
-    let r = |p: &str, slug: &str, name: &str, v: &str, author: &str, summary: &str, verified, gv: &[&str]| RemoteMod {
+    let r = |p: &str, slug: &str, name: &str, v: &str, author: &str, summary: &str, gv: &[&str]| RemoteMod {
         provider: p.into(),
         slug: slug.into(),
         name: name.into(),
@@ -1507,17 +1511,16 @@ fn demo_remote() -> Vec<RemoteMod> {
         loaders: vec![],
         game_versions: gv.iter().map(|s| s.to_string()).collect(),
         page_url: String::new(),
-        verified,
         branches: if slug == "quartz" { ["main", "alpha"].iter().map(|n| Branch { name: n.to_string(), version: String::new(), default: *n == "main", beta: *n == "alpha" }).collect() } else { Vec::new() },
         deprecated_after: None,
         download_url: String::new(),
         sha256: None,
     };
     vec![
-        r("modlist", "overlayer", "Overlayer", "5.9.1", "modlist.org", "Custom UI overlay for ADOFAI.", true, &[]),
-        r("modlist", "quartz", "Quartz", "2.1.1", "koren", "All-in-one quality-of-life mod.", true, &["3.4.0"]),
-        r("modlist", "adofai-fmod", "ADOFAI Fmod", "1.0.3", "", "FMOD audio for older builds.", true, &["2.8.1"]),
-        r("tuf", "tufreplay", "TUFReplay", "1.2.2", "Impl", "Records your runs and replays them.", false, &[]),
+        r("modlist", "overlayer", "Overlayer", "5.9.1", "modlist.org", "Custom UI overlay for ADOFAI.", &[]),
+        r("modlist", "quartz", "Quartz", "2.1.1", "koren", "All-in-one quality-of-life mod.", &["3.4.0"]),
+        r("modlist", "adofai-fmod", "ADOFAI Fmod", "1.0.3", "", "FMOD audio for older builds.", &["2.8.1"]),
+        r("tuf", "tufreplay", "TUFReplay", "1.2.2", "Impl", "Records your runs and replays them.", &[]),
     ]
 }
 

@@ -142,7 +142,7 @@ namespace UnityModManagerNet
             {
                 // branch: the one the installed mod follows, or the one an install takes when none is picked.
                 public string provider, slug, name, version, summary, author, installed, branch;
-                public bool verified, compatible, queued;
+                public bool compatible, queued;
                 public List<FoundBranch> branches;
             }
 
@@ -387,8 +387,6 @@ namespace UnityModManagerNet
                     GUILayout.Label("· " + mod.author, inlineMuted, GUILayout.ExpandWidth(false));
                 var source = Array.Find(mProviders, p => p.id == mod.provider);
                 GUILayout.Label("from " + (source != null ? source.name : mod.provider), badge, GUILayout.ExpandWidth(false));
-                if (!mod.verified)
-                    IconLabel(Icon.Warning, T("source.unverified"), tagWarn, GUILayout.ExpandWidth(false));
                 if (!mod.compatible)
                     IconLabel(Icon.Error, T("explore.wrong_version"), tagDanger, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();

@@ -74,7 +74,6 @@ pub fn stage(g: &GameInstall, cfg: &ProviderConfig, slug: &str, branch: &Pick) -
         loader: ex.loader,
         files: ex.files.into_iter().map(|(f, _)| f).collect(),
         installed: fsx::now_iso(),
-        unverified: !cfg.verified,
         branch: d.branch,
         beta: d.beta,
     };
@@ -171,7 +170,6 @@ pub fn stage_file(g: &GameInstall, path: &Path) -> Result<(Installed, String)> {
         loader: ex.loader,
         files: ex.files.into_iter().map(|(f, _)| f).collect(),
         installed: fsx::now_iso(),
-        unverified: false,
         branch: String::new(),
         beta: false,
     };
@@ -546,7 +544,6 @@ pub fn adopt_flutter(tx: &mut Tx) -> Result<()> {
             sha256: String::new(),
             files,
             installed: m["installedAt"].as_str().unwrap_or_default().into(),
-            unverified: false,
             branch: String::new(),
             beta: m["isBeta"].as_bool().unwrap_or(false),
         });
@@ -589,7 +586,6 @@ mod tests {
             loader: "umm".into(),
             files: files.iter().map(|(f, _)| f.to_string()).collect(),
             installed: String::new(),
-            unverified: false,
             branch: String::new(),
         beta: false,
         }

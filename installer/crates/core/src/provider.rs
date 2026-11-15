@@ -22,9 +22,6 @@ pub struct ProviderConfig {
     /// `modlist`, or a format a module defines (`tuf`).
     pub format: String,
     pub url: String,
-    /// Mods from an unverified provider are marked "검증되지 않은 출처" / "Unverified source".
-    #[serde(default)]
-    pub verified: bool,
     #[serde(default = "yes")]
     pub enabled: bool,
     /// The mapping for a module format, filled in from the module when the provider is loaded.
@@ -104,7 +101,6 @@ pub struct RemoteMod {
     pub loaders: Vec<String>,
     pub game_versions: Vec<String>,
     pub page_url: String,
-    pub verified: bool,
     /// The branches it has, in the provider's order; empty on a provider without branches.
     pub branches: Vec<Branch>,
     /// TUF: the last game version the mod works on.
@@ -329,7 +325,6 @@ fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value) -> RemoteMod {
         loaders,
         game_versions,
         page_url: format!("{}/mods/{}", base(cfg), s(m, "slug")),
-        verified: cfg.verified,
         branches: branches
             .into_iter()
             .map(|b| Branch { name: s(b, "name"), version: s(&b["latestVersion"], "version"), default: b["isDefault"] == true, beta: b["isBeta"] == true })
@@ -393,7 +388,6 @@ fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> R
             loaders: Vec::new(),
             game_versions: Vec::new(),
             page_url: text(m, &f.page_url).unwrap_or_default(),
-            verified: cfg.verified,
             branches: Vec::new(),
             deprecated_after: text(m, &f.deprecated_after),
             download_url: text(m, &Some(f.download_url.clone())).unwrap_or_default(),
@@ -519,7 +513,7 @@ mod tests {
 
     #[test]
     fn a_branch_is_picked_by_name_and_recorded_unless_it_is_the_default() {
-        let cfg = ProviderConfig { id: "modlist".into(), name: "modlist.org".into(), format: MODLIST.into(), url: "https://x".into(), verified: true, enabled: true, api: None, module: String::new() };
+        let cfg = ProviderConfig { id: "modlist".into(), name: "modlist.org".into(), format: MODLIST.into(), url: "https://x".into(), enabled: true, api: None, module: String::new() };
         let ver = |v: &str, b: &str| json!({"version": v, "branchId": b, "files": [{"index": 0}]});
         // Three branches, none marked beta, the default not first: modlist.org's `sapphire`.
         let v = json!({

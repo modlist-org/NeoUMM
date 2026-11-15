@@ -38,7 +38,7 @@ namespace UnityModManagerNet
 
             static GUIStyle title, versionLabel, tab, divider, hint, detail, muted, inlineMuted, inlineWarn, inlineDanger, inlineAccent,
                 modName, modNameOff, link, chip, primary, option, search, placeholder, toggleSwitch, row, panel, logLine, logError,
-                section, settingLabel, valueLabel, sliderRow, dropdownList, chipPrimary, segments, segment, page, fit, badge, tagWarn, tagDanger;
+                section, settingLabel, valueLabel, sliderRow, dropdownList, chipPrimary, segments, segment, page, fit, badge, tagDanger;
 
             static Color32 Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
             static string Html(Color32 c) => $"#{c.r:X2}{c.g:X2}{c.b:X2}";
@@ -293,7 +293,6 @@ namespace UnityModManagerNet
                     return t;
                 };
                 badge = tag(cText2, cControl, cControl);
-                tagWarn = tag(cWarn, Color32.Lerp(cWindow, cWarn, 0.15f), Color32.Lerp(cWindow, cWarn, 0.5f));
                 tagDanger = tag(cDanger, Color32.Lerp(cWindow, cDanger, 0.15f), Color32.Lerp(cWindow, cDanger, 0.5f));
 
                 option = new GUIStyle(s.button);

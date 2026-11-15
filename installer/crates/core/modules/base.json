@@ -6,6 +6,6 @@
   "description": "modlist.org, for every game it lists.",
   "games": ["adofai", "rhythm-doctor", "dancing-line"],
   "providers": [
-    { "id": "modlist", "name": "modlist.org", "format": "modlist", "url": "https://modlist.org", "verified": true }
+    { "id": "modlist", "name": "modlist.org", "format": "modlist", "url": "https://modlist.org" }
   ]
 }

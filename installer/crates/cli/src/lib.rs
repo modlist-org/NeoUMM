@@ -6,7 +6,6 @@ use clap::{Parser, Subcommand};
 use neoumm_core::game::{GameInstall, GameModule, Step};
 use neoumm_core::ops::Outcome;
 use neoumm_core::provider::{Pick, ProviderConfig};
-use neoumm_core::t;
 use neoumm_core::{journal, layout, modules, ops, pending, provider, settings, state};
 use std::path::PathBuf;
 
@@ -119,7 +118,7 @@ enum ModulesCmd {
     /// Install the modules the detected games need.
     Sync,
     Install { id: String },
-    /// Install a module from a file or an https:// address, not from the index; its providers are unverified.
+    /// Install a module from a JSON file or an https:// address, not from the index.
     Load { src: String },
     Remove { id: String },
 }
@@ -376,7 +375,7 @@ pub fn run() -> Result<()> {
             for x in mods {
                 let managed = st.slug_of_key(&x.key);
                 let version = managed.map(|i| i.version.clone()).unwrap_or(x.version.clone());
-                let src = managed.map(|i| format!(" [{}{}]", i.provider, if i.unverified { format!(", {}", t!("source.unverified")) } else { String::new() })).unwrap_or_default();
+                let src = managed.map(|i| format!(" [{}]", i.provider)).unwrap_or_default();
                 println!("{} {:<11} {} {}{}  ({})", if x.enabled { "on " } else { "off" }, x.kind.label(), x.name, version, src, x.key);
             }
         }
@@ -429,8 +428,7 @@ pub fn run() -> Result<()> {
                 return print_json(&all);
             }
             for r in all {
-                let flags = [(!r.verified).then_some(t!("source.unverified")), (!r.compatible(&gv)).then_some("not for this game version")].into_iter().flatten().collect::<Vec<_>>().join(", ");
-                println!("{:<28} {:<14} {:<10} {}{}", r.slug, r.version, r.provider, r.name, if flags.is_empty() { String::new() } else { format!("  ({flags})") });
+                println!("{:<28} {:<14} {:<10} {}{}", r.slug, r.version, r.provider, r.name, if r.compatible(&gv) { "" } else { "  (not for this game version)" });
             }
         }
         Cmd::Install { slug, provider: pid, branch, beta } => {
@@ -443,9 +441,6 @@ pub fn run() -> Result<()> {
                 return Ok(());
             }
             let p = provider_for(&s, &gid, pid.as_deref(), slug)?;
-            if !p.verified {
-                println!("{}", t!("cli.unverified_warning", name = p.name));
-            }
             let pick = match branch {
                 Some(b) => Pick::Named(b.clone()),
                 None if *beta || s.beta => Pick::Beta,
@@ -611,7 +606,7 @@ pub fn run() -> Result<()> {
                 if let Some(u) = x.api_base_url.as_deref().filter(|u| *u != "https://modlist.org") {
                     // A self-hosted modlist.org: added as a provider of the same format.
                     if !s.providers.iter().any(|p| p.url == u) {
-                        s.providers.push(ProviderConfig { id: "modlist-custom".into(), name: u.into(), format: provider::MODLIST.into(), url: u.into(), verified: false, enabled: true, api: None, module: String::new() });
+                        s.providers.push(ProviderConfig { id: "modlist-custom".into(), name: u.into(), format: provider::MODLIST.into(), url: u.into(), enabled: true, api: None, module: String::new() });
                     }
                 }
                 settings::save(&s)?;
@@ -668,7 +663,7 @@ pub fn run() -> Result<()> {
                 ProvidersCmd::List => {
                     for p in modules::providers(&s, gid) {
                         let from = if p.module.is_empty() { "added by you".to_string() } else { format!("module {}", p.module) };
-                        println!("{} {:<14} {:<8} {} ({from}{})", if p.enabled { "on " } else { "off" }, p.id, p.format, p.url, if p.verified { String::new() } else { format!(", {}", t!("source.unverified")) });
+                        println!("{} {:<14} {:<8} {} ({from})", if p.enabled { "on " } else { "off" }, p.id, p.format, p.url);
                     }
                     println!("formats: {}", modules::formats(gid).join(", "));
                 }
@@ -682,9 +677,9 @@ pub fn run() -> Result<()> {
                     if modules::providers(&s, gid).iter().any(|p| &p.id == id) {
                         bail!("a provider {id} exists");
                     }
-                    s.providers.push(ProviderConfig { id: id.clone(), name: name.clone().unwrap_or(id.clone()), format: format.clone(), url: url.clone(), verified: false, enabled: true, api: None, module: String::new() });
+                    s.providers.push(ProviderConfig { id: id.clone(), name: name.clone().unwrap_or(id.clone()), format: format.clone(), url: url.clone(), enabled: true, api: None, module: String::new() });
                     settings::save(&s)?;
-                    println!("added {id} ({})", t!("cli.marked_unverified"));
+                    println!("added {id}");
                 }
                 ProvidersCmd::Enable { id } => {
                     s.disabled_providers.retain(|x| x != id);
