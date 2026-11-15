@@ -108,6 +108,10 @@ namespace UnityModManagerNet
                 s.textField.padding = Pad(8, 8, 0, 0);
                 s.textField.alignment = TextAnchor.MiddleLeft;
                 s.textField.wordWrap = false;
+                // A text field types only the characters its font reports having (Font.HasCharacter), and a font loaded
+                // from a file reports none: fields take the built-in dynamic font, labels keep the loaded one.
+                if (!regularFont.dynamic && mSkin.font != null)
+                    s.textField.font = s.textArea.font = mSkin.font;
                 s.settings.cursorColor = cTextStrong;
                 s.settings.selectionColor = new Color(cAccent.r / 255f, cAccent.g / 255f, cAccent.b / 255f, 0.35f);
 
@@ -314,6 +318,9 @@ namespace UnityModManagerNet
                 placeholder = new GUIStyle(search);
                 Background(placeholder, null);
                 Text(placeholder, body, cText3);
+                // Matches what typing puts in the field.
+                placeholder.font = s.textField.font;
+                placeholder.fontStyle = s.textField.fontStyle;
 
                 // The mod's on/off switch, drawn at its pixel size.
                 int switchW = Scale(34), switchH = Scale(20);
