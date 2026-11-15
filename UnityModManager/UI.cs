@@ -852,7 +852,10 @@ namespace UnityModManagerNet
                 GUILayout.Label(mExpectedWindowSize.y.ToString("f0") + " px", valueLabel);
                 GUILayout.EndHorizontal();
                 Setting("");
-                if (IconButton(Icon.Apply, T("settings.apply_size"), button, GUILayout.ExpandWidth(false)))
+                if (GUILayout.Button(T("settings.reset_size"), button, GUILayout.ExpandWidth(false)))
+                    mExpectedWindowSize = ClampWindowSize(Vector2.zero);
+                GUILayout.EndHorizontal();
+                if (Released() && ((int)mExpectedWindowSize.x != (int)mWindowSize.x || (int)mExpectedWindowSize.y != (int)mWindowSize.y))
                 {
                     mWindowSize.x = (int)mExpectedWindowSize.x;
                     mWindowSize.y = (int)mExpectedWindowSize.y;
@@ -860,7 +863,6 @@ namespace UnityModManagerNet
                     Params.WindowWidth = mWindowSize.x;
                     Params.WindowHeight = mWindowSize.y;
                 }
-                GUILayout.EndHorizontal();
 
                 GUILayout.Label(T("settings.appearance"), section);
                 Setting(T("settings.font"));
@@ -874,13 +876,15 @@ namespace UnityModManagerNet
                 GUILayout.Label(mExpectedUIScale.ToString("f2"), valueLabel);
                 GUILayout.EndHorizontal();
                 Setting("");
-                if (IconButton(Icon.Apply, T("settings.apply_scale"), button, GUILayout.ExpandWidth(false)) && mUIScale != mExpectedUIScale)
+                if (GUILayout.Button(T("settings.reset_scale"), button, GUILayout.ExpandWidth(false)))
+                    mExpectedUIScale = 1f;
+                GUILayout.EndHorizontal();
+                if (Released() && mUIScale != mExpectedUIScale)
                 {
                     mUIScaleChanged = true;
                     mUIScale = mExpectedUIScale;
                     Params.UIScale = mUIScale;
                 }
-                GUILayout.EndHorizontal();
 
                 GUILayout.Label(T("settings.mod_hotkeys"), section);
                 var mods = modEntries;
@@ -934,6 +938,10 @@ namespace UnityModManagerNet
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(label, settingLabel);
             }
+
+            // A slider's value or a reset takes effect once no control is held: resizing or rescaling the window while a
+            // slider is dragged would move the slider under the mouse.
+            private static bool Released() => GUIUtility.hotControl == 0;
 
             // A slider centred on a settings row.
             private static float Slider(float value, float min, float max)
