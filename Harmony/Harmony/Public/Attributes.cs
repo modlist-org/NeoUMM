@@ -115,6 +115,7 @@ namespace HarmonyLib
 	/// <summary>Annotation to define a category for use with PatchCategory</summary>
 	///
 	[AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
+	[Obsolete(HarmonyX.Missing)]
 	public class HarmonyPatchCategory : HarmonyAttribute
 	{
 		/// <summary>Annotation specifying the category</summary>

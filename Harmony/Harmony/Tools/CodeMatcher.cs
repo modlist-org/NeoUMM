@@ -329,6 +329,7 @@ namespace HarmonyLib
 		/// <param name="localVariable">[out] The new local variable</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher DeclareLocal(Type variableType, out LocalBuilder localVariable)
 		{
 			if (generator is null)
@@ -341,6 +342,7 @@ namespace HarmonyLib
 		/// <param name="label">[out] The new label</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher DefineLabel(out Label label)
 		{
 			if (generator is null)
@@ -507,6 +509,7 @@ namespace HarmonyLib
 		/// <param name="instructions">The instructions</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher InsertAfter(params CodeInstruction[] instructions)
 		{
 			if (IsInvalid)
@@ -519,6 +522,7 @@ namespace HarmonyLib
 		/// <param name="instructions">The instructions</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher InsertAfter(IEnumerable<CodeInstruction> instructions)
 		{
 			if (IsInvalid)
@@ -532,6 +536,7 @@ namespace HarmonyLib
 		/// <param name="destination">Branch destination index</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher InsertBranchAfter(OpCode opcode, int destination)
 		{
 			if (IsInvalid)
@@ -545,6 +550,7 @@ namespace HarmonyLib
 		/// <param name="instructions">The instructions</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher InsertAfterAndAdvance(params CodeInstruction[] instructions)
 		{
 			_ = InsertAfter(instructions);
@@ -556,6 +562,7 @@ namespace HarmonyLib
 		/// <param name="instructions">The instructions</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher InsertAfterAndAdvance(IEnumerable<CodeInstruction> instructions)
 		{
 			var instructionList = instructions.ToList();
@@ -569,6 +576,7 @@ namespace HarmonyLib
 		/// <param name="destination">Branch destination index</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher InsertBranchAfterAndAdvance(OpCode opcode, int destination)
 		{
 			_ = InsertBranchAfter(opcode, destination);
@@ -680,6 +688,7 @@ namespace HarmonyLib
 		/// <param name="matches">Some code matches</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher PrepareMatchStartForward(params CodeMatch[] matches) => Match(matches, 1, false, true);
 
 		/// <summary>Matches forward and advances position to ending of matching sequence</summary>
@@ -692,6 +701,7 @@ namespace HarmonyLib
 		/// <param name="matches">Some code matches</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher PrepareMatchEndForward(params CodeMatch[] matches) => Match(matches, 1, true, true);
 
 		/// <summary>Matches backwards and reverses position to beginning of matching sequence</summary>
@@ -704,6 +714,7 @@ namespace HarmonyLib
 		/// <param name="matches">Some code matches</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher PrepareMatchStartBackwards(params CodeMatch[] matches) => Match(matches, -1, false, true);
 
 		/// <summary>Matches backwards and reverses position to ending of matching sequence</summary>
@@ -716,6 +727,7 @@ namespace HarmonyLib
 		/// <param name="matches">Some code matches</param>
 		/// <returns>The same code matcher</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public CodeMatcher PrepareMatchEndBackwards(params CodeMatch[] matches) => Match(matches, -1, true, true);
 
 		private CodeMatcher Match(CodeMatch[] matches, int direction, bool useEnd, bool prepareOnly)

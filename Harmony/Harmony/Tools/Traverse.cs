@@ -186,16 +186,19 @@ namespace HarmonyLib
 		/// <summary>Checks if the current traverse instance is for a field</summary>
 		/// <returns>True if its a field</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public bool IsField => _info is FieldInfo;
 
 		/// <summary>Checks if the current traverse instance is for a property</summary>
 		/// <returns>True if its a property</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public bool IsProperty => _info is PropertyInfo;
 
 		/// <summary>Checks if the current field or property is writeable</summary>
 		/// <returns>True if writing is possible</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public bool IsWriteable
 		{
 			get

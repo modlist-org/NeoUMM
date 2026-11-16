@@ -31,7 +31,7 @@
 		<FileVersion>$(HarmonyVersion)</FileVersion>
 		<PackageVersion>$(HarmonyVersion)$(HarmonyPrerelease)</PackageVersion>
 		<InformationalVersion>$(HarmonyVersion)$(HarmonyPrerelease)</InformationalVersion>
-		<NoWarn>$(NoWarn);SYSLIB0011;NU5131</NoWarn>
+		<NoWarn>$(NoWarn);SYSLIB0011;NU5131;CS0618</NoWarn>
 		<Configurations>DebugThin;DebugFat;ReleaseThin;ReleaseFat;ReleaseRef</Configurations>
 		<PublishRepositoryUrl>true</PublishRepositoryUrl>
 		<EmbedUntrackedSources>true</EmbedUntrackedSources>

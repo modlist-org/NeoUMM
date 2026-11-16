@@ -469,6 +469,7 @@ namespace HarmonyLib
 		/// <param name="str">The string</param>
 		/// <returns>True if the instruction loads the constant</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static bool LoadsConstant(this CodeInstruction code, string str)
 		{
 			if (code.opcode != OpCodes.Ldstr) return false;
@@ -509,6 +510,7 @@ namespace HarmonyLib
 		/// <returns>The index it targets</returns>
 		/// <seealso cref="CodeInstruction.LoadLocal(int, bool)"/>
 		/// <seealso cref="CodeInstruction.StoreLocal(int)"/>
+		[Obsolete(HarmonyX.Missing)]
 		public static int LocalIndex(this CodeInstruction code)
 		{
 			if (code.opcode == OpCodes.Ldloc_0 || code.opcode == OpCodes.Stloc_0) return 0;
@@ -526,6 +528,7 @@ namespace HarmonyLib
 		/// <returns>The index it targets</returns>
 		/// <seealso cref="CodeInstruction.LoadArgument(int, bool)"/>
 		/// <seealso cref="CodeInstruction.StoreArgument(int)"/>
+		[Obsolete(HarmonyX.Missing)]
 		public static int ArgumentIndex(this CodeInstruction code)
 		{
 			if (code.opcode == OpCodes.Ldarg_0) return 0;
@@ -633,12 +636,14 @@ namespace HarmonyLib
 
 	/// <summary>Extensions for a sequence of <see cref="CodeInstruction"/></summary>
 	///
+	[Obsolete(HarmonyX.Missing)]
 	public static class CodeInstructionsExtensions
 	{
 		/// <summary>Searches a list of <see cref="CodeInstruction"/> by running a sequence of <see cref="CodeMatch"/> against it</summary>
 		/// <param name="instructions">The CodeInstructions (like a body of a method) to search in</param>
 		/// <param name="matches">An array of <see cref="CodeMatch"/> representing the sequence of codes you want to search for</param>
 		/// <returns></returns>
+		[Obsolete(HarmonyX.Missing)]
 		public static bool Matches(this IEnumerable<CodeInstruction> instructions, CodeMatch[] matches) => new CodeMatcher(instructions).MatchStartForward(matches).IsValid;
 	}
 

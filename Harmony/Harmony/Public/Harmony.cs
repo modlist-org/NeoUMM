@@ -106,6 +106,7 @@ namespace HarmonyLib
 
 		/// <summary>Searches an assembly for Harmony-annotated classes without category annotations and uses them to create patches</summary>
 		/// 
+		[Obsolete(HarmonyX.Missing)]
 		public void PatchAllUncategorized()
 		{
 			var method = new StackTrace().GetFrame(1).GetMethod();
@@ -116,6 +117,7 @@ namespace HarmonyLib
 		/// <summary>Searches an assembly for Harmony-annotated classes without category annotations and uses them to create patches</summary>
 		/// <param name="assembly">The assembly</param>
 		/// 
+		[Obsolete(HarmonyX.Missing)]
 		public void PatchAllUncategorized(Assembly assembly)
 		{
 			var patchClasses = AccessTools.GetTypesFromAssembly(assembly).Select(CreateClassProcessor).ToArray();
@@ -125,6 +127,7 @@ namespace HarmonyLib
 		/// <summary>Searches the current assembly for Harmony annotations with a specific category and uses them to create patches</summary>
 		/// <param name="category">Name of patch category</param>
 		/// 
+		[Obsolete(HarmonyX.Missing)]
 		public void PatchCategory(string category)
 		{
 			var method = new StackTrace().GetFrame(1).GetMethod();
@@ -136,6 +139,7 @@ namespace HarmonyLib
 		/// <param name="assembly">The assembly</param>
 		/// <param name="category">Name of patch category</param>
 		/// 
+		[Obsolete(HarmonyX.Missing)]
 		public void PatchCategory(Assembly assembly, string category)
 		{
 			AccessTools.GetTypesFromAssembly(assembly)
@@ -222,6 +226,7 @@ namespace HarmonyLib
 		/// <summary>Searches the current assembly for types with a specific category annotation and uses them to unpatch existing patches. Fully unpatching is not supported. Be careful, unpatching is global</summary>
 		/// <param name="category">Name of patch category</param>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public void UnpatchCategory(string category)
 		{
 			var method = new StackTrace().GetFrame(1).GetMethod();
@@ -233,6 +238,7 @@ namespace HarmonyLib
 		/// <param name="assembly">The assembly</param>
 		/// <param name="category">Name of patch category</param>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public void UnpatchCategory(Assembly assembly, string category)
 		{
 			AccessTools.GetTypesFromAssembly(assembly)

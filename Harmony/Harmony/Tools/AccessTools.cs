@@ -78,6 +78,7 @@ namespace HarmonyLib
 		/// <param name="invalidateCache">Refetches the cached types if set to true</param>
 		/// <returns>The first type where FullName or Name matches the search</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static Type TypeSearch(Regex search, bool invalidateCache = false)
 		{
 			if (allTypesCached == null || invalidateCache)
@@ -97,6 +98,7 @@ namespace HarmonyLib
 
 		/// <summary>Clears the type cache that <see cref="AccessTools.TypeSearch(Regex, bool)" /> uses.</summary>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static void ClearTypeSearchCache() => allTypesCached = [];
 
 		/// <summary>Gets all successfully loaded types from a given assembly</summary>
@@ -130,6 +132,7 @@ namespace HarmonyLib
 		/// <param name="type">The class/type to start with</param>
 		/// <returns>An enumeration of all inner <see cref="Type"/></returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static IEnumerable<Type> InnerTypes(Type type) => type.GetNestedTypes(all);
 
 		/// <summary>Applies a function going up the type hierarchy and stops at the first non-<c>null</c> result</summary>
@@ -176,6 +179,7 @@ namespace HarmonyLib
 		/// <summary>Creates an identifiable version of a method</summary>
 		/// <param name="method">The method</param>
 		/// <returns></returns>
+		[Obsolete(HarmonyX.Missing)]
 		public static MethodInfo Identifiable(this MethodInfo method) => PlatformTriple.Current.GetIdentifiable(method) as MethodInfo ?? method;
 
 		/// <summary>Gets the reflection information for a directly declared field</summary>
@@ -302,6 +306,7 @@ namespace HarmonyLib
 		/// <param name="parameters">Optional parameters to target a specific overload of multiple indexers</param>
 		/// <returns>An indexer property or null when type is null or when it cannot be found</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static PropertyInfo DeclaredIndexer(Type type, Type[] parameters = null)
 		{
 			if (type is null)
@@ -345,6 +350,7 @@ namespace HarmonyLib
 		/// <param name="parameters">Optional parameters to target a specific overload of multiple indexers</param>
 		/// <returns>A method or null when type is null or when indexer property cannot be found</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static MethodInfo DeclaredIndexerGetter(Type type, Type[] parameters = null) => DeclaredIndexer(type, parameters)?.GetGetMethod(true);
 
 		/// <summary>Gets the reflection information for the setter method of a directly declared property</summary>
@@ -365,6 +371,7 @@ namespace HarmonyLib
 		/// <param name="parameters">Optional parameters to target a specific overload of multiple indexers</param>
 		/// <returns>A method or null when type is null or when indexer property cannot be found</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static MethodInfo DeclaredIndexerSetter(Type type, Type[] parameters) => DeclaredIndexer(type, parameters)?.GetSetMethod(true);
 
 		/// <summary>Gets the reflection information for a property by searching the type and all its super types</summary>
@@ -406,6 +413,7 @@ namespace HarmonyLib
 		/// <param name="parameters">Optional parameters to target a specific overload of multiple indexers</param>
 		/// <returns>An indexer property or null when type is null or when it cannot be found</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static PropertyInfo Indexer(Type type, Type[] parameters = null)
 		{
 			if (type is null)
@@ -451,6 +459,7 @@ namespace HarmonyLib
 		/// <param name="parameters">Optional parameters to target a specific overload of multiple indexers</param>
 		/// <returns>A method or null when type is null or when the indexer property cannot be found</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static MethodInfo IndexerGetter(Type type, Type[] parameters = null) => Indexer(type, parameters)?.GetGetMethod(true);
 
 		/// <summary>Gets the reflection information for the setter method of a property by searching the type and all its super types</summary>
@@ -471,6 +480,7 @@ namespace HarmonyLib
 		/// <param name="parameters">Optional parameters to target a specific overload of multiple indexers</param>
 		/// <returns>A method or null when type is null or when the indexer property cannot be found</returns>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static MethodInfo IndexerSetter(Type type, Type[] parameters = null) => Indexer(type, parameters)?.GetSetMethod(true);
 
 		/// <summary>Gets the reflection information for a directly declared method</summary>
@@ -1562,12 +1572,16 @@ namespace HarmonyLib
 			}
 		}
 
-#pragma warning disable CS1591
-		[Obsolete("This overload only exists for runtime backwards compatibility and will be removed in Harmony 3. Use MethodDelegate(MethodInfo, object, bool, Type[]) instead")]
-		[EditorBrowsable(EditorBrowsableState.Never)]
-		public static DelegateType MethodDelegate<DelegateType>(MethodInfo method, object instance, bool virtualCall) where DelegateType : Delegate
+		/// <summary>Creates a delegate to a given method. HarmonyX has this overload and not the one with delegateArgs, so a
+		/// call without delegateArgs binds here and runs under MelonLoader and BepInEx too.</summary>
+		/// <typeparam name="DelegateType">The delegate Type</typeparam>
+		/// <param name="method">The method to create a delegate from.</param>
+		/// <param name="instance">See <see cref="MethodDelegate{DelegateType}(MethodInfo, object, bool, Type[])"/></param>
+		/// <param name="virtualCall">See <see cref="MethodDelegate{DelegateType}(MethodInfo, object, bool, Type[])"/></param>
+		/// <returns>A delegate of given <typeparamref name="DelegateType"/> to given <paramref name="method"/></returns>
+		///
+		public static DelegateType MethodDelegate<DelegateType>(MethodInfo method, object instance = null, bool virtualCall = true) where DelegateType : Delegate
 			 => MethodDelegate<DelegateType>(method, instance, virtualCall, null);
-#pragma warning restore CS1591
 
 		/// <summary>Creates a delegate to a given method</summary>
 		/// <typeparam name="DelegateType">The delegate Type</typeparam>
@@ -1603,7 +1617,8 @@ namespace HarmonyLib
 		/// </para>
 		/// </remarks>
 		///
-		public static DelegateType MethodDelegate<DelegateType>(MethodInfo method, object instance = null, bool virtualCall = true, Type[] delegateArgs = null) where DelegateType : Delegate
+		[Obsolete(HarmonyX.Missing)]
+		public static DelegateType MethodDelegate<DelegateType>(MethodInfo method, object instance, bool virtualCall, Type[] delegateArgs) where DelegateType : Delegate
 		{
 			if (method is null)
 				throw new ArgumentNullException(nameof(method));
@@ -1752,12 +1767,16 @@ namespace HarmonyLib
 			return (DelegateType)Activator.CreateInstance(delegateType, instance, method.MethodHandle.GetFunctionPointer());
 		}
 
-#pragma warning disable CS1591
-		[Obsolete("This overload only exists for runtime backwards compatibility and will be removed in Harmony 3. Use MethodDelegate(string, object, bool, Type[]) instead")]
-		[EditorBrowsable(EditorBrowsableState.Never)]
-		public static DelegateType MethodDelegate<DelegateType>(string typeColonName, object instance, bool virtualCall) where DelegateType : Delegate
+		/// <summary>Creates a delegate to a given method. HarmonyX has this overload and not the one with delegateArgs, so a
+		/// call without delegateArgs binds here and runs under MelonLoader and BepInEx too.</summary>
+		/// <typeparam name="DelegateType">The delegate Type</typeparam>
+		/// <param name="typeColonName">The method in the form <c>TypeFullName:MemberName</c></param>
+		/// <param name="instance">See <see cref="MethodDelegate{DelegateType}(MethodInfo, object, bool, Type[])"/></param>
+		/// <param name="virtualCall">See <see cref="MethodDelegate{DelegateType}(MethodInfo, object, bool, Type[])"/></param>
+		/// <returns>A delegate of given <typeparamref name="DelegateType"/> to the method</returns>
+		///
+		public static DelegateType MethodDelegate<DelegateType>(string typeColonName, object instance = null, bool virtualCall = true) where DelegateType : Delegate
 			 => MethodDelegate<DelegateType>(typeColonName, instance, virtualCall, null);
-#pragma warning restore CS1591
 
 		/// <summary>Creates a delegate to a given method</summary>
 		/// <typeparam name="DelegateType">The delegate Type</typeparam>
@@ -1793,7 +1812,8 @@ namespace HarmonyLib
 		/// </para>
 		/// </remarks>
 		///
-		public static DelegateType MethodDelegate<DelegateType>(string typeColonName, object instance = null, bool virtualCall = true, Type[] delegateArgs = null) where DelegateType : Delegate
+		[Obsolete(HarmonyX.Missing)]
+		public static DelegateType MethodDelegate<DelegateType>(string typeColonName, object instance, bool virtualCall, Type[] delegateArgs) where DelegateType : Delegate
 			=> MethodDelegate<DelegateType>(DeclaredMethod(typeColonName), instance, virtualCall, delegateArgs);
 
 		/// <summary>Creates a delegate for a given delegate definition, attributed with [<see cref="HarmonyLib.HarmonyDelegate"/>]</summary>

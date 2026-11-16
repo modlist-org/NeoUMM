@@ -223,6 +223,7 @@ namespace HarmonyLib
 		/// <param name="useAddress">Use address of local</param>
 		/// <returns></returns>
 		/// <seealso cref="CodeInstructionExtensions.LocalIndex(CodeInstruction)"/>
+		[Obsolete(HarmonyX.Missing)]
 		public static CodeInstruction LoadLocal(int index, bool useAddress = false)
 		{
 			if (useAddress)
@@ -245,6 +246,7 @@ namespace HarmonyLib
 		/// <param name="index">The index where the local is stored</param>
 		/// <returns></returns>
 		/// <seealso cref="CodeInstructionExtensions.LocalIndex(CodeInstruction)"/>
+		[Obsolete(HarmonyX.Missing)]
 		public static CodeInstruction StoreLocal(int index)
 		{
 			if (index == 0) return new CodeInstruction(OpCodes.Stloc_0);
@@ -262,6 +264,7 @@ namespace HarmonyLib
 		/// <param name="useAddress">Use address of argument</param>
 		/// <returns></returns>
 		/// <seealso cref="CodeInstructionExtensions.ArgumentIndex(CodeInstruction)"/>
+		[Obsolete(HarmonyX.Missing)]
 		public static CodeInstruction LoadArgument(int index, bool useAddress = false)
 		{
 			if (useAddress)
@@ -284,6 +287,7 @@ namespace HarmonyLib
 		/// <param name="index">The index of the argument</param>
 		/// <returns></returns>
 		/// <seealso cref="CodeInstructionExtensions.ArgumentIndex(CodeInstruction)"/>
+		[Obsolete(HarmonyX.Missing)]
 		public static CodeInstruction StoreArgument(int index)
 		{
 			if (index < 256) return new CodeInstruction(OpCodes.Starg_S, Convert.ToByte(index));

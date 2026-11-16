@@ -27,6 +27,7 @@ namespace HarmonyLib
 		];
 
 		/// <summary name="Category">Name of the patch class's category</summary>
+		[Obsolete(HarmonyX.Missing)]
 		public string Category { get; set; }
 
 		/// <summary>Creates a patch class processor by pointing out a class. Similar to PatchAll() but without searching through all classes.</summary>
@@ -117,6 +118,7 @@ namespace HarmonyLib
 
 		/// <summary>REmoves the patches</summary>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public void Unpatch()
 		{
 			if (containerAttributes is null)

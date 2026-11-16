@@ -16,6 +16,7 @@ namespace HarmonyLib
 
 		/// <summary>Patch Category</summary>
 		/// 
+		[Obsolete(HarmonyX.Missing)]
 		public string category = null;
 
 		/// <summary>Class/type declaring this patch</summary>
@@ -97,6 +98,7 @@ namespace HarmonyLib
 		/// <summary>Creates a patch from a given method</summary>
 		/// <param name="delegate">The original method</param>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public HarmonyMethod(Delegate @delegate)
 			: this(@delegate.Method)
 		{ }
@@ -126,6 +128,7 @@ namespace HarmonyLib
 		/// <param name="after">A list of harmony IDs that should come before this patch</param>
 		/// <param name="debug">Set to true to generate debug output</param>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public HarmonyMethod(Delegate @delegate, int priority = -1, string[] before = null, string[] after = null, bool? debug = null)
 			: this(@delegate.Method, priority, before, after, debug)
 		{ }
@@ -206,11 +209,13 @@ namespace HarmonyLib
 		/// <summary>Creates a patch from a given method</summary>
 		/// <param name="method">The original method</param>
 		///
+		[Obsolete(HarmonyX.Missing + " Write new HarmonyMethod(method).")]
 		public static implicit operator HarmonyMethod(MethodInfo method) => new(method);
 
 		/// <summary>Creates a patch from a given method</summary>
 		/// <param name="delegate">The original method</param>
 		///
+		[Obsolete(HarmonyX.Missing)]
 		public static implicit operator HarmonyMethod(Delegate @delegate) => new(@delegate);
 	}
 
