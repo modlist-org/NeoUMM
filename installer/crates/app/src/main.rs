@@ -422,9 +422,10 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.wizard = None;
                 }
                 let queued = x.pending > 0 && !x.running;
-                // A NeoUMM older than this installer's is updated on its own (a newer or unknown one is left alone).
+                // A NeoUMM older than this installer's is updated on its own (a newer or unknown one is left alone),
+                // whether or not a migration waits.
                 let boot = module_of(&x.game).bootstrap(&x.game);
-                let outdated = (!foreign && neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &boot) && !s.runtime_tried.contains(&x.game.root))
+                let outdated = (neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &boot) && !s.runtime_tried.contains(&x.game.root))
                     .then(|| (x.runtime.clone().unwrap_or_default(), boot.version.clone()));
                 // Which installed mods have branches to choose from (the providers' lists, cached).
                 if !x.st.mods.is_empty() {
