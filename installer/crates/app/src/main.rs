@@ -1479,6 +1479,8 @@ fn demo_scan() -> Scan {
         m("Mods/Quartz", ModKind::Umm, "Quartz", "2.1.1", true),
         m("Mods/StutterFix", ModKind::Umm, "Stutter Fix", "2.8.1", true),
         m("Mods/TUFReplay", ModKind::Umm, "TUFReplay", "1.2.2", true),
+        // The mod that fails to load is made up, so a screenshot blames no real one.
+        m("Mods/ExampleMod", ModKind::Umm, "Example Mod", "0.1.0", true),
         m("Mods/Overlayer", ModKind::Melon, "Overlayer", "", true),
         m("Mods/Potassium", ModKind::Melon, "Potassium", "", false),
     ];
@@ -1526,7 +1528,7 @@ fn demo_scan() -> Scan {
         plan,
         mods,
         st,
-        report: Some(LoadReport { loaded: 3, total: 4, failed: vec!["TUFReplay".into()] }),
+        report: Some(LoadReport { loaded: 4, total: 5, failed: vec!["Example Mod".into()] }),
         history: vec![tx("1-migrate", "migrate", "Move the existing mod setup to NeoUMM", TxStatus::Committed), tx("2-install", "install", "Install TUFReplay 1.2.2", TxStatus::Committed)],
         pending: 0,
         running: false,
@@ -1554,15 +1556,20 @@ fn demo_remote() -> Vec<RemoteMod> {
         sha256: None,
     };
     vec![
-        r("modlist", "overlayer", "Overlayer", "5.9.1", "modlist.org", "Custom UI overlay for ADOFAI.", &[]),
+        r("modlist", "overlayer", "Overlayer", "5.9.1", "modlist.org", "Display everything as you wish.", &[]),
         r("modlist", "quartz", "Quartz", "2.1.1", "koren", "All-in-one quality-of-life mod.", &["3.4.0"]),
         r("modlist", "adofai-fmod", "ADOFAI Fmod", "1.0.3", "", "FMOD audio for older builds.", &["2.8.1"]),
         r("tuf", "tufreplay", "TUFReplay", "1.2.2", "Impl", "Records your runs and replays them.", &[]),
     ]
 }
 
+/// The demo scenes are Korean unless NEOUMM_SCENE_LANG names another language.
+fn scene_language() {
+    i18n::set_language(&std::env::var("NEOUMM_SCENE_LANG").unwrap_or_else(|_| "ko".into()));
+}
+
 fn scene(s: &mut App, screen: Screen) {
-    i18n::set_language("ko");
+    scene_language();
     s.scan = Some(demo_scan());
     s.screen = screen;
     // Long enough to scroll.
@@ -1575,19 +1582,19 @@ fn scene(s: &mut App, screen: Screen) {
 
 const SCENES: &[(&str, fn(&mut App))] = &[
     ("wizard", |s| {
-        i18n::set_language("ko");
+        scene_language();
         let other = GameInstall { module: "hollowknight".into(), name: "Hollow Knight".into(), official: false, appid: "367520".into(), root: "/home/user/.local/share/Steam/steamapps/common/Hollow Knight".into(), version: "1.5.78".into(), ..demo_scan().game };
         s.games = vec![demo_scan().game, other];
         s.wizard = Some(Wizard::Detect);
     }),
     ("preview", |s| {
-        i18n::set_language("ko");
+        scene_language();
         s.scan = Some(demo_scan());
         s.consent = true;
         s.wizard = Some(Wizard::Preview);
     }),
     ("done", |s| {
-        i18n::set_language("ko");
+        scene_language();
         let mut x = demo_scan();
         x.setup.launch_option = None;
         s.scan = Some(x);
