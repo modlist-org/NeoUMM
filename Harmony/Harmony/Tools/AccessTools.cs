@@ -10,6 +10,11 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Text.RegularExpressions;
 using System.Threading;
+
+#if NET5_0_OR_GREATER
+using System.Threading.Tasks;
+#endif
+
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
 using System.Runtime.CompilerServices;
 #endif
@@ -73,7 +78,7 @@ namespace HarmonyLib
 			return null;
 		}
 
-		/// <summary>Searches a type by regular expression. For exact searching, use <see cref="AccessTools.TypeByName(string)"/>.</summary>
+		/// <summary>Searches a type by regular expression; for exact searching, use <see cref="AccessTools.TypeByName(string)"/></summary>
 		/// <param name="search">The regular expression that matches against Type.FullName or Type.Name</param>
 		/// <param name="invalidateCache">Refetches the cached types if set to true</param>
 		/// <returns>The first type where FullName or Name matches the search</returns>
@@ -96,10 +101,10 @@ namespace HarmonyLib
 			return null;
 		}
 
-		/// <summary>Clears the type cache that <see cref="AccessTools.TypeSearch(Regex, bool)" /> uses.</summary>
+		/// <summary>Clears the type cache that <see cref="AccessTools.TypeSearch(Regex, bool)" /> uses</summary>
 		///
 		[Obsolete(HarmonyX.Missing)]
-		public static void ClearTypeSearchCache() => allTypesCached = [];
+		public static void ClearTypeSearchCache() => allTypesCached = null;
 
 		/// <summary>Gets all successfully loaded types from a given assembly</summary>
 		/// <param name="assembly">The assembly</param>
@@ -151,9 +156,11 @@ namespace HarmonyLib
 			while (true)
 			{
 				var result = func(type);
-				if (result is object) return result;
+				if (result is object)
+					return result;
 				type = type.BaseType;
-				if (type is null) return null;
+				if (type is null)
+					return null;
 			}
 		}
 
@@ -166,7 +173,8 @@ namespace HarmonyLib
 		public static T FindIncludingInnerTypes<T>(Type type, Func<Type, T> func) where T : class
 		{
 			var result = func(type);
-			if (result is object) return result;
+			if (result is object)
+				return result;
 			foreach (var subType in type.GetNestedTypes(all))
 			{
 				result = FindIncludingInnerTypes(subType, func);
@@ -200,7 +208,8 @@ namespace HarmonyLib
 				return null;
 			}
 			var fieldInfo = type.GetField(name, allDeclared);
-			if (fieldInfo is null) FileLog.Debug($"AccessTools.DeclaredField: Could not find field for type {type} and name {name}");
+			if (fieldInfo is null)
+				FileLog.Debug($"AccessTools.DeclaredField: Could not find field for type {type} and name {name}");
 			return fieldInfo;
 		}
 
@@ -212,7 +221,8 @@ namespace HarmonyLib
 		{
 			var info = InternalTools.TypColonName(typeColonName);
 			var fieldInfo = info.type.GetField(info.name, allDeclared);
-			if (fieldInfo is null) FileLog.Debug($"AccessTools.DeclaredField: Could not find field for type {info.type} and name {info.name}");
+			if (fieldInfo is null)
+				FileLog.Debug($"AccessTools.DeclaredField: Could not find field for type {info.type} and name {info.name}");
 			return fieldInfo;
 		}
 
@@ -234,7 +244,8 @@ namespace HarmonyLib
 				return null;
 			}
 			var fieldInfo = FindIncludingBaseTypes(type, t => t.GetField(name, all));
-			if (fieldInfo is null) FileLog.Debug($"AccessTools.Field: Could not find field for type {type} and name {name}");
+			if (fieldInfo is null)
+				FileLog.Debug($"AccessTools.Field: Could not find field for type {type} and name {name}");
 			return fieldInfo;
 		}
 
@@ -246,7 +257,8 @@ namespace HarmonyLib
 		{
 			var info = InternalTools.TypColonName(typeColonName);
 			var fieldInfo = FindIncludingBaseTypes(info.type, t => t.GetField(info.name, all));
-			if (fieldInfo is null) FileLog.Debug($"AccessTools.Field: Could not find field for type {info.type} and name {info.name}");
+			if (fieldInfo is null)
+				FileLog.Debug($"AccessTools.Field: Could not find field for type {info.type} and name {info.name}");
 			return fieldInfo;
 		}
 
@@ -263,7 +275,8 @@ namespace HarmonyLib
 				return null;
 			}
 			var fieldInfo = GetDeclaredFields(type).ElementAtOrDefault(idx);
-			if (fieldInfo is null) FileLog.Debug($"AccessTools.DeclaredField: Could not find field for type {type} and idx {idx}");
+			if (fieldInfo is null)
+				FileLog.Debug($"AccessTools.DeclaredField: Could not find field for type {type} and idx {idx}");
 			return fieldInfo;
 		}
 
@@ -285,7 +298,8 @@ namespace HarmonyLib
 				return null;
 			}
 			var property = type.GetProperty(name, allDeclared);
-			if (property is null) FileLog.Debug($"AccessTools.DeclaredProperty: Could not find property for type {type} and name {name}");
+			if (property is null)
+				FileLog.Debug($"AccessTools.DeclaredProperty: Could not find property for type {type} and name {name}");
 			return property;
 		}
 
@@ -297,7 +311,8 @@ namespace HarmonyLib
 		{
 			var info = InternalTools.TypColonName(typeColonName);
 			var property = info.type.GetProperty(info.name, allDeclared);
-			if (property is null) FileLog.Debug($"AccessTools.DeclaredProperty: Could not find property for type {info.type} and name {info.name}");
+			if (property is null)
+				FileLog.Debug($"AccessTools.DeclaredProperty: Could not find property for type {info.type} and name {info.name}");
 			return property;
 		}
 
@@ -322,7 +337,8 @@ namespace HarmonyLib
 					type.GetProperties(allDeclared).SingleOrDefault(property => property.GetIndexParameters().Length > 0)
 					: type.GetProperties(allDeclared).FirstOrDefault(property => property.GetIndexParameters().Select(param => param.ParameterType).SequenceEqual(parameters));
 
-				if (indexer is null) FileLog.Debug($"AccessTools.DeclaredIndexer: Could not find indexer for type {type} and parameters {parameters?.Description()}");
+				if (indexer is null)
+					FileLog.Debug($"AccessTools.DeclaredIndexer: Could not find indexer for type {type} and parameters {parameters?.Description()}");
 
 				return indexer;
 			}
@@ -392,7 +408,8 @@ namespace HarmonyLib
 				return null;
 			}
 			var property = FindIncludingBaseTypes(type, t => t.GetProperty(name, all));
-			if (property is null) FileLog.Debug($"AccessTools.Property: Could not find property for type {type} and name {name}");
+			if (property is null)
+				FileLog.Debug($"AccessTools.Property: Could not find property for type {type} and name {name}");
 			return property;
 		}
 
@@ -404,7 +421,8 @@ namespace HarmonyLib
 		{
 			var info = InternalTools.TypColonName(typeColonName);
 			var property = FindIncludingBaseTypes(info.type, t => t.GetProperty(info.name, all));
-			if (property is null) FileLog.Debug($"AccessTools.Property: Could not find property for type {info.type} and name {info.name}");
+			if (property is null)
+				FileLog.Debug($"AccessTools.Property: Could not find property for type {info.type} and name {info.name}");
 			return property;
 		}
 
@@ -431,7 +449,8 @@ namespace HarmonyLib
 			{
 				var indexer = FindIncludingBaseTypes(type, func);
 
-				if (indexer is null) FileLog.Debug($"AccessTools.Indexer: Could not find indexer for type {type} and parameters {parameters?.Description()}");
+				if (indexer is null)
+					FileLog.Debug($"AccessTools.Indexer: Could not find indexer for type {type} and parameters {parameters?.Description()}");
 
 				return indexer;
 			}
@@ -483,6 +502,142 @@ namespace HarmonyLib
 		[Obsolete(HarmonyX.Missing)]
 		public static MethodInfo IndexerSetter(Type type, Type[] parameters = null) => Indexer(type, parameters)?.GetSetMethod(true);
 
+		/// <summary>Gets the reflection information for a directly declared event</summary>
+		/// <param name="type">The class/type where the event is declared</param>
+		/// <param name="name">The name of the event (case sensitive)</param>
+		/// <returns>An event or null when type/name is null or when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static EventInfo DeclaredEvent(Type type, string name)
+		{
+			if (type is null)
+			{
+				FileLog.Debug("AccessTools.DeclaredEvent: type is null");
+				return null;
+			}
+			if (string.IsNullOrEmpty(name))
+			{
+				FileLog.Debug("AccessTools.DeclaredEvent: name is null/empty");
+				return null;
+			}
+			var eventInfo = type.GetEvent(name, allDeclared);
+			if (eventInfo is null)
+				FileLog.Debug($"AccessTools.DeclaredEvent: Could not find event for type {type} and name {name}");
+			return eventInfo;
+		}
+
+		/// <summary>Gets the reflection information for a directly declared event</summary>
+		/// <param name="typeColonName">The member in the form <c>TypeFullName:MemberName</c>, where TypeFullName matches the form recognized by <a href="https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype">Type.GetType</a> like <c>Some.Namespace.Type</c>.</param>
+		/// <returns>An event or null when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static EventInfo DeclaredEvent(string typeColonName)
+		{
+			var info = InternalTools.TypColonName(typeColonName);
+			var eventInfo = info.type.GetEvent(info.name, allDeclared);
+			if (eventInfo is null)
+				FileLog.Debug($"AccessTools.DeclaredEvent: Could not find event for type {info.type} and name {info.name}");
+			return eventInfo;
+		}
+
+		/// <summary>Gets the reflection information for an event by searching the type and all its super types</summary>
+		/// <param name="type">The class/type where the event is declared</param>
+		/// <param name="name">The name of the event (case sensitive)</param>
+		/// <returns>An event or null when type/name is null or when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static EventInfo Event(Type type, string name)
+		{
+			if (type is null)
+			{
+				FileLog.Debug("AccessTools.Event: type is null");
+				return null;
+			}
+			if (string.IsNullOrEmpty(name))
+			{
+				FileLog.Debug("AccessTools.Event: name is null/empty");
+				return null;
+			}
+			var eventInfo = FindIncludingBaseTypes(type, t => t.GetEvent(name, all));
+			if (eventInfo is null)
+				FileLog.Debug($"AccessTools.Event: Could not find event for type {type} and name {name}");
+			return eventInfo;
+		}
+
+		/// <summary>Gets the reflection information for an event by searching the type and all its super types</summary>
+		/// <param name="typeColonName">The member in the form <c>TypeFullName:MemberName</c>, where TypeFullName matches the form recognized by <a href="https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype">Type.GetType</a> like <c>Some.Namespace.Type</c>.</param>
+		/// <returns>An event or null when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static EventInfo Event(string typeColonName)
+		{
+			var info = InternalTools.TypColonName(typeColonName);
+			var eventInfo = FindIncludingBaseTypes(info.type, t => t.GetEvent(info.name, all));
+			if (eventInfo is null)
+				FileLog.Debug($"AccessTools.Event: Could not find event for type {info.type} and name {info.name}");
+			return eventInfo;
+		}
+
+		/// <summary>Gets the reflection information for the add method of a directly declared event</summary>
+		/// <param name="type">The class/type where the event is declared</param>
+		/// <param name="name">The name of the event (case sensitive)</param>
+		/// <returns>A method or null when type/name is null or when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo DeclaredEventAdder(Type type, string name) => DeclaredEvent(type, name)?.GetAddMethod(true);
+
+		/// <summary>Gets the reflection information for the add method of a directly declared event</summary>
+		/// <param name="typeColonName">The member in the form <c>TypeFullName:MemberName</c>, where TypeFullName matches the form recognized by <a href="https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype">Type.GetType</a> like <c>Some.Namespace.Type</c>.</param>
+		/// <returns>A method or null when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo DeclaredEventAdder(string typeColonName) => DeclaredEvent(typeColonName)?.GetAddMethod(true);
+
+		/// <summary>Gets the reflection information for the add method of an event by searching the type and all its super types</summary>
+		/// <param name="type">The class/type where the event is declared</param>
+		/// <param name="name">The name of the event (case sensitive)</param>
+		/// <returns>A method or null when type/name is null or when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo EventAdder(Type type, string name) => Event(type, name)?.GetAddMethod(true);
+
+		/// <summary>Gets the reflection information for the add method of an event by searching the type and all its super types</summary>
+		/// <param name="typeColonName">The member in the form <c>TypeFullName:MemberName</c>, where TypeFullName matches the form recognized by <a href="https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype">Type.GetType</a> like <c>Some.Namespace.Type</c>.</param>
+		/// <returns>A method or null when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo EventAdder(string typeColonName) => Event(typeColonName)?.GetAddMethod(true);
+
+		/// <summary>Gets the reflection information for the remove method of a directly declared event</summary>
+		/// <param name="type">The class/type where the event is declared</param>
+		/// <param name="name">The name of the event (case sensitive)</param>
+		/// <returns>A method or null when type/name is null or when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo DeclaredEventRemover(Type type, string name) => DeclaredEvent(type, name)?.GetRemoveMethod(true);
+
+		/// <summary>Gets the reflection information for the remove method of a directly declared event</summary>
+		/// <param name="typeColonName">The member in the form <c>TypeFullName:MemberName</c>, where TypeFullName matches the form recognized by <a href="https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype">Type.GetType</a> like <c>Some.Namespace.Type</c>.</param>
+		/// <returns>A method or null when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo DeclaredEventRemover(string typeColonName) => DeclaredEvent(typeColonName)?.GetRemoveMethod(true);
+
+		/// <summary>Gets the reflection information for the remove method of an event by searching the type and all its super types</summary>
+		/// <param name="type">The class/type where the event is declared</param>
+		/// <param name="name">The name of the event (case sensitive)</param>
+		/// <returns>A method or null when type/name is null or when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo EventRemover(Type type, string name) => Event(type, name)?.GetRemoveMethod(true);
+
+		/// <summary>Gets the reflection information for the remove method of an event by searching the type and all its super types</summary>
+		/// <param name="typeColonName">The member in the form <c>TypeFullName:MemberName</c>, where TypeFullName matches the form recognized by <a href="https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype">Type.GetType</a> like <c>Some.Namespace.Type</c>.</param>
+		/// <returns>A method or null when the event cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo EventRemover(string typeColonName) => Event(typeColonName)?.GetRemoveMethod(true);
+
 		/// <summary>Gets the reflection information for a directly declared method</summary>
 		/// <param name="type">The class/type where the method is declared</param>
 		/// <param name="name">The name of the method (case sensitive)</param>
@@ -526,7 +681,8 @@ namespace HarmonyLib
 				return null;
 			}
 
-			if (generics is not null) result = result.MakeGenericMethod(generics);
+			if (generics is not null)
+				result = result.MakeGenericMethod(generics);
 			return result;
 		}
 
@@ -590,7 +746,8 @@ namespace HarmonyLib
 				return null;
 			}
 
-			if (generics is not null) result = result.MakeGenericMethod(generics);
+			if (generics is not null)
+				result = result.MakeGenericMethod(generics);
 			return result;
 		}
 
@@ -670,6 +827,20 @@ namespace HarmonyLib
 			return asyncMethodBody;
 		}
 #endif
+
+		/// <summary>Gets the reflection information for a finalizer</summary>
+		/// <param name="type">The class/type that defines the finalizer</param>
+		/// <returns>A method or null when type is null or when the finalizer cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo Finalizer(Type type) => Method(type, "Finalize");
+
+		/// <summary>Gets the reflection information for a directly declared finalizer</summary>
+		/// <param name="type">The class/type that defines the finalizer</param>
+		/// <returns>A method or null when type is null or when the finalizer cannot be found</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo DeclaredFinalizer(Type type) => DeclaredMethod(type, "Finalize");
 
 		/// <summary>Gets the names of all method that are declared in a type</summary>
 		/// <param name="type">The declaring class/type</param>
@@ -769,6 +940,58 @@ namespace HarmonyLib
 				MemberTypes.Property => ((PropertyInfo)member).PropertyType,
 				_ => throw new ArgumentException("Member must be of type EventInfo, FieldInfo, MethodInfo, or PropertyInfo"),
 			};
+		}
+
+		/// <summary>Returns a <see cref="MethodInfo"/> by searching for module-id and token</summary>
+		/// <param name="moduleGUID">The module of the method</param>
+		/// <param name="token">The token of the method</param>
+		/// <returns></returns>
+		[Obsolete(HarmonyX.Missing)]
+		public static MethodInfo GetMethodByModuleAndToken(string moduleGUID, int token)
+		{
+#if NET5_0_OR_GREATER
+			Module module = null;
+			var assemblies = AppDomain.CurrentDomain.GetAssemblies();
+			var moduleVersionGUID = new Guid(moduleGUID);
+			Parallel.ForEach(assemblies, (assembly) =>
+			{
+				var allModules = assembly.GetModules();
+				for (var i = 0; i < allModules.Length; i++)
+					if (allModules[i].ModuleVersionId == moduleVersionGUID)
+					{
+						module = allModules[i];
+						break;
+					}
+			});
+#else
+			var module = FindModule(moduleGUID);
+#endif
+			return module == null ? null : (MethodInfo)module.ResolveMethod(token);
+		}
+
+		// Patches read back from the shared state have no method yet, and each one used to scan every loaded module.
+		static readonly Dictionary<string, Module> modulesByGUID = [];
+
+		static Module FindModule(string guid)
+		{
+			lock (modulesByGUID)
+			{
+				if (modulesByGUID.TryGetValue(guid, out var module))
+					return module;
+				foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+				{
+					if (assembly.FullName.StartsWith("Microsoft.VisualStudio")) continue;
+					foreach (var m in assembly.GetLoadedModules())
+					{
+						var id = m.ModuleVersionId.ToString();
+						if (modulesByGUID.ContainsKey(id) is false)
+							modulesByGUID[id] = m;
+					}
+				}
+				if (modulesByGUID.TryGetValue(guid, out module))
+					return module;
+				throw new InvalidOperationException($"No loaded module {guid}");
+			}
 		}
 
 		/// <summary>Test if a class member is actually an concrete implementation</summary>
@@ -903,7 +1126,8 @@ namespace HarmonyLib
 				return null;
 			}
 			var constructor = methodOrConstructor as ConstructorInfo;
-			if (constructor is not null) return typeof(void);
+			if (constructor is not null)
+				return typeof(void);
 			return ((MethodInfo)methodOrConstructor).ReturnType;
 		}
 
@@ -1013,7 +1237,8 @@ namespace HarmonyLib
 		///
 		public static Type[] GetTypes(object[] parameters)
 		{
-			if (parameters is null) return [];
+			if (parameters is null)
+				return [];
 			return [.. parameters.Select(p => p is null ? typeof(object) : p.GetType())];
 		}
 
@@ -1914,7 +2139,8 @@ namespace HarmonyLib
 				FileLog.Debug("AccessTools.GetDefaultValue: type is null");
 				return null;
 			}
-			if (type == typeof(void)) return null;
+			if (type == typeof(void))
+				return null;
 			if (type.IsValueType)
 				return Activator.CreateInstance(type);
 			return null;

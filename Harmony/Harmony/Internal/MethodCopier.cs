@@ -1,8 +1,6 @@
 using MonoMod.Utils;
-using MonoMod.Utils.Cil;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -18,17 +16,27 @@ namespace HarmonyLib
 
 		internal MethodCopier(MethodBase fromMethod, ILGenerator toILGenerator, LocalBuilder[] existingVariables = null)
 		{
-			if (fromMethod is null) throw new ArgumentNullException(nameof(fromMethod));
+			if (fromMethod is null)
+				throw new ArgumentNullException(nameof(fromMethod));
 			reader = new MethodBodyReader(fromMethod, toILGenerator);
 			reader.DeclareVariables(existingVariables);
 			reader.GenerateInstructions();
 		}
 
-		internal void SetDebugging(bool debug) => reader.SetDebugging(debug);
+		internal MethodCopier(MethodCreatorConfig config)
+		{
+			if (config.MethodBase is null)
+				throw new ArgumentNullException("config.methodbase");
+			reader = new MethodBodyReader(config.MethodBase, config.il);
+			reader.DeclareVariables(config.originalVariables);
+			reader.GenerateInstructions();
+			reader.SetDebugging(config.debug);
+		}
 
 		internal void AddTranspiler(MethodInfo transpiler) => transpilers.Add(transpiler);
 
-		internal List<CodeInstruction> Finalize(Emitter emitter, List<Label> endLabels, out bool hasReturnCode, out bool methodEndsInDeadCode) => reader.FinalizeILCodes(emitter, transpilers, endLabels, out hasReturnCode, out methodEndsInDeadCode);
+		internal List<CodeInstruction> Finalize(bool stripLastReturn, out bool hasReturnCode, out bool methodEndsInDeadCode, List<Label> endLabels)
+			=> reader.FinalizeILCodes(transpilers, stripLastReturn, out hasReturnCode, out methodEndsInDeadCode, endLabels);
 
 		internal static List<CodeInstruction> GetInstructions(ILGenerator generator, MethodBase method, int maxTranspilers)
 		{
@@ -37,7 +45,7 @@ namespace HarmonyLib
 			if (method is null)
 				throw new ArgumentNullException(nameof(method));
 
-			var originalVariables = MethodPatcher.DeclareOriginalLocalVariables(generator, method);
+			var originalVariables = MethodPatcherTools.DeclareOriginalLocalVariables(generator, method);
 			var copier = new MethodCopier(method, generator, originalVariables);
 
 			var info = Harmony.GetPatchInfo(method);
@@ -48,7 +56,7 @@ namespace HarmonyLib
 					copier.AddTranspiler(sortedTranspilers[i]);
 			}
 
-			return copier.Finalize(null, null, out var _, out var _);
+			return copier.Finalize(false, out _, out _, null);
 		}
 	}
 
@@ -72,7 +80,8 @@ namespace HarmonyLib
 
 		internal static List<ILInstruction> GetInstructions(ILGenerator generator, MethodBase method)
 		{
-			if (method is null) throw new ArgumentNullException(nameof(method));
+			if (method is null)
+				throw new ArgumentNullException(nameof(method));
 			var reader = new MethodBodyReader(method, generator);
 			reader.DeclareVariables(null);
 			reader.GenerateInstructions();
@@ -104,13 +113,15 @@ namespace HarmonyLib
 
 			if (type is not null && type.IsGenericType)
 			{
-				try { typeArguments = type.GetGenericArguments(); }
+				try
+				{ typeArguments = type.GetGenericArguments(); }
 				catch { typeArguments = null; }
 			}
 
 			if (method.IsGenericMethod)
 			{
-				try { methodArguments = method.GetGenericArguments(); }
+				try
+				{ methodArguments = method.GetGenericArguments(); }
 				catch { methodArguments = null; }
 			}
 
@@ -175,9 +186,11 @@ namespace HarmonyLib
 			var dllAttribute = methodInfo.GetCustomAttributes(false).OfType<DllImportAttribute>().FirstOrDefault();
 			if (dllAttribute == null) return;
 
-			// TODO: will generate same type for overloads of methodInfo!
-			// FIXME
-			var name = $"{(methodInfo.DeclaringType?.FullName ?? "").Replace(".", "_")}_{methodInfo.Name}";
+			// Unique name, even for overloads: hash parameter types and append to type name
+			var paramTypes = methodInfo.GetParameters().Select(p => p.ParameterType.FullName ?? p.ParameterType.Name).ToArray();
+			var paramSignature = string.Join("_", paramTypes);
+			var paramHash = paramSignature.Length > 0 ? paramSignature.GetHashCode().ToString("X") : "0";
+			var name = $"{(methodInfo.DeclaringType?.FullName ?? "").Replace(".", "_")}_{methodInfo.Name}_{paramHash}";
 			var assemblyName = new AssemblyName(name);
 #if NET35
 			var dynamicAssembly = AppDomain.CurrentDomain.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.Run);
@@ -222,18 +235,10 @@ namespace HarmonyLib
 			ilInstructions.Add(new ILInstruction(OpCodes.Ret, null) { offset = argCount + 5 });
 		}
 
-		/*private TypeReference Resolve(ModuleDefinition module, TypeReference baseType)
-		{
-			var typeDefinition = baseType.Resolve();
-			var typeReference = module.ImportReference(typeDefinition);
-			if (baseType is ArrayType)
-				return new ArrayType(typeReference);
-			return typeReference;
-		}*/
-
 		internal void DeclareVariables(LocalBuilder[] existingVariables)
 		{
-			if (generator is null) return;
+			if (generator is null)
+				return;
 			if (existingVariables is not null)
 				variables = existingVariables;
 			else
@@ -324,25 +329,6 @@ namespace HarmonyLib
 			}
 		}
 
-		// used in FinalizeILCodes to convert short jumps to long ones
-		internal static readonly Dictionary<OpCode, OpCode> shortJumps = new()
-		{
-			{ OpCodes.Leave_S, OpCodes.Leave },
-			{ OpCodes.Brfalse_S, OpCodes.Brfalse },
-			{ OpCodes.Brtrue_S, OpCodes.Brtrue },
-			{ OpCodes.Beq_S, OpCodes.Beq },
-			{ OpCodes.Bge_S, OpCodes.Bge },
-			{ OpCodes.Bgt_S, OpCodes.Bgt },
-			{ OpCodes.Ble_S, OpCodes.Ble },
-			{ OpCodes.Blt_S, OpCodes.Blt },
-			{ OpCodes.Bne_Un_S, OpCodes.Bne_Un },
-			{ OpCodes.Bge_Un_S, OpCodes.Bge_Un },
-			{ OpCodes.Bgt_Un_S, OpCodes.Bgt_Un },
-			{ OpCodes.Ble_Un_S, OpCodes.Ble_Un },
-			{ OpCodes.Br_S, OpCodes.Br },
-			{ OpCodes.Blt_Un_S, OpCodes.Blt_Un }
-		};
-
 		bool EndsInDeadCode(List<CodeInstruction> list)
 		{
 			var n = list.Count;
@@ -351,11 +337,12 @@ namespace HarmonyLib
 			return list.GetRange(0, n - 1).All(code => code.opcode != OpCodes.Ret);
 		}
 
-		internal List<CodeInstruction> FinalizeILCodes(Emitter emitter, List<MethodInfo> transpilers, List<Label> endLabels, out bool hasReturnCode, out bool methodEndsInDeadCode)
+		internal List<CodeInstruction> FinalizeILCodes(List<MethodInfo> transpilers, bool stripLastReturn, out bool hasReturnCode, out bool methodEndsInDeadCode, List<Label> endLabels)
 		{
 			hasReturnCode = false;
 			methodEndsInDeadCode = false;
-			if (generator is null) return null;
+			if (generator is null)
+				return null;
 
 			// pass1 - define labels and add them to instructions that are target of a jump
 			//
@@ -404,113 +391,25 @@ namespace HarmonyLib
 			if (manipulators.Count > 0)
 				codeInstructions = ILManipulation.Apply(method, generator, variables, codeInstructions, manipulators);
 
-			if (emitter is null)
-				return codeInstructions;
-
-			emitter.LogComment("start original");
-
-			// pass3 - log out all new local variables
-			//
-			if (debug)
-			{
-				var savedLog = FileLog.GetBuffer(true);
-				emitter.LogAllLocalVariables();
-				FileLog.LogBuffered(savedLog);
-			}
-
-			// pass4 - check for any RET
+			// pass3 - check for any RET
 			//
 			hasReturnCode = codeInstructions.Any(code => code.opcode == OpCodes.Ret);
 			methodEndsInDeadCode = EndsInDeadCode(codeInstructions);
 
-			// pass5 - remove RET if it appears at the end
+			// pass4 - remove RET if it appears at the end
 			//
-			while (true)
+			while (stripLastReturn)
 			{
 				var lastInstruction = codeInstructions.LastOrDefault();
-				if (lastInstruction is null || lastInstruction.opcode != OpCodes.Ret) break;
+				if (lastInstruction is null || lastInstruction.opcode != OpCodes.Ret)
+					break;
 
 				// remember any existing labels
-				endLabels.AddRange(lastInstruction.labels);
+				endLabels?.AddRange(lastInstruction.labels);
 
 				codeInstructions.RemoveAt(codeInstructions.Count - 1);
 			}
 
-			// pass6 - mark labels and exceptions and emit codes
-			//
-			var direct = generator.GetProxiedShim() is null;
-			codeInstructions.Do(codeInstruction =>
-			{
-				// mark all labels
-				codeInstruction.labels.Do(label => emitter.MarkLabel(label));
-
-				// start all exception blocks
-				// TODO: we ignore the resulting label because we have no way to use it
-				//
-				codeInstruction.blocks.Do(block =>
-				{
-					emitter.MarkBlockBefore(block, out var label);
-				});
-
-				var code = codeInstruction.opcode;
-				var operand = codeInstruction.operand;
-
-				// BeginCatchBlock emits a filter's endfilter: this one's labels, marked above, land on that one
-				if (code == OpCodes.Endfilter)
-				{
-					codeInstruction.blocks.Do(block => emitter.MarkBlockAfter(block));
-					return;
-				}
-
-				// replace RET with a jump to the end (outside this code)
-				if (code == OpCodes.Ret)
-				{
-					var endLabel = generator.DefineLabel();
-					code = OpCodes.Br;
-					operand = endLabel;
-					endLabels.Add(endLabel);
-				}
-
-				// replace short jumps with long ones (can be optimized but requires byte counting, not instruction counting)
-				if (shortJumps.TryGetValue(code, out var longJump))
-					code = longJump;
-
-				switch (code.OperandType)
-				{
-					case OperandType.InlineNone:
-						emitter.Emit(code);
-						break;
-
-					case OperandType.InlineSig:
-						var cecilGenerator = generator.GetProxiedShim<CecilILGenerator>();
-						if (cecilGenerator is null)
-						{
-							if (operand is not InlineSignature signature) throw new Exception($"Wrong Emit argument type {operand?.GetType()} in {codeInstruction}");
-							emitter.EmitCalli(code, signature);
-							break;
-						}
-						if (operand is null) throw new Exception($"Wrong null argument: {codeInstruction}");
-						if ((operand is ICallSiteGenerator) is false) throw new Exception($"Wrong Emit argument type {operand.GetType()} in {codeInstruction}");
-						emitter.AddInstruction(code, operand);
-						emitter.LogIL(code, operand);
-						cecilGenerator.Emit(code, (ICallSiteGenerator)operand);
-						break;
-
-					default:
-						if (operand is null) throw new Exception($"Wrong null argument: {codeInstruction}");
-						emitter.AddInstruction(code, operand);
-						emitter.LogIL(code, operand);
-						if (direct)
-							Emit(generator, code, operand);
-						else
-							_ = generator.DynEmit(code, operand);
-						break;
-				}
-
-				codeInstruction.blocks.Do(block => emitter.MarkBlockAfter(block));
-			});
-
-			emitter.LogComment("end original" + (methodEndsInDeadCode ? " (has dead code end)" : ""));
 			return codeInstructions;
 		}
 
@@ -834,32 +733,6 @@ namespace HarmonyLib
 				ClassImpl = method.DeclaringType;
 				NameImpl = "this";
 				PositionImpl = -1;
-			}
-		}
-
-		// Picks the same ILGenerator.Emit overload as MonoMod's DynEmit, which finds it through reflection,
-		// a LINQ scan for runtime subtypes like MonoMethod, and MethodInfo.Invoke on every instruction.
-		static void Emit(ILGenerator il, OpCode code, object operand)
-		{
-			switch (operand)
-			{
-				case MethodInfo x: il.Emit(code, x); break;
-				case FieldInfo x: il.Emit(code, x); break;
-				case Type x: il.Emit(code, x); break;
-				case ConstructorInfo x: il.Emit(code, x); break;
-				case LocalBuilder x: il.Emit(code, x); break;
-				case Label x: il.Emit(code, x); break;
-				case Label[] x: il.Emit(code, x); break;
-				case string x: il.Emit(code, x); break;
-				case int x: il.Emit(code, x); break;
-				case sbyte x: il.Emit(code, x); break;
-				case byte x: il.Emit(code, x); break;
-				case short x: il.Emit(code, x); break;
-				case long x: il.Emit(code, x); break;
-				case float x: il.Emit(code, x); break;
-				case double x: il.Emit(code, x); break;
-				case SignatureHelper x: il.Emit(code, x); break;
-				default: _ = il.DynEmit(code, operand); break;
 			}
 		}
 	}

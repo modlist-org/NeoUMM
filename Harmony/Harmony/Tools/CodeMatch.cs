@@ -46,7 +46,8 @@ namespace HarmonyLib
 		internal CodeMatch Set(object operand, string name)
 		{
 			this.operand ??= operand;
-			if (operand != null) operands.Add(operand);
+			if (operand != null)
+				operands.Add(operand);
 			this.name ??= name;
 			return this;
 		}
@@ -55,7 +56,8 @@ namespace HarmonyLib
 			this.opcode = opcode;
 			_ = opcodeSet.Add(opcode);
 			this.operand ??= operand;
-			if (operand != null) operands.Add(operand);
+			if (operand != null)
+				operands.Add(operand);
 			this.name ??= name;
 			return this;
 		}
@@ -134,23 +136,31 @@ namespace HarmonyLib
 
 		internal bool Matches(List<CodeInstruction> codes, CodeInstruction instruction)
 		{
-			if (predicate != null) return predicate(instruction);
+			if (predicate != null)
+				return predicate(instruction);
 
-			if (opcodeSet.Count > 0 && opcodeSet.Contains(instruction.opcode) == false) return false;
-			if (operands.Count > 0 && operands.Contains(instruction.operand) == false) return false;
-			if (labels.Count > 0 && labels.Intersect(instruction.labels).Any() == false) return false;
-			if (blocks.Count > 0 && blocks.Intersect(instruction.blocks).Any() == false) return false;
+			if (opcodeSet.Count > 0 && opcodeSet.Contains(instruction.opcode) == false)
+				return false;
+			if (operands.Count > 0 && operands.Contains(instruction.operand) == false)
+				return false;
+			if (labels.Count > 0 && labels.Intersect(instruction.labels).Any() == false)
+				return false;
+			if (blocks.Count > 0 && blocks.Intersect(instruction.blocks).Any() == false)
+				return false;
 
 			if (jumpsFrom.Count > 0 && jumpsFrom.Select(index => codes[index].operand).OfType<Label>()
-															.Intersect(instruction.labels).Any() == false) return false;
+															.Intersect(instruction.labels).Any() == false)
+				return false;
 
 			if (jumpsTo.Count > 0)
 			{
 				var operand = instruction.operand;
-				if (operand == null || operand.GetType() != typeof(Label)) return false;
+				if (operand == null || operand.GetType() != typeof(Label))
+					return false;
 				var label = (Label)operand;
 				var indices = Enumerable.Range(0, codes.Count).Where(idx => codes[idx].labels.Contains(label));
-				if (jumpsTo.Intersect(indices).Any() == false) return false;
+				if (jumpsTo.Intersect(indices).Any() == false)
+					return false;
 			}
 
 			return true;
@@ -191,12 +201,22 @@ namespace HarmonyLib
 		[Obsolete(HarmonyX.Missing)]
 		public static CodeMatch IsStloc(LocalBuilder variable = null) => new(instruction => instruction.IsStloc(variable));
 
-		/// <summary>Tests if the code instruction calls the method/constructor</summary>
+		/// <summary>Tests if the code instruction calls the method</summary>
 		/// <param name="method">The method</param>
 		/// <returns>A new code match</returns>
 		///
 		[Obsolete(HarmonyX.Missing)]
 		public static CodeMatch Calls(MethodInfo method) => WithOpcodes(CodeInstructionExtensions.opcodesCalling, method);
+
+		/// <summary>Tests if the code instruction calls the constructor</summary>
+		/// <param name="constructor">The constructor</param>
+		/// <returns>A new code match</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static CodeMatch Calls(ConstructorInfo constructor) => new(instruction =>
+			(instruction.opcode == OpCodes.Newobj || instruction.opcode == OpCodes.Call)
+			&& instruction.operand is ConstructorInfo ctor
+			&& (constructor is null || Equals(ctor, constructor)));
 
 		/// <summary>Tests if the code instruction loads a constant</summary>
 		/// <returns>A new code match</returns>
@@ -240,12 +260,29 @@ namespace HarmonyLib
 		[Obsolete(HarmonyX.Missing)]
 		public static CodeMatch LoadsField(FieldInfo field, bool byAddress = false) => new(instruction => instruction.LoadsField(field, byAddress));
 
+		/// <summary>Tests if the code instruction loads a field</summary>
+		/// <typeparam name="T">The field type</typeparam>
+		/// <param name="expression">The lambda expression using the field</param>
+		/// <param name="byAddress">Set to true if the address of the field is loaded</param>
+		/// <returns>A new code match</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static CodeMatch LoadsField<T>(Expression<Func<T>> expression, bool byAddress = false) => LoadsField(SymbolExtensions.GetFieldInfo(expression), byAddress);
+
 		/// <summary>Tests if the code instruction stores a field</summary>
 		/// <param name="field">The field</param>
 		/// <returns>A new code match</returns>
 		///
 		[Obsolete(HarmonyX.Missing)]
 		public static CodeMatch StoresField(FieldInfo field) => new(instruction => instruction.StoresField(field));
+
+		/// <summary>Tests if the code instruction stores a field</summary>
+		/// <typeparam name="T">The field type</typeparam>
+		/// <param name="expression">The lambda expression using the field</param>
+		/// <returns>A new code match</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static CodeMatch StoresField<T>(Expression<Func<T>> expression) => StoresField(SymbolExtensions.GetFieldInfo(expression));
 
 		/// <summary>Creates a code match that calls a method</summary>
 		/// <param name="expression">The lambda expression using the method</param>

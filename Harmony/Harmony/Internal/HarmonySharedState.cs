@@ -46,53 +46,62 @@ namespace HarmonyLib
 
 		static HarmonySharedState()
 		{
-			// create singleton type
-			var type = GetOrCreateSharedStateType();
+			// The AppDomain instance is shared even when each plugin loads its own Harmony assembly.
+			// Discovery and field initialization must use the same cross-copy lock as type creation.
+			lock (AppDomain.CurrentDomain)
+			{
+				// create singleton type
+				var type = GetOrCreateSharedStateType();
+				AppDomain.CurrentDomain.TypeResolve += (_, args) => args.Name == name ? type.Assembly : null;
 
-			// this field is useed to find methods from stackframes in Mono
-			if (AccessTools.IsMonoRuntime && AccessTools.Field(typeof(StackFrame), "methodAddress") is FieldInfo field)
-				methodAddressRef = AccessTools.FieldRefAccess<StackFrame, long>(field);
+				// this field is useed to find methods from stackframes in Mono
+				if (AccessTools.IsMonoRuntime && AccessTools.Field(typeof(StackFrame), "methodAddress") is FieldInfo field)
+					methodAddressRef = AccessTools.FieldRefAccess<StackFrame, long>(field);
 
-			// copy 'actualVersion' over to our fields
-			var versionField = type.GetField("version");
-			if ((int)versionField.GetValue(null) == 0)
-				versionField.SetValue(null, internalVersion);
-			actualVersion = (int)versionField.GetValue(null);
+				// copy 'actualVersion' over to our fields
+				var versionField = type.GetField("version");
+				if ((int)versionField.GetValue(null) == 0)
+					versionField.SetValue(null, internalVersion);
+				actualVersion = (int)versionField.GetValue(null);
 
-			// get or initialize global 'state' field
-			var stateField = type.GetField("state");
-			if (stateField.GetValue(null) is null)
-				stateField.SetValue(null, new Dictionary<MethodBase, byte[]>());
+				// get or initialize global 'state' field
+				var stateField = type.GetField("state");
+				if (stateField.GetValue(null) is null)
+					stateField.SetValue(null, new Dictionary<MethodBase, byte[]>());
 
-			// get or initialize global 'originals' field
-			var originalsField = type.GetField("originals");
-			if (originalsField != null && originalsField.GetValue(null) is null)
-				originalsField.SetValue(null, new Dictionary<MethodInfo, MethodBase>());
+				// get or initialize global 'originals' field
+				var originalsField = type.GetField("originals");
+				if (originalsField != null && originalsField.GetValue(null) is null)
+					originalsField.SetValue(null, new Dictionary<MethodInfo, MethodBase>());
 
-			// get or initialize global 'originalsMono' field
-			var originalsMonoField = type.GetField("originalsMono");
-			if (originalsMonoField != null && originalsMonoField.GetValue(null) is null)
-				originalsMonoField.SetValue(null, new Dictionary<long, MethodBase[]>());
+				// get or initialize global 'originalsMono' field
+				var originalsMonoField = type.GetField("originalsMono");
+				if (originalsMonoField != null && originalsMonoField.GetValue(null) is null)
+					originalsMonoField.SetValue(null, new Dictionary<long, MethodBase[]>());
 
-			// copy 'state' over to our fields
-			state = (Dictionary<MethodBase, byte[]>)stateField.GetValue(null);
+				// copy 'state' over to our fields
+				state = (Dictionary<MethodBase, byte[]>)stateField.GetValue(null);
 
-			// copy 'originals' over to our fields
-			originals = [];
-			if (originalsField != null) // may not exist in older versions
-				originals = (Dictionary<MethodInfo, MethodBase>)originalsField.GetValue(null);
+				// copy 'originals' over to our fields
+				originals = [];
+				if (originalsField != null) // may not exist in older versions
+					originals = (Dictionary<MethodInfo, MethodBase>)originalsField.GetValue(null);
 
-			// copy 'originalsMono' over to our fields
-			originalsMono = [];
-			if (originalsMonoField != null) // may not exist in older versions
-				originalsMono = (Dictionary<long, MethodBase[]>)originalsMonoField.GetValue(null);
+				// copy 'originalsMono' over to our fields
+				originalsMono = [];
+				if (originalsMonoField != null) // may not exist in older versions
+					originalsMono = (Dictionary<long, MethodBase[]>)originalsMonoField.GetValue(null);
+			}
 		}
 
 		// creates a dynamic 'global' type if it does not exist
 		static Type GetOrCreateSharedStateType()
 		{
-			var type = Type.GetType(name, false);
-			if (type != null) return type;
+			var existing = AppDomain.CurrentDomain.GetAssemblies()
+				.Where(assembly => assembly.GetName().Name == name)
+				.Select(assembly => assembly.GetType(name, false)).Where(type => type is not null).Distinct().ToArray();
+			if (existing.Length > 1) throw new InvalidOperationException("Multiple loaded HarmonySharedState types prevent safe shared patch updates");
+			if (existing.Length == 1) return existing[0];
 
 			using var module = ModuleDefinition.CreateModule(name, new ModuleParameters() { Kind = ModuleKind.Dll, ReflectionImporterProvider = MMReflectionImporter.Provider });
 			var attr = Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Abstract | Mono.Cecil.TypeAttributes.Sealed | Mono.Cecil.TypeAttributes.Class;
@@ -134,7 +143,6 @@ namespace HarmonyLib
 			return PatchInfoSerialization.Deserialize(bytes);
 		}
 
-
 		[SuppressMessage("Style", "IDE0305")]
 		internal static IEnumerable<MethodBase> GetPatchedMethods()
 		{
@@ -143,6 +151,7 @@ namespace HarmonyLib
 
 		internal static void UpdatePatchInfo(MethodBase original, MethodInfo replacement, PatchInfo patchInfo)
 		{
+			patchInfo.VersionCount++;
 			var bytes = patchInfo.Serialize();
 			lock (state) state[original] = bytes;
 			lock (originals) originals[replacement.Identifiable()] = original;

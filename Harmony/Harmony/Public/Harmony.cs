@@ -1,22 +1,24 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace HarmonyLib
 {
 	/// <summary>The Harmony instance is the main entry to Harmony. After creating one with an unique identifier, it is used to patch and query the current application domain</summary>
-	/// 
+	///
 	public class Harmony : IDisposable
 	{
 		/// <summary>The unique identifier</summary>
-		/// 
+		///
 		public string Id { get; private set; }
 
 		/// <summary>Set to true before instantiating Harmony to debug Harmony or use an environment variable to set HARMONY_DEBUG to '1' like this: cmd /C "set HARMONY_DEBUG=1 &amp;&amp; game.exe"</summary>
 		/// <remarks>This is for full debugging. To debug only specific patches, use the <see cref="HarmonyDebug"/> attribute</remarks>
-		/// 
+		///
 		public static bool DEBUG;
 
 		/// <summary>Creates a new Harmony instance</summary>
@@ -60,19 +62,19 @@ namespace HarmonyLib
 					if (string.IsNullOrEmpty(location)) location = new Uri(callingAssembly.CodeBase).LocalPath;
 #endif
 					FileLog.Log($"### Started from {callingMethod.FullDescription()}, location {location}");
-					FileLog.Log($"### At {DateTime.Now:yyyy-MM-dd hh.mm.ss}");
+					FileLog.Log($"### At {DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss", CultureInfo.InvariantCulture)}");
 				}
 			}
 
 			Id = id;
 
-			// TODO: enable to switch to building methods with CECIL
+			// FOR TESTING: enable switch to building methods with CECIL
 			// Switches.SetSwitchValue(Switches.DMDType, "cecil");
 		}
 
 		/// <summary>Searches the current assembly for Harmony annotations and uses them to create patches</summary>
 		/// <remarks>This method can fail to use the correct assembly when being inlined. It calls StackTrace.GetFrame(1) which can point to the wrong method/assembly. If you are unsure or run into problems, use <code>PatchAll(Assembly.GetExecutingAssembly())</code> instead.</remarks>
-		/// 
+		///
 		public void PatchAll()
 		{
 			var method = new StackTrace().GetFrame(1).GetMethod();
@@ -86,10 +88,10 @@ namespace HarmonyLib
 		///
 		public PatchProcessor CreateProcessor(MethodBase original) => new(this, original);
 
-		/// <summary>Creates a patch class processor from an annotated class</summary>
+		/// <summary>Creates a patch class processor from a class</summary>
 		/// <param name="type">The class/type</param>
 		/// <returns>A new <see cref="PatchClassProcessor"/> instance</returns>
-		/// 
+		///
 		public PatchClassProcessor CreateClassProcessor(Type type) => new(this, type);
 
 		/// <summary>Creates a reverse patcher for one of your stub methods</summary>
@@ -99,13 +101,13 @@ namespace HarmonyLib
 		///
 		public ReversePatcher CreateReversePatcher(MethodBase original, HarmonyMethod standin) => new(this, original, standin);
 
-		/// <summary>Searches an assembly for Harmony annotations and uses them to create patches</summary>
+		/// <summary>Searches an assembly for HarmonyPatch-annotated classes/structs and uses them to create patches</summary>
 		/// <param name="assembly">The assembly</param>
-		/// 
-		public void PatchAll(Assembly assembly) => AccessTools.GetTypesFromAssembly(assembly).Do(type => CreateClassProcessor(type).Patch());
+		///
+		public void PatchAll(Assembly assembly) => AccessTools.GetTypesFromAssembly(assembly).DoIf(type => type.HasHarmonyAttribute(), type => CreateClassProcessor(type).Patch());
 
-		/// <summary>Searches an assembly for Harmony-annotated classes without category annotations and uses them to create patches</summary>
-		/// 
+		/// <summary>Searches an assembly for HarmonyPatch-annotated classes/structs without category annotations and uses them to create patches</summary>
+		///
 		[Obsolete(HarmonyX.Missing)]
 		public void PatchAllUncategorized()
 		{
@@ -114,19 +116,19 @@ namespace HarmonyLib
 			PatchAllUncategorized(assembly);
 		}
 
-		/// <summary>Searches an assembly for Harmony-annotated classes without category annotations and uses them to create patches</summary>
+		/// <summary>Searches an assembly for HarmonyPatch-annotated classes/structs without category annotations and uses them to create patches</summary>
 		/// <param name="assembly">The assembly</param>
-		/// 
+		///
 		[Obsolete(HarmonyX.Missing)]
 		public void PatchAllUncategorized(Assembly assembly)
 		{
-			var patchClasses = AccessTools.GetTypesFromAssembly(assembly).Select(CreateClassProcessor).ToArray();
-			patchClasses.DoIf((patchClass => string.IsNullOrEmpty(patchClass.Category)), (patchClass => patchClass.Patch()));
+			var patchClasses = AccessTools.GetTypesFromAssembly(assembly).Where(type => type.HasHarmonyAttribute()).Select(CreateClassProcessor).ToArray();
+			patchClasses.DoIf(patchClass => string.IsNullOrEmpty(patchClass.Category), patchClass => patchClass.Patch());
 		}
 
 		/// <summary>Searches the current assembly for Harmony annotations with a specific category and uses them to create patches</summary>
 		/// <param name="category">Name of patch category</param>
-		/// 
+		///
 		[Obsolete(HarmonyX.Missing)]
 		public void PatchCategory(string category)
 		{
@@ -135,21 +137,42 @@ namespace HarmonyLib
 			PatchCategory(assembly, category);
 		}
 
-		/// <summary>Searches an assembly for Harmony annotations with a specific category and uses them to create patches</summary>
+		private static readonly ConditionalWeakTable<Assembly, Dictionary<string, List<Type>>> AssemblyCachedCategories = new();
+
+		/// <summary>Searches an assembly for HarmonyPatch-annotated classes/structs with a specific category and uses them to create patches</summary>
 		/// <param name="assembly">The assembly</param>
 		/// <param name="category">Name of patch category</param>
-		/// 
+		///
 		[Obsolete(HarmonyX.Missing)]
 		public void PatchCategory(Assembly assembly, string category)
 		{
-			AccessTools.GetTypesFromAssembly(assembly)
-				.Where(type =>
+			var categoryCache = AssemblyCachedCategories.GetValue(assembly, BuildCategoryCache);
+			if (categoryCache.TryGetValue(category, out var toPatch))
+			{
+				toPatch.Do(type => CreateClassProcessor(type).Patch());
+			}
+		}
+
+		private static Dictionary<string, List<Type>> BuildCategoryCache(Assembly assembly)
+		{
+			Dictionary<string, List<Type>> toBuild = [];
+			foreach (var type in AccessTools.GetTypesFromAssembly(assembly))
+			{
+				var harmonyAttributes = HarmonyMethodExtensions.GetFromType(type);
+				if (harmonyAttributes.Count == 0) continue;
+				var containerAttributes = HarmonyMethod.Merge(harmonyAttributes);
+				var category = containerAttributes.category;
+				if (!string.IsNullOrEmpty(category))
 				{
-					var harmonyAttributes = HarmonyMethodExtensions.GetFromType(type);
-					var containerAttributes = HarmonyMethod.Merge(harmonyAttributes);
-					return containerAttributes.category == category;
-				})
-				.Do(type => CreateClassProcessor(type).Patch());
+					if (!toBuild.TryGetValue(category, out var typeList))
+					{
+						typeList ??= [];
+					}
+					typeList.Add(type);
+					toBuild[category] = typeList;
+				}
+			}
+			return toBuild;
 		}
 
 		/// <summary>Creates patches by manually specifying the methods</summary>
@@ -160,13 +183,14 @@ namespace HarmonyLib
 		/// <param name="finalizer">An optional finalizer method wrapped in a <see cref="HarmonyMethod"/> object</param>
 		/// <returns>The replacement method that was created to patch the original method</returns>
 		///
-		public MethodInfo Patch(MethodBase original, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod transpiler = null, HarmonyMethod finalizer = null)
+		public MethodInfo Patch(MethodBase original, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod transpiler = null, HarmonyMethod finalizer = null/*, HarmonyMethod infix = null*/)
 		{
 			var processor = CreateProcessor(original);
 			_ = processor.AddPrefix(prefix);
 			_ = processor.AddPostfix(postfix);
 			_ = processor.AddTranspiler(transpiler);
 			_ = processor.AddFinalizer(finalizer);
+			//_ = processor.AddInfix(infix);
 			return processor.Patch();
 		}
 
@@ -175,7 +199,7 @@ namespace HarmonyLib
 		/// <param name="standin">Your stub method as <see cref="HarmonyMethod"/> that will become the original. Needs to have the correct signature (either original or whatever your transpilers generates)</param>
 		/// <param name="transpiler">An optional transpiler as method that will be applied during the process</param>
 		/// <returns>The replacement method that was created to patch the stub method</returns>
-		/// 
+		///
 		public static MethodInfo ReversePatch(MethodBase original, HarmonyMethod standin, MethodInfo transpiler = null) => PatchFunctions.ReversePatch(standin, original, transpiler);
 
 		/// <summary>Unpatches methods by patching them with zero patches. Fully unpatching is not supported. Be careful, unpatching is global</summary>
@@ -195,6 +219,8 @@ namespace HarmonyLib
 				{
 					info.Postfixes.DoIf(IDCheck, patchInfo => Unpatch(original, patchInfo.PatchMethod));
 					info.Prefixes.DoIf(IDCheck, patchInfo => Unpatch(original, patchInfo.PatchMethod));
+					info.InnerPostfixes.DoIf(IDCheck, patchInfo => Unpatch(original, patchInfo.PatchMethod));
+					info.InnerPrefixes.DoIf(IDCheck, patchInfo => Unpatch(original, patchInfo.PatchMethod));
 				}
 				info.Transpilers.DoIf(IDCheck, patchInfo => Unpatch(original, patchInfo.PatchMethod));
 				if (hasBody)
@@ -234,21 +260,18 @@ namespace HarmonyLib
 			UnpatchCategory(assembly, category);
 		}
 
-		/// <summary>Searches an assembly for types with a specific category annotation and uses them to unpatch existing patches. Fully unpatching is not supported. Be careful, unpatching is global</summary>
+		/// <summary>Searches an assembly for HarmonyPatch-annotated classes/structs with a specific category annotation and uses them to unpatch existing patches. Fully unpatching is not supported. Be careful, unpatching is global</summary>
 		/// <param name="assembly">The assembly</param>
 		/// <param name="category">Name of patch category</param>
 		///
 		[Obsolete(HarmonyX.Missing)]
 		public void UnpatchCategory(Assembly assembly, string category)
 		{
-			AccessTools.GetTypesFromAssembly(assembly)
-				.Where(type =>
-				{
-					var harmonyAttributes = HarmonyMethodExtensions.GetFromType(type);
-					var containerAttributes = HarmonyMethod.Merge(harmonyAttributes);
-					return containerAttributes.category == category;
-				})
-				.Do(type => CreateClassProcessor(type).Unpatch());
+			var categoryCache = AssemblyCachedCategories.GetValue(assembly, BuildCategoryCache);
+			if (categoryCache.TryGetValue(category, out var toPatch))
+			{
+				toPatch.Do(type => CreateClassProcessor(type).Unpatch());
+			}
 		}
 
 		/// <summary>Test for patches from a specific Harmony ID</summary>
@@ -317,6 +340,39 @@ namespace HarmonyLib
 		///
 		public static Dictionary<string, Version> VersionInfo(out Version currentVersion)
 			=> PatchProcessor.VersionInfo(out currentVersion);
+
+		/// <summary>Sets a MonoMod switch value (e.g., "DMDDebug", "DMDDumpTo")</summary>
+		/// <param name="name">The switch name</param>
+		/// <param name="value">The value to set (bool, string, etc.)</param>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static void SetSwitch(string name, object value)
+			=> MonoMod.Switches.SetSwitchValue(name, value);
+
+		/// <summary>Clears a MonoMod switch value</summary>
+		/// <param name="name">The switch name</param>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static void ClearSwitch(string name)
+			=> MonoMod.Switches.ClearSwitchValue(name);
+
+		/// <summary>Tries to get a MonoMod switch value</summary>
+		/// <param name="name">The switch name</param>
+		/// <param name="value">The switch value if found</param>
+		/// <returns>True if the switch was found, false otherwise</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static bool TryGetSwitch(string name, out object value)
+			=> MonoMod.Switches.TryGetSwitchValue(name, out value);
+
+		/// <summary>Tries to determine if a MonoMod switch is enabled</summary>
+		/// <param name="name">The switch name</param>
+		/// <param name="isEnabled">True if the switch is enabled, false otherwise</param>
+		/// <returns>True if the switch enablement state could be determined, false otherwise</returns>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public static bool TryIsSwitchEnabled(string name, out bool isEnabled)
+			=> MonoMod.Switches.TryGetSwitchEnabled(name, out isEnabled);
 
 		// HarmonyX API. Mods built for MelonLoader or BepInEx compile against HarmonyX and bind to these members.
 
