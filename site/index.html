@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeoUMM, 얼불춤과 modlist.org 통합 모드 로더</title>
+  <meta name="description" content="UMM, MelonLoader, BepInEx 모드를 하나의 로더로 실행하고 UMM보다 3.2배 빠르게 불러오는 Unity 모드 로더와 전용 인스톨러예요.">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+
+  <header class="masthead">
+    <div class="container masthead__inner">
+      <ul class="masthead__group">
+        <li><a class="masthead__link" href="#screens">실제 화면</a></li>
+        <li><a class="masthead__link" href="#architecture">로더 구조</a></li>
+        <li><a class="masthead__link" href="#migration">전환 비교</a></li>
+      </ul>
+
+      <a class="brand" href="#top" aria-label="NeoUMM 홈">
+        <span class="brand__neo">Neo</span><span class="brand__umm">UMM</span>
+      </a>
+
+      <ul class="masthead__group masthead__group--right">
+        <li><a class="masthead__link" href="#platforms">지원 환경</a></li>
+        <li><a class="masthead__link" href="#download">다운로드</a></li>
+        <li><a class="masthead__link" href="https://github.com/modlist-org/NeoUMM" rel="noopener">GitHub</a></li>
+      </ul>
+
+      <details class="masthead__mobile">
+        <summary class="masthead__mobile-btn">메뉴</summary>
+        <nav class="masthead__drawer" aria-label="페이지 이동">
+          <a href="#screens">실제 화면</a>
+          <a href="#architecture">로더 구조</a>
+          <a href="#migration">전환 비교</a>
+          <a href="#platforms">지원 환경</a>
+          <a href="#download">다운로드</a>
+          <a href="https://github.com/modlist-org/NeoUMM" rel="noopener">GitHub</a>
+        </nav>
+      </details>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="hero-heading">
+      <div class="container">
+        <div class="hero__banner">
+          <div class="hero__copy">
+            <h1 class="hero__title" id="hero-heading">세 로더를 하나로, 3.2배 빠르게</h1>
+            <p class="lead hero__lead">얼불춤과 modlist.org 모드를 UMM, MelonLoader, BepInEx 구분 없이 한 번에 실행해요.</p>
+            <div class="hero__actions">
+              <a class="btn btn--primary" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" x2="12" y1="15" y2="3"/>
+                </svg>
+                인스톨러 다운로드
+              </a>
+              <a class="btn" href="#platforms">플랫폼별 파일 보기</a>
+            </div>
+          </div>
+
+          <aside class="hero__telemetry" data-bench aria-label="실측 모드 로딩 시간 비교">
+            <div class="bench__head">
+              <span class="bench__label">UMM보다 모드 로딩 3.2배 빠르게</span>
+              <span class="bench__ratio">3.2×</span>
+            </div>
+
+            <ul class="bench__rows">
+              <li class="bench__row" data-bench-row data-secs="2.295">
+                <span class="bench__name">NeoUMM</span>
+                <div class="bench__lane">
+                  <div class="bench__bar-wrap">
+                    <div class="bench__bar bench__bar--neo" data-bench-bar aria-hidden="true"></div>
+                    <span class="bench__clock" data-bench-clock title="정확한 평균 2.295초">2.3&nbsp;s</span>
+                  </div>
+                </div>
+              </li>
+              <li class="bench__row" data-bench-row data-secs="7.419">
+                <span class="bench__name bench__name--umm">UMM 0.32.4</span>
+                <div class="bench__lane">
+                  <div class="bench__bar-wrap">
+                    <div class="bench__bar bench__bar--umm" data-bench-bar aria-hidden="true"></div>
+                    <span class="bench__clock bench__clock--umm" data-bench-clock title="정확한 평균 7.419초">7.4&nbsp;s</span>
+                  </div>
+                </div>
+              </li>
+            </ul>
+
+            <div class="bench__foot">
+              <span class="bench__note">게임 실행부터 모든 모드 로드 완료까지, StutterFix 2.8.1 기준 (ADOFAI, Linux, 3회 평균)</span>
+              <button class="bench__replay" type="button" data-bench-replay>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>
+                  <path d="M21 3v5h-5"/>
+                </svg>
+                다시 재생
+              </button>
+            </div>
+          </aside>
+        </div>
+
+        <figure class="hero__stage">
+          <div class="hero__frame" data-slot="hero" data-kind="product" data-alt="NeoUMM 인스톨러 모드 관리 화면">
+            <img src="./assets/screen-mods.webp" width="1920" height="1200" alt="NeoUMM 인스톨러의 모드 화면. A Dance of Fire and Ice에서 UMM 모드와 MelonLoader 모드를 한 목록에서 관리해요." fetchpriority="high">
+          </div>
+          <figcaption class="hero__caption">
+            <span>NeoUMM 인스톨러의 모드 화면이에요. UMM과 MelonLoader 모드를 한 목록에서 켜고 끄고 업데이트할 수 있어요.</span>
+            <span class="hero__caption-meta">A Dance of Fire and Ice</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="screens" id="screens" aria-labelledby="screens-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-head__title" id="screens-heading">인스톨러와 Ctrl + F10 실제 화면</h2>
+          <p class="lead section-head__lead">전환 미리보기, 프로필 전환, 출처 설정, 게임 안 탐색까지 같은 방식으로 다뤄요.</p>
+        </div>
+
+        <div class="switcher" data-tabs>
+          <div class="switcher__bar" role="tablist" focusgroup="tablist nomemory" aria-label="NeoUMM 기능별 화면">
+            <button class="switcher__tab" type="button" role="tab" id="tab-preview" aria-selected="true" focusgroupstart>미리보기</button>
+            <button class="switcher__tab" type="button" role="tab" id="tab-profiles" aria-selected="false" tabindex="-1">프로필</button>
+            <button class="switcher__tab" type="button" role="tab" id="tab-settings" aria-selected="false" tabindex="-1">출처 설정</button>
+            <button class="switcher__tab" type="button" role="tab" id="tab-ingame" aria-selected="false" tabindex="-1">인게임 탐색</button>
+          </div>
+
+          <div class="switcher__panels">
+            <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-preview" tabindex="0">
+              <div class="switcher__panel-inner">
+                <figure class="switcher__figure">
+                  <div class="switcher__slot" data-slot="screen-preview" data-kind="product" data-alt="NeoUMM 전환 미리보기 화면">
+                    <img src="./assets/screen-preview.webp" width="1920" height="1200" alt="기존 MelonLoader와 UMMBridge를 감지하고 바뀔 파일과 유지할 설정을 보여 주는 전환 미리보기 화면" loading="lazy">
+                  </div>
+                  <figcaption class="switcher__caption">
+                    <h3 class="switcher__caption-title">동의 전에 바뀔 내역을 모두 보여 줘요</h3>
+                    <p class="switcher__caption-body">기존 MelonLoader와 UMMBridge를 알아서 찾고, 삭제하거나 옮길 파일과 그대로 둘 모드 설정을 먼저 알려 줘요.</p>
+                  </figcaption>
+                </figure>
+              </div>
+            </div>
+
+            <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-profiles" hidden="until-found">
+              <div class="switcher__panel-inner">
+                <figure class="switcher__figure">
+                  <div class="switcher__slot" data-slot="screen-profiles" data-kind="product" data-alt="NeoUMM 프로필 전환 화면">
+                    <img src="./assets/screen-profiles.webp" width="1920" height="1200" alt="casual과 tournament 프로필을 저장하고 한 번에 전환하는 NeoUMM 프로필 화면" loading="lazy" fetchpriority="low">
+                  </div>
+                  <figcaption class="switcher__caption">
+                    <h3 class="switcher__caption-title">저장해 둔 모드 구성을 한 번에 바꿔요</h3>
+                    <p class="switcher__caption-body">설치된 모드, 켜고 끈 상태, UserData 설정까지 프로필로 묶어 일상 플레이와 대회용 구성을 바로 오갈 수 있어요.</p>
+                  </figcaption>
+                </figure>
+              </div>
+            </div>
+
+            <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-settings" hidden="until-found">
+              <div class="switcher__panel-inner">
+                <figure class="switcher__figure">
+                  <div class="switcher__slot" data-slot="screen-settings" data-kind="product" data-alt="NeoUMM 출처 및 설정 화면">
+                    <img src="./assets/screen-settings.webp" width="1920" height="1200" alt="modlist.org 출처 토글, Steam 실행 옵션 확인, JSON 모듈 목록을 보여 주는 설정 화면" loading="lazy" fetchpriority="low">
+                  </div>
+                  <figcaption class="switcher__caption">
+                    <h3 class="switcher__caption-title">modlist.org를 기본 출처로 지원해요</h3>
+                    <p class="switcher__caption-body">modlist.org 앱을 대신해요. 코드를 실행하지 않는 JSON 모듈로 다른 모드 출처도 자유롭게 추가할 수 있어요.</p>
+                  </figcaption>
+                </figure>
+              </div>
+            </div>
+
+            <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-ingame" hidden="until-found">
+              <div class="switcher__panel-inner">
+                <figure class="switcher__figure">
+                  <div class="switcher__slot" data-slot="screen-ingame-explore" data-kind="product" data-alt="얼불춤 인게임 NeoUMM 탐색 화면">
+                    <img src="./assets/screen-ingame-explore.webp" width="1920" height="1080" alt="A Dance of Fire and Ice 실행 중 Ctrl + F10 창에서 modlist.org 모드를 검색해 설치하는 화면" loading="lazy" fetchpriority="low">
+                  </div>
+                  <figcaption class="switcher__caption">
+                    <h3 class="switcher__caption-title">게임을 끄지 않고 모드를 찾아 설치해요</h3>
+                    <p class="switcher__caption-body">게임 안에서 Ctrl + F10을 눌러 모드를 검색하고 바로 설치해요. 인게임 창도 한국어, English, 简体中文을 지원해요 (위 화면은 영어 예시).</p>
+                  </figcaption>
+                </figure>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="architecture" id="architecture" aria-labelledby="arch-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-head__title" id="arch-heading">세 로더를 하나의 런타임으로 묶었어요</h2>
+          <p class="lead section-head__lead">따로 Config.xml을 쓰지 않아도 첫 씬 로드 직전에 모든 모드를 실행하고 변경마다 기록을 남겨요.</p>
+        </div>
+
+        <div class="diagram-wrap">
+          <svg class="system-diagram" viewBox="0 0 1200 390" role="img" aria-label="UMM, MelonLoader, BepInEx 모드와 modlist.org 및 JSON 모듈 출처가 NeoUMM 26.x 단일 런타임을 거쳐 Mods 폴더, 50단계 저널, 인게임 창으로 연결되는 통합 구조도">
+            <text class="diag-group" x="24" y="26">기존 모드 및 출처</text>
+            <text class="diag-group" x="456" y="26">단일 런타임 및 인스톨러</text>
+            <text class="diag-group" x="888" y="26">게임 폴더 및 인게임</text>
+
+            <!-- Left branches merging cleanly into accented core trunk -->
+            <path class="diag-line" d="M 324 84 L 388 84 L 388 330 L 324 330"/>
+            <path class="diag-line" d="M 324 166 L 388 166"/>
+            <path class="diag-line" d="M 324 248 L 388 248"/>
+            <path class="diag-line--trunk" d="M 388 195 L 444 195"/>
+
+            <!-- Accented core trunk fanning cleanly into right outputs -->
+            <path class="diag-line--trunk" d="M 756 195 L 820 195"/>
+            <path class="diag-line" d="M 876 96 L 820 96 L 820 294 L 876 294"/>
+            <path class="diag-line" d="M 820 195 L 876 195"/>
+
+            <!-- Left column nodes -->
+            <rect class="diag-node" x="24" y="50" width="300" height="68" rx="8"/>
+            <text class="diag-title" x="44" y="79">UnityModManager 모드</text>
+            <text class="diag-meta" x="44" y="102">Info.json / UnityModManagerNet</text>
+
+            <rect class="diag-node" x="24" y="132" width="300" height="68" rx="8"/>
+            <text class="diag-title" x="44" y="161">MelonLoader 모드</text>
+            <text class="diag-meta" x="44" y="184">Mods/&lt;ModName&gt;/</text>
+
+            <rect class="diag-node" x="24" y="214" width="300" height="68" rx="8"/>
+            <text class="diag-title" x="44" y="243">BepInEx 플러그인</text>
+            <text class="diag-meta" x="44" y="266">Mods/, BepInEx/plugins/</text>
+
+            <rect class="diag-node" x="24" y="296" width="300" height="68" rx="8"/>
+            <text class="diag-title" x="44" y="325">modlist.org 및 JSON 모듈</text>
+            <text class="diag-desc" x="44" y="348">HTTPS SHA-256 검증, ZIP과 DLL 직접 설치</text>
+
+            <!-- Center core node -->
+            <rect class="diag-node--core" x="444" y="108" width="312" height="174" rx="10"/>
+            <text class="diag-title--core" x="468" y="148">NeoUMM 26.x</text>
+            <text class="diag-accent-text" x="468" y="178">BeforeSceneLoad 단일 진입</text>
+            <text class="diag-desc" x="468" y="210">게임별 Config.xml 없이 자동 실행</text>
+            <text class="diag-meta" x="468" y="236">HarmonyX ILContext</text>
+            <text class="diag-meta" x="468" y="260">neoumm-installer / neoumm</text>
+
+            <!-- Right column nodes -->
+            <rect class="diag-node" x="876" y="54" width="300" height="84" rx="8"/>
+            <text class="diag-title" x="896" y="88">Mods/&lt;ModName&gt;/</text>
+            <text class="diag-desc" x="896" y="114">모드별 라이브러리 격리 및 설정 보존</text>
+
+            <rect class="diag-node" x="876" y="153" width="300" height="84" rx="8"/>
+            <text class="diag-title" x="896" y="187">NeoUMM/journal/</text>
+            <text class="diag-desc" x="896" y="213">트랜잭션 기록, 최근 50건 되돌리기</text>
+
+            <rect class="diag-node" x="876" y="252" width="300" height="84" rx="8"/>
+            <text class="diag-title" x="896" y="286">인게임 창 (Ctrl + F10)</text>
+            <text class="diag-desc" x="896" y="312">켜고 끄기, 옵션 수정, 게임 중 설치</text>
+          </svg>
+        </div>
+
+        <div class="arch-flow" aria-label="NeoUMM 통합 로더 흐름">
+          <div class="arch-flow__tier">
+            <div class="arch-flow__head">기존 모드 및 출처</div>
+            <ul class="arch-flow__list">
+              <li class="arch-flow__node">
+                <span class="arch-flow__name">UnityModManager 모드</span>
+                <span class="arch-flow__meta mono">Info.json / UnityModManagerNet</span>
+              </li>
+              <li class="arch-flow__node">
+                <span class="arch-flow__name">MelonLoader 모드</span>
+                <span class="arch-flow__meta mono">Mods/&lt;ModName&gt;/</span>
+              </li>
+              <li class="arch-flow__node">
+                <span class="arch-flow__name">BepInEx 플러그인</span>
+                <span class="arch-flow__meta mono">Mods/, BepInEx/plugins/</span>
+              </li>
+              <li class="arch-flow__node">
+                <span class="arch-flow__name">modlist.org 및 JSON 모듈</span>
+                <span class="arch-flow__meta">HTTPS SHA-256 검증, ZIP과 DLL 직접 설치</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="arch-flow__connector" aria-hidden="true"></div>
+
+          <div class="arch-flow__tier arch-flow__tier--core">
+            <div class="arch-flow__head">단일 런타임 및 인스톨러</div>
+            <ul class="arch-flow__list">
+              <li class="arch-flow__node">
+                <span class="arch-flow__name">NeoUMM 26.x</span>
+                <span class="arch-flow__meta">BeforeSceneLoad 단일 진입, 게임별 Config.xml 없이 자동 실행, HarmonyX ILContext 지원</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="arch-flow__connector" aria-hidden="true"></div>
+
+          <div class="arch-flow__tier">
+            <div class="arch-flow__head">게임 폴더 및 인게임</div>
+            <ul class="arch-flow__list">
+              <li class="arch-flow__node">
+                <span class="arch-flow__name">Mods/&lt;ModName&gt;/</span>
+                <span class="arch-flow__meta">모드별 라이브러리 격리 및 설정 보존</span>
+              </li>
+              <li class="arch-flow__node">
+                <span class="arch-flow__name">NeoUMM/journal/</span>
+                <span class="arch-flow__meta">트랜잭션 기록, 최근 50건 되돌리기</span>
+              </li>
+              <li class="arch-flow__node">
+                <span class="arch-flow__name">인게임 창 (Ctrl + F10)</span>
+                <span class="arch-flow__meta">켜고 끄기, 옵션 수정, 게임 중 설치</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <ol class="map-legend">
+          <li class="map-legend__item">
+            <h3 class="map-legend__title">세 로더 동시 호환</h3>
+            <p class="map-legend__body">기존 UMM, MelonLoader, BepInEx 모드를 브리지 충돌 없이 하나의 로더로 실행해요.</p>
+          </li>
+          <li class="map-legend__item">
+            <h3 class="map-legend__title">별도 설정 파일 없음</h3>
+            <p class="map-legend__body">게임별 Config.xml 없이 첫 씬 로드 직전에 진입하고 HarmonyX IL 매니퓰레이터도 동작해요.</p>
+          </li>
+          <li class="map-legend__item">
+            <h3 class="map-legend__title">50단계 저널 복구</h3>
+            <p class="map-legend__body">모든 변경을 NeoUMM/journal/에 남겨 최근 50건까지 되돌리고, 충돌 파일은 따로 보관해요.</p>
+          </li>
+          <li class="map-legend__item">
+            <h3 class="map-legend__title">검증된 출처와 직접 설치</h3>
+            <p class="map-legend__body">modlist.org와 추가 모듈 다운로드를 SHA-256으로 검증하고, ZIP이나 DLL 파일을 창에 끌어다 설치할 수 있어요.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="migration" id="migration" aria-labelledby="migration-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-head__title" id="migration-heading">기존 폴더에서 바꾸는 것과 지키는 것</h2>
+          <p class="lead section-head__lead">기존 UMM, MelonLoader, UMMBridge, BepInEx 환경을 미리보기와 동의 뒤에 안전하게 옮겨요.</p>
+        </div>
+
+        <div class="diff-panel">
+          <div class="diff-panel__bar">
+            <span class="diff-panel__path">A Dance of Fire and Ice / NeoUMM migration preview</span>
+            <span class="diff-panel__note">바뀐 내용은 모두 NeoUMM/journal/에 남아 되돌릴 수 있어요</span>
+          </div>
+          <table class="diff-table">
+            <thead>
+              <tr>
+                <th scope="col">항목</th>
+                <th scope="col">기존 환경</th>
+                <th scope="col">NeoUMM 전환 후</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="diff-table__topic">로더 런타임</td>
+                <td class="diff-table__before" data-label="기존 환경"><span class="diff-mark diff-mark--bad" aria-hidden="true">-</span><span class="diff-code">MelonLoader/</span>, <span class="diff-code">Plugins/UMMBridge.dll</span> 중복 설치</td>
+                <td class="diff-table__after" data-label="NeoUMM 전환 후"><span class="diff-mark diff-mark--ok" aria-hidden="true">+</span><span class="diff-code">NeoUMM 26.0.2</span> 단일 런타임으로 UMM과 MelonLoader 모드를 직접 실행해요</td>
+              </tr>
+              <tr>
+                <td class="diff-table__topic">모드 폴더 구조</td>
+                <td class="diff-table__before" data-label="기존 환경"><span class="diff-mark diff-mark--bad" aria-hidden="true">-</span><span class="diff-code">UMMMods/Quartz</span>, <span class="diff-code">Mods/Overlayer.dll</span> 분산 배치</td>
+                <td class="diff-table__after" data-label="NeoUMM 전환 후"><span class="diff-mark diff-mark--ok" aria-hidden="true">+</span><span class="diff-code">Mods/Quartz/</span>, <span class="diff-code">Mods/Overlayer/Overlayer.dll</span>처럼 모드별 폴더로 정리해요</td>
+              </tr>
+              <tr>
+                <td class="diff-table__topic">모드 설정과 데이터</td>
+                <td class="diff-table__keep" data-label="기존 환경"><span class="diff-mark diff-mark--same" aria-hidden="true">=</span><span class="diff-code">UserData/</span>, <span class="diff-code">Mods/StutterFix/Settings.xml</span></td>
+                <td class="diff-table__keep" data-label="NeoUMM 전환 후"><span class="diff-mark diff-mark--same" aria-hidden="true">=</span>쓰던 설정과 저장 데이터를 건드리지 않고 그대로 둬요</td>
+              </tr>
+              <tr>
+                <td class="diff-table__topic">중단 복구와 실행 중 대기</td>
+                <td class="diff-table__before" data-label="기존 환경"><span class="diff-mark diff-mark--bad" aria-hidden="true">-</span>작업 중 중단되거나 게임 실행 중 파일을 바꾸면 폴더가 꼬여요</td>
+                <td class="diff-table__after" data-label="NeoUMM 전환 후"><span class="diff-mark diff-mark--ok" aria-hidden="true">+</span>중단 시 자동 롤백하고, 실행 중 변경은 <span class="diff-code">pending.json</span>에 대기했다 종료 후 반영해요</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="platforms" id="platforms" aria-labelledby="platforms-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-head__title" id="platforms-heading">Windows부터 Apple Silicon까지 지원해요</h2>
+          <p class="lead section-head__lead">얼불춤, 리듬 닥터, 댄싱 라인을 공식 지원하고, 모든 Mono Unity 게임 폴더도 직접 열 수 있어요.</p>
+        </div>
+
+        <table class="platform-table">
+          <thead>
+            <tr>
+              <th scope="col">플랫폼</th>
+              <th scope="col">인스톨러 바이너리</th>
+              <th scope="col">실행 방식 및 참고</th>
+              <th scope="col">릴리즈</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="platform-table__os">Windows x64</td>
+              <td class="platform-table__bin" data-label="인스톨러 바이너리">neoumm-installer-windows-x64.exe</td>
+              <td class="platform-table__notes" data-label="실행 방식 및 참고">따로 설정할 것 없이 바로 실행해요. 32비트 게임은 UnityDoorstop x86 winhttp.dll을 써요.</td>
+              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">받기</a></td>
+            </tr>
+            <tr>
+              <td class="platform-table__os">Linux x64</td>
+              <td class="platform-table__bin" data-label="인스톨러 바이너리">neoumm-installer-linux-x64</td>
+              <td class="platform-table__notes" data-label="실행 방식 및 참고">Steam 게임 속성 실행 옵션에 <span class="mono">./run.sh %command%</span>를 넣으면 돼요.</td>
+              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">받기</a></td>
+            </tr>
+            <tr>
+              <td class="platform-table__os">macOS Apple Silicon</td>
+              <td class="platform-table__bin" data-label="인스톨러 바이너리">neoumm-installer-macos-arm64</td>
+              <td class="platform-table__notes" data-label="실행 방식 및 참고">arm64 네이티브로 실행해요. Harmony의 InternalCall 패치만 arm64에서 빠져요.</td>
+              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">받기</a></td>
+            </tr>
+            <tr>
+              <td class="platform-table__os">macOS Intel</td>
+              <td class="platform-table__bin" data-label="인스톨러 바이너리">neoumm-installer-macos-x64</td>
+              <td class="platform-table__notes" data-label="실행 방식 및 참고">Steam 게임 속성 실행 옵션에 <span class="mono">./run.sh %command%</span>를 넣으면 돼요.</td>
+              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">받기</a></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <dl class="facts-strip">
+          <div class="facts-strip__item">
+            <dt>공식 지원 게임</dt>
+            <dd>A Dance of Fire and Ice, Rhythm Doctor, Dancing Line을 Steam 라이브러리에서 자동으로 찾아요.</dd>
+          </div>
+          <div class="facts-strip__item">
+            <dt>CLI 도구 함께 제공</dt>
+            <dd>터미널이나 자동화 작업에 쓸 수 있는 <span class="mono">neoumm</span> 바이너리(detect, migrate, install, profile, revert)를 같이 배포해요.</dd>
+          </div>
+          <div class="facts-strip__item">
+            <dt>언어와 자체 업데이트</dt>
+            <dd>한국어, English, 简体中文을 지원하고, 시작할 때 GitHub Releases에서 SHA-256 검증 뒤 안전하게 업데이트해요.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="download-band" id="download" aria-labelledby="download-heading">
+      <div class="container">
+        <div class="download-band__top">
+          <div class="download-band__copy">
+            <h2 class="section-head__title" id="download-heading">얼불춤 폴더에서 바로 옮겨 보세요</h2>
+            <p class="lead download-band__lead">GitHub Releases에서 인스톨러를 받아 실행하고 게임을 고르면 쓰던 모드를 그대로 이어서 쓸 수 있어요.</p>
+            <div class="download-band__cta">
+              <a class="btn btn--primary" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" x2="12" y1="15" y2="3"/>
+                </svg>
+                GitHub Releases에서 받기
+              </a>
+              <a class="btn" href="https://github.com/modlist-org/NeoUMM" rel="noopener">소스 코드 보기</a>
+            </div>
+          </div>
+
+          <ol class="quickstart" aria-label="설치 및 전환 순서">
+            <li class="quickstart__item">
+              <div>
+                <span class="quickstart__title">게임 폴더 선택</span>
+                <span class="quickstart__desc">Steam 라이브러리에서 얼불춤을 자동으로 찾아요. 다른 Unity 게임은 경로를 직접 열면 돼요.</span>
+              </div>
+            </li>
+            <li class="quickstart__item">
+              <div>
+                <span class="quickstart__title">바뀔 내역 확인 후 동의</span>
+                <span class="quickstart__desc">기존 로더 정리 내역과 보존할 설정을 확인하고 한 번에 NeoUMM으로 옮겨요.</span>
+              </div>
+            </li>
+            <li class="quickstart__item">
+              <div>
+                <span class="quickstart__title">실행 후 Ctrl + F10으로 관리</span>
+                <span class="quickstart__desc">인스톨러에서 바로 실행하거나 바닐라로 실행할 수 있고, 게임 안에서도 모드를 관리해요.</span>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <figure class="download-band__figure">
+          <div class="download-band__slot" data-slot="wizard" data-kind="product" data-alt="NeoUMM 인스톨러 게임 고르기 화면">
+            <img src="./assets/screen-wizard.webp" width="1920" height="1200" alt="A Dance of Fire and Ice 공식 지원 게임과 다른 Steam Unity 게임을 자동으로 찾아 보여 주는 NeoUMM 인스톨러 시작 화면" loading="lazy">
+          </div>
+          <figcaption class="download-band__caption">
+            <span>인스톨러를 열면 Steam 라이브러리의 공식 지원 게임과 다른 Mono Unity 게임을 바로 찾아 보여 줘요.</span>
+            <span class="hero__caption-meta">게임 고르기 화면</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+  </main>
+
+  <footer class="mast-footer">
+    <div class="container">
+      <div class="mast-footer__top">
+        <a class="brand brand--mast" href="#top" aria-label="NeoUMM 맨 위로">
+          <span class="brand__neo">Neo</span><span class="brand__umm">UMM</span>
+        </a>
+        <ul class="mast-footer__nav">
+          <li><a href="https://github.com/modlist-org/NeoUMM" rel="noopener">GitHub 저장소</a></li>
+          <li><a href="https://github.com/modlist-org/NeoUMM/releases" rel="noopener">릴리즈 목록</a></li>
+          <li><a href="https://github.com/modlist-org/NeoUMM/blob/master/installer/README.md" rel="noopener">인스톨러 및 CLI 문서</a></li>
+          <li><a href="https://github.com/modlist-org/NeoUMM/blob/master/LICENSE" rel="noopener">AGPL-3.0 라이선스</a></li>
+        </ul>
+      </div>
+      <p class="mast-footer__colophon">NeoUMM은 모드 및 플러그인 링크 예외가 포함된 GNU AGPL-3.0 라이선스로 배포돼요. Unity Mod Manager(MIT)를 바탕으로 만들었고, Pretendard(OFL 1.1)와 Lucide(ISC) 아이콘을 사용해요.</p>
+    </div>
+  </footer>
+
+  <script>document.documentElement.classList.add('js');
+  window.hallmarkSlots = (m) => { for (const [k, v] of Object.entries(m)) { const s = document.querySelector(`[data-slot="${k}"]`); if (!s) continue; const im = new Image(); im.src = typeof v === 'string' ? v : v.src; im.alt = (typeof v === 'object' && v.alt) || s.dataset.alt || ''; s.querySelectorAll(':scope > img').forEach((o) => o.remove()); s.prepend(im); } };
+  document.querySelectorAll('[data-slot] img').forEach((i) => { if (i.complete && !i.naturalWidth) i.remove(); else i.addEventListener('error', () => i.remove(), { once: true }); });</script>
+  <script src="./main.js" defer></script>
+</body>
+</html>
