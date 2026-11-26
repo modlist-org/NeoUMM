@@ -233,6 +233,19 @@ html[lang="ko"] {
   font-variant-numeric: tabular-nums slashed-zero;
 }
 
+.inline-link {
+  color: var(--color-ink-2);
+  text-decoration: underline;
+  text-decoration-color: var(--color-control-edge);
+  text-underline-offset: 0.18em;
+  transition: color var(--dur-short) var(--ease-out), text-decoration-color var(--dur-short) var(--ease-out);
+}
+
+.inline-link:hover {
+  color: var(--color-accent);
+  text-decoration-color: var(--color-accent);
+}
+
 /* Banner hero */
 .hero {
   padding-top: var(--space-xl);
