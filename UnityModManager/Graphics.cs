@@ -38,7 +38,13 @@ namespace UnityModManagerNet
                 if (UnityModManager.unityVersion.Major >= 2017)
                 {
                     var assembly = Assembly.Load("UnityEngine.ImageConversionModule");
-                    var LoadImage = assembly.GetType("UnityEngine.ImageConversion").GetMethod("LoadImage", new Type[] { typeof(Texture2D), typeof(byte[]) });
+                    var imageConversion = assembly.GetType("UnityEngine.ImageConversion");
+#if IL2CPP
+                    var il2cppMethod = imageConversion?.GetMethod("LoadImage", new Type[] { typeof(Texture2D), typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>) });
+                    if (il2cppMethod != null)
+                        return (bool)il2cppMethod.Invoke(null, new object[] { tex, (Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>)data });
+#endif
+                    var LoadImage = imageConversion.GetMethod("LoadImage", new Type[] { typeof(Texture2D), typeof(byte[]) });
                     return (bool)LoadImage.Invoke(null, new object[] { tex, data });
                 }
                 else
@@ -55,6 +61,23 @@ namespace UnityModManagerNet
             }
         }
 
+#if IL2CPP
+        internal static Texture2D CreateTexture2D(int width, int height, TextureFormat format, bool mipChain, bool linear = false)
+        {
+            var t = typeof(Texture2D);
+            var ctor = t.GetConstructor(new[] { typeof(int), typeof(int), typeof(TextureFormat), typeof(bool), typeof(bool) });
+            if (ctor != null)
+                return (Texture2D)ctor.Invoke(new object[] { width, height, format, mipChain, linear });
+            ctor = t.GetConstructor(new[] { typeof(int), typeof(int), typeof(TextureFormat), typeof(bool) });
+            if (ctor != null)
+                return (Texture2D)ctor.Invoke(new object[] { width, height, format, mipChain });
+            ctor = t.GetConstructor(new[] { typeof(int), typeof(int) });
+            if (ctor != null)
+                return (Texture2D)ctor.Invoke(new object[] { width, height });
+            throw new MissingMethodException("UnityEngine.Texture2D constructor not found in interop assembly.");
+        }
+#endif
+
         /// <summary>
         /// [0.27.8] png|jpg
         /// </summary>
@@ -64,7 +87,11 @@ namespace UnityModManagerNet
             {
                 if (filepath.EndsWith(".png") || filepath.EndsWith(".jpg"))
                 {
+#if IL2CPP
+                    var tex = CreateTexture2D(2, 2, TextureFormat.ARGB32, true, true);
+#else
                     var tex = new Texture2D(2, 2, TextureFormat.ARGB32, true, true);
+#endif
                     tex.name = Path.GetFileNameWithoutExtension(filepath);
                     if (LoadImage(tex, System.IO.File.ReadAllBytes(filepath)))
                         return tex;
@@ -118,7 +145,11 @@ namespace UnityModManagerNet
 
         private static void ThreadedScale(Texture2D tex, int newWidth, int newHeight, bool useBilinear)
         {
+#if IL2CPP
+            texColors = tex.GetPixels().ToArray();
+#else
             texColors = tex.GetPixels();
+#endif
             newColors = new Color[newWidth * newHeight];
             if (useBilinear)
             {

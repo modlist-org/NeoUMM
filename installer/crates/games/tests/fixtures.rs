@@ -103,7 +103,9 @@ fn bepinex(r: &Path) {
     put(r, "doorstop_config.ini", "targetAssembly=BepInEx\\core\\BepInEx.Preloader.dll\n");
     put(r, ".doorstop_version", "3.4");
     put(r, "BepInEx/core/BepInEx.Preloader.dll", "preloader");
-    put(r, "BepInEx/plugins/Delta/Delta.dll", "delta");
+    put(r, "BepInEx/plugins/Delta/Delta.dll", "delta\0BepInPlugin\0");
+    put(r, "BepInEx/plugins/Loose.dll", "loose\0BepInPlugin\0");
+    put(r, "BepInEx/plugins/Loose.pdb", "pdb");
     put(r, "BepInEx/config/delta.cfg", "a=1");
 }
 
@@ -145,8 +147,9 @@ fn check_migrated(g: &GameInstall) {
     // NeoUMM loads MelonLoader mods only from their own folder.
     let loose: Vec<String> = fsx::files_under(&g.root.join("Mods")).into_iter().filter(|f| !f.contains('/') && f.to_lowercase().contains(".dll")).collect();
     assert!(loose.is_empty(), "{loose:?}");
+    assert!(!g.root.join("BepInEx/plugins").exists());
     for m in &s.mods {
-        assert!(["Mods/", "Plugins/", "BepInEx/plugins/"].iter().any(|p| m.key.starts_with(p)), "{}", m.key);
+        assert!(m.key.starts_with("Mods/"), "{}", m.key);
     }
     // Every group of duplicates has at most one mod on.
     for group in &s.duplicates {
@@ -277,13 +280,16 @@ fn duplicate_installs_keep_one() {
 }
 
 #[test]
-fn bepinex_plugins_stay() {
+fn bepinex_plugins_move_to_mods() {
     roundtrip(bepinex);
     let t = tempfile::tempdir().unwrap();
     bepinex(t.path());
     migrate(t.path());
     assert!(!t.path().join("BepInEx/core").exists());
-    assert!(t.path().join("BepInEx/plugins/Delta/Delta.dll").is_file() && t.path().join("BepInEx/config/delta.cfg").is_file());
+    assert!(!t.path().join("BepInEx/plugins").exists());
+    assert!(t.path().join("Mods/Delta/Delta.dll").is_file());
+    assert!(t.path().join("Mods/Loose/Loose.dll").is_file() && t.path().join("Mods/Loose/Loose.pdb").is_file());
+    assert!(t.path().join("BepInEx/config/delta.cfg").is_file());
 }
 
 #[test]
@@ -425,4 +431,170 @@ fn profiles_hold_different_mods_and_settings() {
 fn an_old_profile_still_reads() {
     let st: neoumm_core::state::State = serde_json::from_str(r#"{"schema":1,"profiles":{"a":["Mods/X"]}}"#).unwrap();
     assert_eq!((st.profiles["a"].snapshot.clone(), st.profiles["a"].off.clone()), (None, vec!["Mods/X".to_string()]));
+}
+
+/// Initializes a process-wide offline `.NET 6.0` fake cache for IL2CPP migration tests so tests never touch the network.
+fn init_fake_dotnet_cache() {
+    use neoumm_core::dotnet::{self, Rid};
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<tempfile::TempDir> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        for rid in [Rid::WinX64, Rid::LinuxX64, Rid::OsxX64, Rid::OsxArm64] {
+            let spec = rid.release();
+            let entry = dotnet::cache_entry_dir(dir.path(), &spec);
+            fs::create_dir_all(&entry).unwrap();
+            fs::write(entry.join(rid.coreclr_filename()), format!("fake {}", rid.coreclr_filename())).unwrap();
+            fs::write(entry.join("System.Private.CoreLib.dll"), "fake corelib").unwrap();
+            fs::write(entry.join(".ready"), format!("{}\n", dotnet::stamp(&spec))).unwrap();
+        }
+        // SAFETY: initialized once before any IL2CPP test reads NEOUMM_DOTNET_CACHE.
+        unsafe { std::env::set_var("NEOUMM_DOTNET_CACHE", dir.path()) };
+        dir
+    });
+}
+
+fn windows_il2cpp_game(r: &Path) {
+    put(r, "Il2CppGame.exe", "pe64");
+    put(r, "GameAssembly.dll", "pe64");
+    put(r, "Il2CppGame_Data/globalgamemanagers", "\0\x0b2022.3.10f1\0\x051.2.3\0");
+    put(r, "Il2CppGame_Data/il2cpp_data/Metadata/global-metadata.dat", "meta");
+}
+
+fn linux_il2cpp_game(r: &Path) {
+    put(r, "Il2CppGame", "elf64");
+    put(r, "GameAssembly.so", "elf64");
+    put(r, "Il2CppGame_Data/globalgamemanagers", "\0\x0b2022.3.10f1\0\x051.2.3\0");
+    put(r, "Il2CppGame_Data/il2cpp_data/Metadata/global-metadata.dat", "meta");
+}
+
+fn bepinex6_il2cpp(r: &Path) {
+    windows_il2cpp_game(r);
+    put(r, "winhttp.dll", "bepinex6 proxy");
+    put(r, "doorstop_config.ini", "[General]\nenabled=true\ntarget_assembly=BepInEx\\core\\BepInEx.Unity.IL2CPP.dll\n");
+    put(r, ".doorstop_version", "4.0");
+    put(r, "BepInEx/core/BepInEx.Unity.IL2CPP.dll", "bep6");
+    put(r, "BepInEx/interop/Assembly-CSharp.dll", "bep6 interop");
+    put(r, "BepInEx/unity-libs/UnityEngine.CoreModule.dll", "unstripped");
+    put(r, "BepInEx/plugins/MyPlugin/MyPlugin.dll", "plugin\0BepInPlugin\0");
+    put(r, "BepInEx/config/myplugin.cfg", "enabled = true");
+    put(r, "dotnet/coreclr.dll", "bepinex dotnet");
+}
+
+fn melonloader_il2cpp(r: &Path) {
+    linux_il2cpp_game(r);
+    put(r, "MelonLoader/net6/MelonLoader.dll", "ml6");
+    put(r, "MelonLoader/Il2CppAssemblies/Assembly-CSharp.dll", "ml interop");
+    put(r, "MelonLoader/MelonLoader.version", "0.7.0");
+    put(r, "MelonLoader.Bootstrap.so", "ml bootstrap");
+    put(r, "libdobby.so", "dobby");
+    put(r, "dotnet/libcoreclr.so", "ml dotnet");
+    put(r, "Mods/Il2Mod.dll", "mod\0HelperLib\0");
+    put(r, "UserLibs/HelperLib.dll", "helper");
+    put(r, "UserData/MelonPreferences.cfg", "[Il2Mod]\nfoo = bar\n");
+}
+
+#[test]
+fn bepinex6_il2cpp_migrates_and_reverts_including_interop_cleanup() {
+    init_fake_dotnet_cache();
+    roundtrip(bepinex6_il2cpp);
+
+    let t = tempfile::tempdir().unwrap();
+    bepinex6_il2cpp(t.path());
+    let before = snapshot(t.path());
+    let (g, id) = migrate(t.path());
+    assert_eq!(g.runtime, neoumm_core::game::Runtime::Il2cpp);
+    assert!(!t.path().join("BepInEx/core").exists());
+    assert!(!t.path().join("BepInEx/interop").exists());
+    assert!(!t.path().join("BepInEx/unity-libs").exists());
+    assert!(!t.path().join("dotnet").exists());
+    assert!(!t.path().join("BepInEx/plugins").exists());
+    assert!(t.path().join("Mods/MyPlugin/MyPlugin.dll").is_file());
+    assert!(t.path().join("BepInEx/config/myplugin.cfg").is_file());
+    assert!(t.path().join("NeoUMM/dotnet/coreclr.dll").is_file());
+    assert!(t.path().join("NeoUMM/dotnet/System.Private.CoreLib.dll").is_file());
+    let ini = fs::read_to_string(t.path().join("doorstop_config.ini")).unwrap();
+    assert!(ini.contains("target_assembly = UnityModManager\\il2cpp\\NeoUMM.Il2Cpp.Bootstrap.dll"));
+    assert!(ini.contains("coreclr_path = NeoUMM\\dotnet\\coreclr.dll"));
+    assert!(ini.contains("corlib_dir = NeoUMM\\dotnet"));
+
+    // Simulate runtime interop cache and bootstrap log created by NeoUMM.Il2Cpp.Bootstrap on launch.
+    assert!(UNITY.log_paths(&g).contains(&t.path().join("UnityModManager/Bootstrap.log")));
+    put(t.path(), "NeoUMM/interop/Assembly-CSharp.dll", "generated interop");
+    put(t.path(), "UnityModManager/Bootstrap.log", "bootstrap log");
+    let reverted = journal::revert(t.path(), &id).unwrap();
+    assert!(reverted.iter().all(|r| r.conflicts.is_empty()), "{:?}", reverted[0].conflicts);
+    assert!(!t.path().join("NeoUMM/interop").exists(), "interop cache must be cleaned on uninstall/revert");
+    assert!(!t.path().join("UnityModManager/Bootstrap.log").exists(), "bootstrap log must be cleaned on uninstall/revert");
+    assert!(!t.path().join("NeoUMM/dotnet").exists(), "dotnet dir must be cleaned on uninstall/revert");
+    assert_eq!(snapshot(t.path()), before);
+}
+
+#[test]
+fn melonloader_il2cpp_migrates_and_reverts() {
+    init_fake_dotnet_cache();
+    roundtrip(melonloader_il2cpp);
+
+    let t = tempfile::tempdir().unwrap();
+    melonloader_il2cpp(t.path());
+    let (g, id) = migrate(t.path());
+    assert_eq!(g.runtime, neoumm_core::game::Runtime::Il2cpp);
+    for gone in ["MelonLoader", "MelonLoader.Bootstrap.so", "libdobby.so", "dotnet", "UserLibs"] {
+        assert!(!t.path().join(gone).exists(), "{gone} should be removed");
+    }
+    assert!(t.path().join("Mods/Il2Mod/Il2Mod.dll").is_file());
+    assert!(t.path().join("Mods/Il2Mod/HelperLib.dll").is_file());
+    assert!(t.path().join("UserData/MelonPreferences.cfg").is_file());
+    assert!(t.path().join("NeoUMM/dotnet/libcoreclr.so").is_file());
+    let run_sh = fs::read_to_string(t.path().join("run.sh")).unwrap();
+    assert!(run_sh.contains("target_assembly=\"UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll\""));
+    assert!(run_sh.contains("coreclr_path=\"NeoUMM/dotnet/libcoreclr\""));
+    assert!(run_sh.contains("corlib_dir=\"NeoUMM/dotnet\""));
+
+    put(t.path(), "NeoUMM/interop/Assembly-CSharp.dll", "generated interop");
+    journal::revert(t.path(), &id).unwrap();
+    assert!(!t.path().join("NeoUMM/interop").exists());
+    assert!(!t.path().join("NeoUMM/dotnet").exists());
+}
+
+#[test]
+fn x86_il2cpp_game_is_blocked() {
+    let t = tempfile::tempdir().unwrap();
+    windows_il2cpp_game(t.path());
+    // Overwrite GameAssembly.dll with a real 32-bit x86 PE header (IMAGE_FILE_MACHINE_I386 = 0x014c).
+    let mut pe32 = vec![0u8; 0x80];
+    pe32[0..2].copy_from_slice(b"MZ");
+    pe32[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+    pe32[0x40..0x44].copy_from_slice(b"PE\0\0");
+    pe32[0x44..0x46].copy_from_slice(&0x014cu16.to_le_bytes());
+    fs::write(t.path().join("GameAssembly.dll"), pe32).unwrap();
+
+    let g = open(t.path());
+    assert_eq!(g.runtime, neoumm_core::game::Runtime::Il2cpp);
+    let plan = UNITY.migrate(&g, &UNITY.scan_existing(&g));
+    assert!(plan.blocked.as_deref().is_some_and(|b| b.contains("32-bit")), "{:?}", plan.blocked);
+    // `update_runtime` also rejects 32-bit IL2CPP and leaves the folder untouched.
+    assert!(neoumm_core::game::update_runtime(&g, &UNITY.bootstrap(&g)).is_err());
+    assert!(!t.path().join("doorstop_config.ini").exists());
+    assert!(!UNITY.scan_existing(&g).neoumm_current);
+}
+
+#[test]
+fn il2cpp_update_runtime_installs_and_reverts() {
+    init_fake_dotnet_cache();
+    let t = tempfile::tempdir().unwrap();
+    linux_il2cpp_game(t.path());
+    let before = snapshot(t.path());
+    let g = open(t.path());
+    let boot = UNITY.bootstrap(&g);
+    let id = match neoumm_core::game::update_runtime(&g, &boot).unwrap() {
+        neoumm_core::ops::Outcome::Done(id) => id,
+        o => panic!("expected Done, got {o:?}"),
+    };
+    assert!(UNITY.scan_existing(&g).neoumm_current);
+    assert!(t.path().join("UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll").is_file());
+    assert!(t.path().join("NeoUMM/dotnet/libcoreclr.so").is_file());
+    journal::revert(t.path(), &id).unwrap();
+    assert!(!t.path().join("NeoUMM/dotnet").exists());
+    assert_eq!(snapshot(t.path()), before);
 }

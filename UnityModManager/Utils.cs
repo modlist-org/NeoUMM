@@ -216,7 +216,9 @@ namespace UnityModManagerNet
                 {
                     if ((mask & CopyFieldMask.OnlyCopyAttr) == 0 && ((mask & CopyFieldMask.SkipNotSerialized) == 0 || !f.IsNotSerialized)
                         && ((mask & CopyFieldMask.Public) > 0 && f.IsPublic
+#if !IL2CPP
                         || (mask & CopyFieldMask.Serialized) > 0 && f.GetCustomAttributes(typeof(SerializeField), false).Length > 0
+#endif
                         || (mask & CopyFieldMask.Public) == 0 && (mask & CopyFieldMask.Serialized) == 0))
                     {
                     }

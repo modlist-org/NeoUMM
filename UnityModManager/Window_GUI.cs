@@ -55,6 +55,7 @@ namespace UnityModManagerNet
                 internal int unique;
                 internal Action<Window_GUI> onGui;
                 internal Action onClose;
+                private GUI.WindowFunction mWindowDelegate;
 
                 public Window_GUI(Action<Window_GUI> onGui, Action onClose, string title, int unique, WindowParams @params = null)
                 {
@@ -69,9 +70,10 @@ namespace UnityModManagerNet
 
                 public void Render()
                 {
+                    mWindowDelegate ??= WrapWindow(WindowFunction);
                     if (Recalculating)
                     {
-                        mWindowRect = GUILayout.Window(mId, mWindowRect, WindowFunction, "", window);
+                        mWindowRect = GUILayout.Window(mId, mWindowRect, mWindowDelegate, "", window);
                         if (mWindowRect.width > 0)
                         {
                             // Measured without the scroll view, so leave room for its vertical scrollbar.
@@ -92,7 +94,7 @@ namespace UnityModManagerNet
                             Close();
                             return;
                         }
-                        mWindowRect = GUILayout.Window(mId, mWindowRect, WindowFunction, "", window, GUILayout.Width(mWidth), GUILayout.Height(mHeight + 10));
+                        mWindowRect = GUILayout.Window(mId, mWindowRect, mWindowDelegate, "", window, GUILayout.Width(mWidth), GUILayout.Height(mHeight + 10));
                         GUI.BringWindowToFront(mId);
                     }
                 }

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!-- BepInEx 6 Core API for NeoUMM IL2CPP: engine-agnostic plugin metadata, paths, logging, configuration, and threading helpers. -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>BepInEx.Core</AssemblyName>
+    <RootNamespace>BepInEx</RootNamespace>
+    <Version>6.0.0.0</Version>
+    <AssemblyVersion>6.0.0.0</AssemblyVersion>
+    <FileVersion>6.0.0.0</FileVersion>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <DefineConstants>$(DefineConstants);BEPINEX_CORE</DefineConstants>
+    <RestoreAdditionalProjectSources>https://api.nuget.org/v3/index.json;https://nuget.samboy.dev/v3/index.json;https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\BepInEx\Logging.cs" Link="Logging.cs" />
+    <Compile Include="..\..\BepInEx\Configuration.cs" Link="Configuration.cs" />
+    <Compile Include="..\..\BepInEx\Plugin.cs" Link="Plugin.cs" />
+  </ItemGroup>
+
+</Project>

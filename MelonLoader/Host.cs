@@ -7,6 +7,12 @@ using System.Runtime.CompilerServices;
 using MelonLoader.Utils;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+#if IL2CPP
+using System.Runtime.Loader;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.Injection;
+using UnityEngine.Events;
+#endif
 
 [assembly: InternalsVisibleTo("UnityModManager")]
 
@@ -203,7 +209,12 @@ namespace MelonLoader
             searchDirectories.AddRange(mods);
             // Where an installed MelonLoader keeps the libraries mods use (Mono.Cecil, Newtonsoft.Json, Tomlet, MonoMod).
             searchDirectories.Add(MelonEnvironment.OurRuntimeDirectory);
+#if IL2CPP
+            searchDirectories.Add(MelonEnvironment.Il2CppAssembliesDirectory);
+            AssemblyLoadContext.Default.Resolving += ResolveContext;
+#else
             AppDomain.CurrentDomain.AssemblyResolve += Resolve;
+#endif
 
             MelonPreferences.Load();
             MelonBase.RegisterSorted(LoadMelons<MelonPlugin>(mods));
@@ -219,8 +230,13 @@ namespace MelonLoader
             MelonBase.RegisterSorted(LoadMelons<MelonMod>(modFolders));
             MelonEvents.OnPreSupportModule.Invoke();
             HostComponent.Create();
+#if IL2CPP
+            SceneManager.sceneLoaded += DelegateSupport.ConvertDelegate<UnityAction<Scene, LoadSceneMode>>(new Action<Scene, LoadSceneMode>((scene, mode) => HostComponent.SceneLoaded(scene)));
+            SceneManager.sceneUnloaded += DelegateSupport.ConvertDelegate<UnityAction<Scene>>(new Action<Scene>(scene => MelonEvents.OnSceneWasUnloaded.Invoke(scene.buildIndex, scene.name)));
+#else
             SceneManager.sceneLoaded += (scene, mode) => HostComponent.SceneLoaded(scene);
             SceneManager.sceneUnloaded += scene => MelonEvents.OnSceneWasUnloaded.Invoke(scene.buildIndex, scene.name);
+#endif
             MelonEvents.MelonHarmonyInit.Invoke();
             MelonEvents.OnApplicationStart.Invoke();
             // MelonLoader starts before the first scene; here it may have loaded already. Told after OnApplicationStart,
@@ -290,6 +306,31 @@ namespace MelonLoader
             return melons;
         }
 
+#if IL2CPP
+        static Assembly ResolveContext(AssemblyLoadContext alc, AssemblyName assemblyName)
+        {
+            var name = assemblyName.Name;
+            if (name == "MelonLoader")
+                return typeof(Host).Assembly;
+            if (name == "0Harmony")
+                return typeof(HarmonyLib.Harmony).Assembly;
+            foreach (var dir in searchDirectories)
+            {
+                var path = Path.Combine(dir, name + ".dll");
+                if (!File.Exists(path))
+                    continue;
+                try
+                {
+                    return alc.LoadFromAssemblyPath(Path.GetFullPath(path));
+                }
+                catch (Exception ex)
+                {
+                    MelonLogger.Error($"Failed to load '{path}': {ex.Message}");
+                }
+            }
+            return null;
+        }
+#else
         static Assembly Resolve(object sender, ResolveEventArgs args)
         {
             var name = new AssemblyName(args.Name).Name;
@@ -311,6 +352,7 @@ namespace MelonLoader
             }
             return null;
         }
+#endif
     }
 
     internal sealed class HostComponent : MonoBehaviour
@@ -323,16 +365,32 @@ namespace MelonLoader
         }
 
         static readonly List<SceneInit> scenesToInit = new List<SceneInit>();
+#if IL2CPP
+        static bool quitting;
+
+        public HostComponent(IntPtr ptr) : base(ptr) { }
+#else
         bool quitting;
+#endif
 
         internal static void Create()
         {
             if (Host.component != null)
                 return;
+#if IL2CPP
+            if (!ClassInjector.IsTypeRegisteredInIl2Cpp<HostComponent>())
+                ClassInjector.RegisterTypeInIl2Cpp<HostComponent>();
+            var obj = new GameObject();
+            obj.name = "MelonLoader";
+            DontDestroyOnLoad(obj);
+            obj.hideFlags = HideFlags.DontSave;
+            Host.component = obj.AddComponent(Il2CppType.Of<HostComponent>()).Cast<HostComponent>();
+#else
             var obj = new GameObject("MelonLoader");
             DontDestroyOnLoad(obj);
             obj.hideFlags = HideFlags.DontSave;
             Host.component = obj.AddComponent<HostComponent>();
+#endif
         }
 
         // OnSceneWasInitialized follows one Update after the load, as in MelonLoader.
@@ -344,9 +402,11 @@ namespace MelonLoader
 
         void Awake()
         {
+#if !IL2CPP
             foreach (var routine in MelonCoroutines.queue)
                 StartCoroutine(routine);
             MelonCoroutines.queue.Clear();
+#endif
         }
 
         void Start() => MelonEvents.OnApplicationLateStart.Invoke();
@@ -368,11 +428,26 @@ namespace MelonLoader
                 }
             }
             MelonEvents.OnUpdate.Invoke();
+#if IL2CPP
+            MelonCoroutines.ProcessUpdate();
+#endif
         }
 
-        void FixedUpdate() => MelonEvents.OnFixedUpdate.Invoke();
+        void FixedUpdate()
+        {
+            MelonEvents.OnFixedUpdate.Invoke();
+#if IL2CPP
+            MelonCoroutines.ProcessFixedUpdate();
+#endif
+        }
 
-        void LateUpdate() => MelonEvents.OnLateUpdate.Invoke();
+        void LateUpdate()
+        {
+            MelonEvents.OnLateUpdate.Invoke();
+#if IL2CPP
+            MelonCoroutines.ProcessEndOfFrame();
+#endif
+        }
 
         void OnGUI() => MelonEvents.OnGUI.Invoke();
 

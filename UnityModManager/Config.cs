@@ -41,7 +41,7 @@ namespace UnityModManagerNet
 
             public List<Mod> ModParams = new List<Mod>();
 
-            static readonly string filepath = Path.Combine(Path.GetDirectoryName(typeof(Param).Assembly.Location), "Params.xml");
+            static string filepath => Path.Combine(ManagerDir, "Params.xml");
 
             public void Save()
             {
@@ -68,7 +68,11 @@ namespace UnityModManagerNet
                 catch (Exception e)
                 {
                     Logger.Error($"Can't write file '{filepath}'.");
+#if IL2CPP
+                    Logger.LogException(e);
+#else
                     Debug.LogException(e);
+#endif
                 }
             }
 

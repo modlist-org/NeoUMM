@@ -612,6 +612,9 @@ namespace MelonLoader
             if (melonsLoaded)
                 return;
             melonsLoaded = true;
+#if IL2CPP
+            RegisterTypeInIl2Cpp.RegisterAssembly(Assembly);
+#endif
             MelonEvents.OnApplicationDefiniteQuit.Subscribe(() => UnregisterMelons(null, true));
 
             var info = SafeGetAttribute<MelonInfoAttribute>();

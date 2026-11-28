@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using HarmonyLib;
 using MelonLoader.Utils;
@@ -37,6 +38,253 @@ namespace MelonLoader
 
     public class MelonCoroutines
     {
+#if IL2CPP
+        sealed class CoroEntry
+        {
+            public readonly IEnumerator Root;
+            public readonly Stack<IEnumerator> Stack = new Stack<IEnumerator>();
+            public bool WaitFixedUpdate;
+            public bool WaitEndOfFrame;
+            public Func<bool> WaitCondition;
+            public bool Stopped;
+
+            public CoroEntry(IEnumerator root)
+            {
+                Root = root;
+                Stack.Push(root);
+            }
+        }
+
+        static readonly object sync = new object();
+        static readonly List<CoroEntry> active = new List<CoroEntry>();
+        static readonly List<CoroEntry> pending = new List<CoroEntry>();
+
+        public static object Start(IEnumerator routine)
+        {
+            if (routine == null)
+                return null;
+            var entry = new CoroEntry(routine);
+            lock (sync)
+                pending.Add(entry);
+            return entry;
+        }
+
+        public static void Stop(object coroutineToken)
+        {
+            if (coroutineToken == null)
+                return;
+            lock (sync)
+            {
+                for (var i = pending.Count - 1; i >= 0; i--)
+                    if (ReferenceEquals(pending[i], coroutineToken) || ReferenceEquals(pending[i].Root, coroutineToken))
+                        pending.RemoveAt(i);
+                for (var i = 0; i < active.Count; i++)
+                    if (ReferenceEquals(active[i], coroutineToken) || ReferenceEquals(active[i].Root, coroutineToken))
+                        active[i].Stopped = true;
+            }
+        }
+
+        internal static void ProcessUpdate()
+        {
+            DrainPending();
+            StepAll(fixedUpdate: false, endOfFrame: false);
+        }
+
+        internal static void ProcessFixedUpdate()
+        {
+            DrainPending();
+            StepAll(fixedUpdate: true, endOfFrame: false);
+        }
+
+        internal static void ProcessEndOfFrame() => StepAll(fixedUpdate: false, endOfFrame: true);
+
+        static void DrainPending()
+        {
+            lock (sync)
+            {
+                if (pending.Count == 0)
+                    return;
+                active.AddRange(pending);
+                pending.Clear();
+            }
+        }
+
+        static void StepAll(bool fixedUpdate, bool endOfFrame)
+        {
+            if (active.Count == 0)
+                return;
+            var count = active.Count;
+            for (var i = 0; i < count; i++)
+            {
+                var entry = active[i];
+                if (entry.Stopped)
+                    continue;
+                if (fixedUpdate)
+                {
+                    if (!entry.WaitFixedUpdate)
+                        continue;
+                    entry.WaitFixedUpdate = false;
+                }
+                else if (endOfFrame)
+                {
+                    if (!entry.WaitEndOfFrame)
+                        continue;
+                    entry.WaitEndOfFrame = false;
+                }
+                else
+                {
+                    if (entry.WaitFixedUpdate || entry.WaitEndOfFrame)
+                        continue;
+                    if (entry.WaitCondition != null)
+                    {
+                        bool stillWaiting;
+                        try
+                        {
+                            stillWaiting = entry.WaitCondition();
+                        }
+                        catch (Exception ex)
+                        {
+                            MelonLogger.Error($"Exception in coroutine wait condition: {ex}");
+                            entry.Stopped = true;
+                            continue;
+                        }
+                        if (stillWaiting)
+                            continue;
+                        entry.WaitCondition = null;
+                    }
+                }
+                Advance(entry);
+            }
+            lock (sync)
+            {
+                for (var i = active.Count - 1; i >= 0; i--)
+                    if (active[i].Stopped)
+                        active.RemoveAt(i);
+            }
+        }
+
+        static void Advance(CoroEntry entry)
+        {
+            while (!entry.Stopped && entry.Stack.Count > 0)
+            {
+                var current = entry.Stack.Peek();
+                bool hasNext;
+                try
+                {
+                    hasNext = current.MoveNext();
+                }
+                catch (Exception ex)
+                {
+                    MelonLogger.Error($"Exception in coroutine: {ex}");
+                    entry.Stopped = true;
+                    return;
+                }
+                if (!hasNext)
+                {
+                    entry.Stack.Pop();
+                    continue;
+                }
+                var yielded = current.Current;
+                if (yielded == null)
+                    return;
+                if (yielded is IEnumerator nested)
+                {
+                    entry.Stack.Push(nested);
+                    continue;
+                }
+                if (yielded is CoroEntry child)
+                {
+                    entry.WaitCondition = () => !child.Stopped;
+                    return;
+                }
+                ClassifyYield(entry, yielded);
+                return;
+            }
+            entry.Stopped = true;
+        }
+
+        static void ClassifyYield(CoroEntry entry, object yielded)
+        {
+            // Guard each optional Unity yield type behind a NoInlining helper so stripped games never fail to JIT.
+            var fullName = yielded.GetType().FullName;
+            if (fullName == "UnityEngine.WaitForFixedUpdate")
+            {
+                entry.WaitFixedUpdate = true;
+                return;
+            }
+            if (fullName == "UnityEngine.WaitForEndOfFrame")
+            {
+                entry.WaitEndOfFrame = true;
+                return;
+            }
+            if (fullName == "UnityEngine.WaitForSeconds")
+            {
+                SetWaitForSeconds(entry, yielded);
+                return;
+            }
+            if (fullName == "UnityEngine.WaitForSecondsRealtime")
+            {
+                SetWaitForSecondsRealtime(entry, yielded);
+                return;
+            }
+            if (fullName == "UnityEngine.WaitUntil")
+            {
+                SetWaitUntil(entry, yielded);
+                return;
+            }
+            if (fullName == "UnityEngine.WaitWhile")
+            {
+                SetWaitWhile(entry, yielded);
+                return;
+            }
+            try
+            {
+                TrySetAsyncOperation(entry, yielded);
+            }
+            catch (TypeLoadException)
+            {
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void SetWaitForSeconds(CoroEntry entry, object yielded)
+        {
+            var seconds = ((UnityEngine.WaitForSeconds)yielded).m_Seconds;
+            if (seconds > 0f)
+            {
+                var until = UnityEngine.Time.time + seconds;
+                entry.WaitCondition = () => UnityEngine.Time.time < until;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void SetWaitForSecondsRealtime(CoroEntry entry, object yielded)
+        {
+            var wait = (UnityEngine.WaitForSecondsRealtime)yielded;
+            entry.WaitCondition = () => wait.keepWaiting;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void SetWaitUntil(CoroEntry entry, object yielded)
+        {
+            var wait = (UnityEngine.WaitUntil)yielded;
+            entry.WaitCondition = () => wait.keepWaiting;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void SetWaitWhile(CoroEntry entry, object yielded)
+        {
+            var wait = (UnityEngine.WaitWhile)yielded;
+            entry.WaitCondition = () => wait.keepWaiting;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void TrySetAsyncOperation(CoroEntry entry, object yielded)
+        {
+            if (yielded is UnityEngine.AsyncOperation op)
+                entry.WaitCondition = () => !op.isDone;
+        }
+#else
         // Routines started before the host exists run once it does, as in MelonLoader.
         internal static readonly List<IEnumerator> queue = new List<IEnumerator>();
 
@@ -59,6 +307,7 @@ namespace MelonLoader
             else if (coroutineToken is IEnumerator routine)
                 Host.component.StopCoroutine(routine);
         }
+#endif
     }
 
     public static class MelonHandler
@@ -94,7 +343,11 @@ namespace MelonLoader
         public static MelonPlatformAttribute.CompatiblePlatforms CurrentPlatform { get; } =
             IsWindows ? (IntPtr.Size == 4 ? MelonPlatformAttribute.CompatiblePlatforms.WINDOWS_X86 : MelonPlatformAttribute.CompatiblePlatforms.WINDOWS_X64)
             : IsMac ? MelonPlatformAttribute.CompatiblePlatforms.MAC : MelonPlatformAttribute.CompatiblePlatforms.LINUX;
+#if IL2CPP
+        public static MelonPlatformDomainAttribute.CompatibleDomains CurrentDomain => MelonPlatformDomainAttribute.CompatibleDomains.IL2CPP;
+#else
         public static MelonPlatformDomainAttribute.CompatibleDomains CurrentDomain => MelonPlatformDomainAttribute.CompatibleDomains.MONO;
+#endif
         static MelonGameAttribute currentGame;
         // Lazy: Unity's API answers on the main thread only.
         public static MelonGameAttribute CurrentGameAttribute => currentGame ??= new MelonGameAttribute(GameDeveloper, GameName);
@@ -121,7 +374,11 @@ namespace MelonLoader
         public static T Clamp<T>(T value, T min, T max) where T : IComparable<T> => value.CompareTo(min) < 0 ? min : value.CompareTo(max) > 0 ? max : value;
 
         public static bool IsGame32Bit() => IntPtr.Size == 4;
+#if IL2CPP
+        public static bool IsGameIl2Cpp() => true;
+#else
         public static bool IsGameIl2Cpp() => false;
+#endif
         public static bool IsOldMono() => false;
         public static bool IsUnderWineOrSteamProton() => IsWindows && Environment.GetEnvironmentVariable("WINEPREFIX") != null;
         public static string GetPathAncestor(string path, int parentLevel)
@@ -262,8 +519,13 @@ namespace MelonLoader.Utils
 {
     public static class MelonEnvironment
     {
+#if IL2CPP
+        public static bool IsDotnetRuntime => true;
+        public static bool IsMonoRuntime => false;
+#else
         public static bool IsDotnetRuntime => false;
         public static bool IsMonoRuntime => true;
+#endif
         public static string MelonBaseDirectory => Host.BaseDirectory;
         public static string GameExecutablePath { get; } = Process.GetCurrentProcess().MainModule.FileName;
         public static string MelonLoaderDirectory => Path.Combine(MelonBaseDirectory, "MelonLoader");
@@ -278,13 +540,21 @@ namespace MelonLoader.Utils
         public static string UserLibsDirectory => Host.CallerFolder() ?? Path.Combine(MelonBaseDirectory, "UserLibs");
         public static string UserDataDirectory => Path.Combine(MelonBaseDirectory, "UserData");
         public static string MelonLoaderLogsDirectory => Path.Combine(MelonLoaderDirectory, "Logs");
+#if IL2CPP
+        public static string OurRuntimeDirectory => Path.Combine(MelonLoaderDirectory, "net6");
+#else
         public static string OurRuntimeDirectory => Path.Combine(MelonLoaderDirectory, "net35");
+#endif
         public static string GameExecutableName => Path.GetFileNameWithoutExtension(GameExecutablePath);
         public static string UnityGameDataDirectory => UnityEngine.Application.dataPath;
         public static string UnityGameManagedDirectory => Path.Combine(UnityGameDataDirectory, "Managed");
         public static string Il2CppDataDirectory => Path.Combine(UnityGameDataDirectory, "il2cpp_data");
         public static string UnityPlayerPath => Path.Combine(GameRootDirectory, "UnityPlayer.dll");
         public static string MelonManagedDirectory => Path.Combine(DependenciesDirectory, "Mono");
+#if IL2CPP
+        public static string Il2CppAssembliesDirectory => Path.Combine(MelonBaseDirectory, "NeoUMM", "interop");
+#else
         public static string Il2CppAssembliesDirectory => Path.Combine(MelonLoaderDirectory, "Il2CppAssemblies");
+#endif
     }
 }

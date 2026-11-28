@@ -299,14 +299,31 @@ export DOORSTOP_MONO_DLL_SEARCH_PATH_OVERRIDE="$dll_search_path_override"
 export DOORSTOP_MONO_DEBUG_ENABLED="$debug_enable"
 export DOORSTOP_MONO_DEBUG_ADDRESS="$debug_address"
 export DOORSTOP_MONO_DEBUG_SUSPEND="$debug_suspend"
-export DOORSTOP_CLR_RUNTIME_CORECLR_PATH="$coreclr_path.$lib_extension"
-export DOORSTOP_CLR_CORLIB_DIR="$corlib_dir"
+if [ -n "$coreclr_path" ]; then
+    case "$coreclr_path" in
+        *."$lib_extension") coreclr_full="$coreclr_path" ;;
+        *) coreclr_full="$coreclr_path.$lib_extension" ;;
+    esac
+    export DOORSTOP_CLR_RUNTIME_CORECLR_PATH="$(abs_path "$coreclr_full")"
+else
+    export DOORSTOP_CLR_RUNTIME_CORECLR_PATH=""
+fi
+if [ -n "$corlib_dir" ]; then
+    corlib_dir="$(abs_path "$corlib_dir")"
+    export DOORSTOP_CLR_CORLIB_DIR="$corlib_dir"
+else
+    export DOORSTOP_CLR_CORLIB_DIR=""
+fi
 
 # Final setup
 doorstop_directory="${BASEDIR}/"
 doorstop_name="libdoorstop.${lib_extension}"
 
-export LD_LIBRARY_PATH="${doorstop_directory}:${corlib_dir}:${LD_LIBRARY_PATH}"
+if [ -n "$corlib_dir" ]; then
+    export LD_LIBRARY_PATH="${doorstop_directory}:${corlib_dir}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+else
+    export LD_LIBRARY_PATH="${doorstop_directory}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+fi
 # NeoUMM: a mod folder with native libraries (a BepInEx plugin's, which a hand install puts beside the executable)
 # is searched like the game folder. Linux reads LD_LIBRARY_PATH only at start, and Unity loads a native plugin's
 # dependencies then: from anywhere else they'd come from the system, a second copy beside the mod's own.
@@ -325,7 +342,11 @@ else
     export LD_PRELOAD="${doorstop_name}:${LD_PRELOAD}"
 fi
 
-export DYLD_LIBRARY_PATH="${doorstop_directory}:${DYLD_LIBRARY_PATH}"
+if [ -n "$corlib_dir" ]; then
+    export DYLD_LIBRARY_PATH="${doorstop_directory}:${corlib_dir}${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
+else
+    export DYLD_LIBRARY_PATH="${doorstop_directory}${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
+fi
 if [ -z "$DYLD_INSERT_LIBRARIES" ]; then
     export DYLD_INSERT_LIBRARIES="${doorstop_name}"
 else
@@ -339,7 +360,7 @@ if [ -n "${is_apple_silicon}" ]; then
     # the executable is universal, supporting both x86_64 and arm64, MacOs will still run it as x86_64
     # if the parent process is running as x86.
     # arch also strips the DYLD_INSERT_LIBRARIES env var so we have to pass that in manually
-    exec arch -e DYLD_INSERT_LIBRARIES="${DYLD_INSERT_LIBRARIES}" "$executable_path" "$@"
+    exec arch -e DYLD_INSERT_LIBRARIES="${DYLD_INSERT_LIBRARIES}" -e DYLD_LIBRARY_PATH="${DYLD_LIBRARY_PATH}" "$executable_path" "$@"
 else
     exec "$executable_path" "$@"
 fi

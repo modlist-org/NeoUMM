@@ -1,0 +1,100 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using Cpp2IL.Core;
+using Cpp2IL.Core.OutputFormats;
+using Cpp2IL.Core.ProcessingLayers;
+using Il2CppInterop.Common;
+using Il2CppInterop.Generator;
+using Il2CppInterop.Generator.Runners;
+using Cpp2IlLogger = Cpp2IL.Core.Logging.Logger;
+
+namespace NeoUMM.Il2Cpp.Bootstrap
+{
+    internal static class InteropGenerator
+    {
+        public static void EnsureGenerated(GameLayout layout, DetectedUnityVersion unityVersion, BootstrapLog log)
+        {
+            var hash = InteropCache.ComputeHash(
+                layout.GameAssemblyPath,
+                layout.GlobalMetadataPath,
+                unityVersion.RawString);
+
+            if (InteropCache.IsCacheValid(layout.InteropDir, hash))
+            {
+                log.Info($"Interop cache hit ({hash[..12]}) at '{layout.InteropDir}'.");
+                return;
+            }
+
+            log.Info($"Interop cache miss ({hash[..12]}); generating interop assemblies for Unity {unityVersion.RawString}...");
+            var sw = Stopwatch.StartNew();
+
+            var parent = Path.GetDirectoryName(Path.GetFullPath(layout.InteropDir)) ?? layout.GameRoot;
+            Directory.CreateDirectory(parent);
+            var stagingDir = Path.Combine(parent, $"interop.tmp.{Environment.ProcessId}");
+            InteropCache.TryDeleteDirectory(stagingDir);
+            Directory.CreateDirectory(stagingDir);
+
+            void OnCpp2IlInfo(string msg, string src) => log.Write("Info", $"Cpp2IL/{src}", msg.TrimEnd());
+            void OnCpp2IlWarn(string msg, string src) => log.Write("Warn", $"Cpp2IL/{src}", msg.TrimEnd());
+            void OnCpp2IlError(string msg, string src) => log.Write("Error", $"Cpp2IL/{src}", msg.TrimEnd());
+
+            Cpp2IlLogger.InfoLog += OnCpp2IlInfo;
+            Cpp2IlLogger.WarningLog += OnCpp2IlWarn;
+            Cpp2IlLogger.ErrorLog += OnCpp2IlError;
+
+            try
+            {
+                Cpp2IlApi.Init(Path.Combine(layout.Il2CppDir, "cpp2il-plugins"));
+                Cpp2IlApi.InitializeLibCpp2Il(
+                    layout.GameAssemblyPath,
+                    layout.GlobalMetadataPath,
+                    unityVersion.AssetVersion,
+                    allowUserToInputAddresses: false);
+
+                var appContext = Cpp2IlApi.CurrentAppContext
+                    ?? throw new InvalidOperationException("Cpp2IL failed to initialize ApplicationAnalysisContext.");
+
+                new AttributeInjectorProcessingLayer().Process(appContext, null);
+
+                var assemblies = new AsmResolverDllOutputFormatEmpty().BuildAssemblies(appContext);
+                log.Info($"Cpp2IL extracted {assemblies.Count} dummy assemblies in {sw.ElapsedMilliseconds} ms.");
+
+                var genOptions = new GeneratorOptions
+                {
+                    Source = assemblies,
+                    OutputDir = stagingDir,
+                    GameAssemblyPath = layout.GameAssemblyPath,
+                    Parallel = true,
+                };
+
+                using var generator = Il2CppInteropGenerator.Create(genOptions)
+                    .AddLogger(log)
+                    .AddInteropAssemblyGenerator();
+                generator.Run();
+
+                InteropCache.CommitStagingDirectory(stagingDir, layout.InteropDir, hash);
+                log.Info($"Interop generation complete in {sw.ElapsedMilliseconds} ms -> '{layout.InteropDir}'.");
+            }
+            catch
+            {
+                InteropCache.TryDeleteDirectory(stagingDir);
+                throw;
+            }
+            finally
+            {
+                Cpp2IlLogger.InfoLog -= OnCpp2IlInfo;
+                Cpp2IlLogger.WarningLog -= OnCpp2IlWarn;
+                Cpp2IlLogger.ErrorLog -= OnCpp2IlError;
+                try
+                {
+                    Cpp2IlApi.ResetInternalState();
+                }
+                catch
+                {
+                    // Ignore cleanup errors if initialization aborted early.
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,63 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>NeoUMM.Il2Cpp.Bootstrap</AssemblyName>
+    <RootNamespace>NeoUMM.Il2Cpp.Bootstrap</RootNamespace>
+    <Version>26.0.2</Version>
+    <AssemblyVersion>$(Version)</AssemblyVersion>
+    <FileVersion>$(Version)</FileVersion>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <DefaultItemExcludes>$(DefaultItemExcludes);NativeDetour\**</DefaultItemExcludes>
+    <RestoreAdditionalProjectSources>https://api.nuget.org/v3/index.json;https://nuget.samboy.dev/v3/index.json;https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Il2CppBootstrap.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Built separately so MonoMod.Core 1.4.0-prerelease.3 (MonoMod.Utils 25.x) stays isolated from HarmonyX 2.10.2 (MonoMod.Utils 22.7.31.1). -->
+    <ProjectReference Include="NativeDetour\NeoUMM.Il2Cpp.NativeDetour.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false"
+                      SetTargetFramework="TargetFramework=net6.0" />
+  </ItemGroup>
+
+  <Target Name="EmbedNativeDetourRuntime" BeforeTargets="AssignTargetPaths">
+    <MSBuild Projects="NativeDetour\NeoUMM.Il2Cpp.NativeDetour.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);TargetFramework=net6.0" />
+    <PropertyGroup>
+      <_NativeDetourOutDir>$(MSBuildProjectDirectory)\NativeDetour\bin\$(Configuration)\net6.0\</_NativeDetourOutDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <EmbeddedResource Include="$(_NativeDetourOutDir)NeoUMM.Il2Cpp.NativeDetour.dll" LogicalName="NeoUMM.MonoModCore.NeoUMM.Il2Cpp.NativeDetour.dll" />
+      <EmbeddedResource Include="$(_NativeDetourOutDir)MonoMod.Core.dll" LogicalName="NeoUMM.MonoModCore.MonoMod.Core.dll" />
+      <EmbeddedResource Include="$(_NativeDetourOutDir)MonoMod.Utils.dll" LogicalName="NeoUMM.MonoModCore.MonoMod.Utils.dll" />
+      <EmbeddedResource Include="$(_NativeDetourOutDir)MonoMod.Backports.dll" LogicalName="NeoUMM.MonoModCore.MonoMod.Backports.dll" />
+      <EmbeddedResource Include="$(_NativeDetourOutDir)MonoMod.ILHelpers.dll" LogicalName="NeoUMM.MonoModCore.MonoMod.ILHelpers.dll" />
+      <EmbeddedResource Include="$(_NativeDetourOutDir)Mono.Cecil.dll" LogicalName="NeoUMM.MonoModCore.Mono.Cecil.dll" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Il2CppInterop.Common" Version="1.5.3" />
+    <PackageReference Include="Il2CppInterop.Runtime" Version="1.5.3" />
+    <PackageReference Include="Il2CppInterop.Generator" Version="1.5.3" />
+    <PackageReference Include="Il2CppInterop.HarmonySupport" Version="1.5.3" />
+    <PackageReference Include="Samboy063.Cpp2IL.Core" Version="2022.1.0-development.1452" />
+    <PackageReference Include="HarmonyX" Version="2.10.2" />
+    <PackageReference Include="MonoMod.RuntimeDetour" Version="22.7.31.1" />
+    <PackageReference Include="Il2CppInterop.ReferenceLibs" Version="1.0.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>compile</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+</Project>

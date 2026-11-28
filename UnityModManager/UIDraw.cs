@@ -202,6 +202,17 @@ namespace UnityModManagerNet
     /// [0.29.0]
     /// </summary>
     [AttributeUsage(AttributeTargets.Field, Inherited = true, AllowMultiple = false)]
+#if IL2CPP
+    public abstract class DrawPropertyAttribute : Attribute
+    {
+        public int order { get; set; }
+
+        public virtual void Draw()
+        {
+            throw new NotImplementedException();
+        }
+    }
+#else
     public abstract class DrawPropertyAttribute : PropertyAttribute
     {
         public virtual void Draw()
@@ -209,6 +220,7 @@ namespace UnityModManagerNet
             throw new NotImplementedException();
         }
     }
+#endif
 
     /// <summary>
     /// [0.29.0]
@@ -1227,6 +1239,13 @@ namespace UnityModManagerNet
                     }
                     else
                     {
+#if IL2CPP
+                        if ((mask & DrawFieldMask.OnlyDrawAttr) == 0 && ((mask & DrawFieldMask.SkipNotSerialized) == 0 || !f.IsNotSerialized)
+                            && ((mask & DrawFieldMask.Public) > 0 && f.IsPublic
+                            || (mask & DrawFieldMask.Public) == 0 && (mask & DrawFieldMask.Serialized) == 0))
+                        {
+                        }
+#else
                         if ((mask & DrawFieldMask.OnlyDrawAttr) == 0 && ((mask & DrawFieldMask.SkipNotSerialized) == 0 || !f.IsNotSerialized)
                             && ((mask & DrawFieldMask.Public) > 0 && f.IsPublic 
                             || (mask & DrawFieldMask.Serialized) > 0 && f.GetCustomAttributes(typeof(SerializeField), false).Length > 0
@@ -1240,6 +1259,7 @@ namespace UnityModManagerNet
                                 break;
                             }
                         }
+#endif
                         else
                         {
                             continue;
@@ -1249,6 +1269,23 @@ namespace UnityModManagerNet
                     var openning = new List<DrawPropertyAttribute>();
                     var closing = new List<DrawPropertyAttribute>();
 
+#if IL2CPP
+                    foreach (var a_ in f.GetCustomAttributes(false).OfType<DrawPropertyAttribute>().OrderBy(x => x.order))
+                    {
+                        if (a_ is OpenningDrawPropertyAttribute open)
+                        {
+                            openning.Add(open);
+                        }
+                        else if (a_ is ClosingDrawPropertyAttribute close)
+                        {
+                            closing.Add(close);
+                        }
+                        else
+                        {
+                            openning.Add(a_);
+                        }
+                    }
+#else
                     foreach (var a_ in f.GetCustomAttributes(false).Where(x => x is PropertyAttribute).Cast<PropertyAttribute>().OrderBy(x => x.order))
                     {
                         if (a_ is SpaceAttribute sa)
@@ -1272,6 +1309,7 @@ namespace UnityModManagerNet
                             openning.Add(dattr);
                         }
                     }
+#endif
 
                     var fieldName = a.Label == null ? f.Name : a.Label;
 

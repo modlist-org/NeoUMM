@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!-- BepInEx 6 IL2CPP API for NeoUMM: discovers and loads BepInEx 6 IL2CPP plugins without BepInEx installed. -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>BepInEx.Unity.IL2CPP</AssemblyName>
+    <RootNamespace>BepInEx.Unity.IL2CPP</RootNamespace>
+    <Version>6.0.0.0</Version>
+    <AssemblyVersion>6.0.0.0</AssemblyVersion>
+    <FileVersion>6.0.0.0</FileVersion>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <RestoreAdditionalProjectSources>https://api.nuget.org/v3/index.json;https://nuget.samboy.dev/v3/index.json;https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BepInEx.Core\BepInEx.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Il2CppInterop.ReferenceLibs" Version="1.0.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>compile</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Il2CppInterop.Runtime" Version="1.5.3" />
+    <PackageReference Include="dnlib" Version="3.1.0" />
+  </ItemGroup>
+
+</Project>

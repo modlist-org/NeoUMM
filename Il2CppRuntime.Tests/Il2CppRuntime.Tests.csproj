@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <RestoreAdditionalProjectSources>https://api.nuget.org/v3/index.json;https://nuget.samboy.dev/v3/index.json;https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MelonLoader\MelonLoader.csproj" SetTargetFramework="TargetFramework=net6.0" />
+    <ProjectReference Include="..\UnityModManager\UnityModManager.csproj" SetTargetFramework="TargetFramework=net6.0" AdditionalProperties="BuildDist=false" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Il2CppStubs\UnityEngine.IMGUIModule\UnityEngine.IMGUIModule.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Il2CppStubs\UnityEngine.TextRenderingModule\UnityEngine.TextRenderingModule.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="dnlib" Version="3.1.0" />
+    <PackageReference Include="Il2CppInterop.ReferenceLibs" Version="1.0.0" GeneratePathProperty="true" PrivateAssets="all" IncludeAssets="compile" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="UmmNet6Dir" Value="$(MSBuildProjectDirectory)/../UnityModManager/bin/$(Configuration)/net6.0" />
+    <AssemblyMetadata Include="MelonNet6Dir" Value="$(MSBuildProjectDirectory)/../MelonLoader/bin/$(Configuration)/net6.0" />
+    <AssemblyMetadata Include="ImGuiStubPath" Value="$(MSBuildProjectDirectory)/../Il2CppStubs/UnityEngine.IMGUIModule/bin/$(Configuration)/net6.0/UnityEngine.IMGUIModule.dll" />
+    <AssemblyMetadata Include="TextRenderingStubPath" Value="$(MSBuildProjectDirectory)/../Il2CppStubs/UnityEngine.TextRenderingModule/bin/$(Configuration)/net6.0/UnityEngine.TextRenderingModule.dll" />
+    <AssemblyMetadata Include="RefLibsDir" Value="$(PkgIl2CppInterop_ReferenceLibs)/lib/net6.0" />
+  </ItemGroup>
+
+</Project>

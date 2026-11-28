@@ -3,9 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Xml.Serialization;
 using UnityEngine;
+#if IL2CPP
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.Injection;
+#endif
 
 namespace UnityModManagerNet
 {
@@ -70,6 +75,277 @@ namespace UnityModManagerNet
 
         internal static bool started;
         internal static bool initialized;
+
+        /// <summary>A MelonLoader melon or BepInEx plugin, listed read-only in the Mods tab.</summary>
+        internal sealed class ExternalMod
+        {
+            // Detail shows as "Detail by Author" when there is an author, and Problem is a message key with ProblemArg
+            // as its {{name}}; both are translated when drawn.
+            public readonly string Loader, Name, Version, Detail, Problem, Author, ProblemArg;
+
+            public ExternalMod(string loader, string name, string version, string detail, string problem, string author = null, string problemArg = null)
+            {
+                Loader = loader;
+                Name = name;
+                Version = version;
+                Detail = detail;
+                Problem = problem;
+                Author = author;
+                ProblemArg = problemArg;
+            }
+        }
+
+        // Filled once at startup, grouped by loader. Lives on UnityModManager so headless games never touch UI.
+        internal static readonly List<ExternalMod> externalMods = new List<ExternalMod>();
+
+        internal static void TickUpdate(float deltaTime)
+        {
+            foreach (var mod in modEntries)
+            {
+                if (mod.Active && mod.OnUpdate != null)
+                {
+                    try
+                    {
+                        mod.OnUpdate.Invoke(mod, deltaTime);
+                    }
+                    catch (Exception e)
+                    {
+                        mod.Logger.LogException("OnUpdate", e);
+                    }
+                }
+            }
+        }
+
+        internal static void TickFixedUpdate(float deltaTime)
+        {
+            foreach (var mod in modEntries)
+            {
+                if (mod.Active && mod.OnFixedUpdate != null)
+                {
+                    try
+                    {
+                        mod.OnFixedUpdate.Invoke(mod, deltaTime);
+                    }
+                    catch (Exception e)
+                    {
+                        mod.Logger.LogException("OnFixedUpdate", e);
+                    }
+                }
+            }
+        }
+
+        internal static void TickLateUpdate(float deltaTime)
+        {
+            foreach (var mod in modEntries)
+            {
+                if (mod.Active && mod.OnLateUpdate != null)
+                {
+                    try
+                    {
+                        mod.OnLateUpdate.Invoke(mod, deltaTime);
+                    }
+                    catch (Exception e)
+                    {
+                        mod.Logger.LogException("OnLateUpdate", e);
+                    }
+                }
+            }
+
+            Logger.Watcher(deltaTime);
+        }
+
+#if IL2CPP
+        internal static string Il2CppGameRoot { get; private set; }
+        internal static string Il2CppInteropDir { get; private set; }
+        internal static string Il2CppDir => Path.GetDirectoryName(typeof(UnityModManager).Assembly.Location);
+        // On IL2CPP, UnityModManager.dll lives under UnityModManager/il2cpp/; shared assets (fonts, lang, Params.xml, Log.txt) sit in the parent folder.
+        internal static string ManagerDir => string.Equals(Path.GetFileName(Il2CppDir), "il2cpp", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(Il2CppDir)
+            : Il2CppDir;
+        internal static string GameRootDir => !string.IsNullOrEmpty(Il2CppGameRoot)
+            ? Il2CppGameRoot
+            : Path.GetDirectoryName(ManagerDir);
+
+        internal static bool IsUiSupported()
+        {
+            return IsUnityModuleAvailable("UnityEngine.GUI", "UnityEngine.IMGUIModule")
+                && IsUnityModuleAvailable("UnityEngine.Font", "UnityEngine.TextRenderingModule");
+        }
+
+        private static bool IsUnityModuleAvailable(string typeName, string moduleName)
+        {
+            try
+            {
+                if (Type.GetType($"{typeName}, {moduleName}", false) != null
+                    || Type.GetType($"{typeName}, UnityEngine", false) != null)
+                    return true;
+                var asm = Assembly.Load(moduleName);
+                return asm?.GetType(typeName, false) != null;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Entrypoint called by NeoUMM.Il2Cpp.Bootstrap once Il2CppInterop and the Unity main thread are ready.
+        /// </summary>
+        public static void StartIl2Cpp(string gameRoot, string interopDir, string unityVersion)
+        {
+            if (initialized || started)
+                return;
+
+            try
+            {
+                Il2CppGameRoot = gameRoot;
+                Il2CppInteropDir = interopDir;
+                bootClock = System.Diagnostics.Stopwatch.StartNew();
+                initialized = true;
+
+                Logger.Clear();
+                Prepare();
+                Logger.Log("Runtime: IL2CPP (.NET 6).");
+
+                Config = GameInfo.Load();
+                if (Config == null)
+                {
+                    Logger.Error("Cancel start due to missing config.");
+                    Logger.WriteBuffers();
+                    return;
+                }
+
+                ParseMods();
+                Params.ReadModParams();
+
+                var verText = !string.IsNullOrEmpty(unityVersion) ? unityVersion : SafeProductOrVersion(() => Application.unityVersion);
+                UnityModManager.unityVersion = ParseVersion(verText);
+                Logger.Log($"Unity Engine: {UnityModManager.unityVersion}.");
+
+                if (string.IsNullOrEmpty(Config.Name))
+                    Config.Name = SafeProductOrVersion(() => Application.productName) ?? "";
+
+                Logger.Log($"Game: {Config.Name}.");
+                Logger.NativeLog($"IsSupportOnSessionStart: {IsSupportOnSessionStart}.");
+                Logger.NativeLog($"IsSupportOnSessionStop: {IsSupportOnSessionStop}.");
+
+                KeyBinding.Initialize();
+                AttachHarmonyLogger();
+
+                Start();
+                Logger.WriteBuffers();
+
+                if (!TryStartUi())
+                {
+                    TryStartHeadlessTicker();
+                }
+                Logger.WriteBuffers();
+            }
+            catch (Exception e)
+            {
+                Logger.LogException("StartIl2Cpp", e);
+                Logger.WriteBuffers();
+            }
+        }
+
+        private static bool TryStartUi()
+        {
+            if (!IsUiSupported())
+            {
+                Logger.Log("UnityEngine.IMGUIModule or UnityEngine.TextRenderingModule is missing or stripped in this game; skipping in-game UI. Mods will continue running.", "[Manager] [Warning] ");
+                return false;
+            }
+            try
+            {
+                return LoadUiNoInlining();
+            }
+            catch (Exception e)
+            {
+                Logger.LogException("UI.Load", e);
+                return false;
+            }
+        }
+
+        // Kept out of StartIl2Cpp/TryStartUi so JIT never loads UI (and its IMGUI/TextRendering fields) on stripped games.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool LoadUiNoInlining()
+        {
+            if (!UI.Load())
+                return false;
+            UI.Instance?.FirstLaunch();
+            return true;
+        }
+
+        private static void TryStartHeadlessTicker()
+        {
+            try
+            {
+                if (!ClassInjector.IsTypeRegisteredInIl2Cpp<HeadlessTicker>())
+                    ClassInjector.RegisterTypeInIl2Cpp<HeadlessTicker>();
+                var go = new GameObject { name = typeof(HeadlessTicker).FullName };
+                UnityEngine.Object.DontDestroyOnLoad(go);
+                go.hideFlags = HideFlags.HideAndDontSave;
+                go.AddComponent(Il2CppType.Of<HeadlessTicker>());
+            }
+            catch (Exception e)
+            {
+                Logger.Log($"Could not start headless mod ticker ({e.GetType().Name}: {e.Message}).", "[Manager] [Warning] ");
+            }
+        }
+
+        // CoreModule-only MonoBehaviour used when IMGUI/TextRendering are stripped so mods still tick and logs flush.
+        private sealed class HeadlessTicker : MonoBehaviour
+        {
+            public HeadlessTicker(IntPtr ptr) : base(ptr) { }
+
+            private void Awake() => DontDestroyOnLoad(this);
+
+            private void Update() => TickUpdate(Time.deltaTime);
+
+            private void FixedUpdate() => TickFixedUpdate(Time.fixedDeltaTime);
+
+            private void LateUpdate() => TickLateUpdate(Time.deltaTime);
+
+            private void OnDestroy()
+            {
+                Logger.Log("Destroying when exit.");
+                SaveSettingsAndParams();
+                Logger.WriteBuffers();
+            }
+        }
+
+        private static string SafeProductOrVersion(Func<string> getter)
+        {
+            try
+            {
+                return getter();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+#else
+        internal static string ManagerDir => Path.GetDirectoryName(typeof(UnityModManager).Assembly.Location);
+        internal static string GameRootDir => Path.GetDirectoryName(ManagerDir);
+#endif
+
+        private static bool harmonyLoggerAttached;
+
+        private static void AttachHarmonyLogger()
+        {
+            if (harmonyLoggerAttached)
+                return;
+            harmonyLoggerAttached = true;
+            // Mods built for MelonLoader or BepInEx log through HarmonyX's logger.
+            HarmonyLib.Tools.Logger.MessageReceived += (sender, e) =>
+            {
+                if (e.LogChannel == HarmonyLib.Tools.Logger.LogChannel.Error)
+                    Logger.Error(e.Message, "[Harmony] [Error] ");
+                else
+                    Logger.Log(e.Message, "[Harmony] ");
+            };
+        }
 
         /// <summary>
         /// Time since the Doorstop entry. Null when started by an injected game assembly.
@@ -234,14 +510,7 @@ namespace UnityModManagerNet
 
             KeyBinding.Initialize();
 
-            // Mods built for MelonLoader or BepInEx log through HarmonyX's logger.
-            HarmonyLib.Tools.Logger.MessageReceived += (sender, e) =>
-            {
-                if (e.LogChannel == HarmonyLib.Tools.Logger.LogChannel.Error)
-                    Logger.Error(e.Message, "[Harmony] [Error] ");
-                else
-                    Logger.Log(e.Message, "[Harmony] ");
-            };
+            AttachHarmonyLogger();
 
             return true;
         }
@@ -322,7 +591,11 @@ namespace UnityModManagerNet
             }
             catch (Exception e)
             {
+#if IL2CPP
+                Logger.LogException("Start", e);
+#else
                 Debug.LogException(e);
+#endif
                 OpenUnityFileLog();
             }
         }
@@ -333,6 +606,9 @@ namespace UnityModManagerNet
 
         private static bool PauseGC()
         {
+#if IL2CPP
+            return false;
+#else
             try
             {
                 gcMode = (Type.GetType("UnityEngine.Scripting.GarbageCollector, UnityEngine.CoreModule") ?? Type.GetType("UnityEngine.Scripting.GarbageCollector, UnityEngine"))?.GetProperty("GCMode");
@@ -346,6 +622,7 @@ namespace UnityModManagerNet
                 Logger.Log($"Could not pause the GC while loading: {e.Message}");
                 return false;
             }
+#endif
         }
 
         private static void ResumeGC()
@@ -417,7 +694,11 @@ namespace UnityModManagerNet
                 Logger.Error($"Detected extra copies of UMM.");
                 foreach (var ass in assemblies)
                 {
+#if IL2CPP
+                    Logger.Log($"- {ass.Location}");
+#else
                     Logger.Log($"- {ass.CodeBase}");
+#endif
                 }
                 Console.WriteLine();
             }
@@ -433,12 +714,18 @@ namespace UnityModManagerNet
         {
             try
             {
-                modsPath = Path.Combine(Environment.CurrentDirectory, Config.ModsDirectory);
+#if IL2CPP
+                var baseDir = !string.IsNullOrEmpty(Il2CppGameRoot) ? Il2CppGameRoot : Environment.CurrentDirectory;
+#else
+                var baseDir = Environment.CurrentDirectory;
+#endif
+                modsPath = Path.Combine(baseDir, Config.ModsDirectory);
                 if (!Directory.Exists(modsPath))
                 {
-                    var modsPath2 = Path.Combine(Path.GetDirectoryName(Environment.CurrentDirectory), Config.ModsDirectory);
+                    var parentDir = Path.GetDirectoryName(baseDir);
+                    var modsPath2 = string.IsNullOrEmpty(parentDir) ? null : Path.Combine(parentDir, Config.ModsDirectory);
 
-                    if (Directory.Exists(modsPath2))
+                    if (modsPath2 != null && Directory.Exists(modsPath2))
                     {
                         modsPath = modsPath2;
                     }

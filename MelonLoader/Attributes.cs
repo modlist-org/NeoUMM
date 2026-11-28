@@ -1,7 +1,12 @@
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using MelonLoader.Logging;
 using Semver;
+#if IL2CPP
+using Il2CppInterop.Runtime.Injection;
+[assembly: InternalsVisibleTo("Il2CppRuntime.Tests")]
+#endif
 
 namespace MelonLoader
 {
@@ -220,12 +225,72 @@ namespace MelonLoader
         public bool IsCompatible(string hashCode) => string.IsNullOrEmpty(HashCode) || string.IsNullOrEmpty(hashCode) || HashCode == hashCode;
     }
 
-    /// <summary>For Il2Cpp games only; Mono needs no registration.</summary>
+    /// <summary>Registers a managed class with Il2CppInterop on IL2CPP builds; no-op on Mono.</summary>
     [AttributeUsage(AttributeTargets.Class)]
     public class RegisterTypeInIl2Cpp : Attribute
     {
-        public RegisterTypeInIl2Cpp() { }
-        public RegisterTypeInIl2Cpp(bool logSuccess) { }
-        public static void RegisterAssembly(System.Reflection.Assembly asm) { }
+        internal bool _logSuccess;
+
+        public RegisterTypeInIl2Cpp() => _logSuccess = true;
+        public RegisterTypeInIl2Cpp(bool logSuccess) => _logSuccess = logSuccess;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void Register()
+        {
+#if IL2CPP
+            RegisterAssembly(System.Reflection.Assembly.GetCallingAssembly());
+#endif
+        }
+
+        public static void RegisterAssembly(System.Reflection.Assembly asm)
+        {
+#if IL2CPP
+            if (asm == null)
+                return;
+            foreach (var type in asm.GetValidTypes())
+                RegisterAttributedType(type);
+#endif
+        }
+
+#if IL2CPP
+        internal static void CollectAttributedTypes(Type type, Action<Type, RegisterTypeInIl2Cpp> register)
+        {
+            // Skip static classes (abstract + sealed) and open generics, but keep non-static abstract bases so subclasses inherit them.
+            if (type == null || (type.IsAbstract && type.IsSealed) || type.IsGenericTypeDefinition)
+                return;
+            object[] attrs;
+            try
+            {
+                attrs = type.GetCustomAttributes(typeof(RegisterTypeInIl2Cpp), false);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            if (attrs == null || attrs.Length == 0)
+                return;
+            var attr = (RegisterTypeInIl2Cpp)attrs[0];
+            if (type.BaseType != null && type.BaseType != typeof(object))
+                CollectAttributedTypes(type.BaseType, register);
+            register(type, attr);
+        }
+
+        static void RegisterAttributedType(Type type)
+        {
+            CollectAttributedTypes(type, (t, attr) =>
+            {
+                if (ClassInjector.IsTypeRegisteredInIl2Cpp(t))
+                    return;
+                try
+                {
+                    ClassInjector.RegisterTypeInIl2Cpp(t, new RegisterTypeOptions { LogSuccess = attr._logSuccess });
+                }
+                catch (Exception ex)
+                {
+                    MelonLogger.Error($"Failed to register type '{t.FullName}' in IL2CPP:\n{ex}");
+                }
+            });
+        }
+#endif
     }
 }

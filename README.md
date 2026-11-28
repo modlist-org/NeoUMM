@@ -4,11 +4,12 @@ A faster, drop-in replacement for [Unity Mod Manager](https://github.com/newman5
 No per-game configuration: mods start right before the game's first `[RuntimeInitializeOnLoadMethod(BeforeSceneLoad)]` method, or with the first scene if the game has none.
 
 ### Install
-Extract the release into the game folder (next to the game executable). Mods go into `Mods/<ModName>/`. That includes MelonLoader mods: each goes in its own folder (`Mods/Overlayer/Overlayer.dll`); a DLL straight in `Mods/`, `Plugins/` or `UserLibs/` isn't loaded, and the log says so; libraries go in the mod's folder too. The [installer](installer/) moves existing ones into folders. A BepInEx plugin can have its own folder in `Mods/` as well (`BepInEx/plugins/` still works), with the native libraries a hand install would put next to the game executable; a Unity native plugin stays in `<game>_Data/Plugins/`, the only place Unity starts one from.
+Extract the release into the game folder (next to the game executable). Mods go into `Mods/<ModName>/`. That includes MelonLoader mods and BepInEx plugins: each goes in its own folder (`Mods/Overlayer/Overlayer.dll`); a DLL straight in `Mods/`, `Plugins/`, `UserLibs/` or `BepInEx/plugins/` isn't loaded, and the log says so; libraries go in the mod's folder too (including the native libraries a BepInEx hand install would put next to the game executable). The [installer](installer/) moves existing ones into folders; a Unity native plugin stays in `<game>_Data/Plugins/`, the only place Unity starts one from.
 
 - **Windows**: nothing else to do. 32-bit games need the x86 `winhttp.dll` from [UnityDoorstop](https://github.com/NeighTools/UnityDoorstop).
 - **Linux / macOS**: launch through `run.sh`. On Steam set the launch options to `./run.sh %command%`.
-- **Apple Silicon**: games run natively (arm64). The one gap: Harmony can't patch `InternalCall` methods (engine methods with no IL) on arm64, and says so when a mod tries.
+- **Apple Silicon**: games run natively (arm64), including Harmony `InternalCall` patching.
+- **IL2CPP**: supported on Windows, Linux and macOS (x64 and arm64) via CoreCLR (.NET 6), `Cpp2IL` and `Il2CppInterop`. The [installer](installer/) detects IL2CPP games, configures Doorstop for `UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll` and caches the .NET 6 runtime; interop assemblies are generated into `NeoUMM/interop/` on first launch. UMM, MelonLoader and BepInEx 6 IL2CPP mods are supported.
 
 HarmonyX IL manipulators (`[HarmonyILManipulator]`, MonoMod's `ILContext`) work too. They run after the transpilers and see only the original method's code, not the prefixes and postfixes.
 

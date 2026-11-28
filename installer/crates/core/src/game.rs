@@ -5,6 +5,7 @@ use crate::journal::{Transaction, Tx};
 use crate::layout::FoundMod;
 use anyhow::{Result, bail};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// How the game binary runs, which decides how the loader is injected.
@@ -107,8 +108,10 @@ pub fn process_names() -> Vec<String> {
 pub struct BootstrapPlan {
     pub version: String,
     /// Relative path, bytes, executable.
-    pub files: Vec<(String, &'static [u8], bool)>,
+    pub files: Vec<(String, Cow<'static, [u8]>, bool)>,
     pub launch_option: Option<String>,
+    /// CoreCLR `.NET 6.0` runtime to fetch (cached) and install into `NeoUMM/dotnet/`, for IL2CPP games.
+    pub dotnet: Option<crate::dotnet::Rid>,
 }
 
 impl BootstrapPlan {
@@ -225,11 +228,27 @@ pub fn install_runtime_in(tx: &mut Tx, boot: &BootstrapPlan) -> Result<()> {
             tx.set_executable(rel)?;
         }
     }
+    if let Some(rid) = boot.dotnet {
+        crate::dotnet::install_in_tx(tx, rid)?;
+    }
     Ok(())
 }
 
 /// Installs or updates only the NeoUMM runtime (no migration). Goes to `pending.json` while the game runs.
 pub fn update_runtime(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate::ops::Outcome> {
+    match g.runtime {
+        Runtime::Mono => {}
+        Runtime::Il2cpp => {
+            if !boot.files.iter().any(|(rel, _, _)| rel == "UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll") {
+                bail!("this installer build does not include the IL2CPP payload");
+            }
+            if boot.dotnet.is_none() {
+                crate::dotnet::rid_for_game(g)?;
+                bail!("this IL2CPP build is not supported");
+            }
+        }
+        Runtime::Unknown => bail!("couldn't tell whether this game is Mono or IL2CPP"),
+    }
     if g.running() {
         crate::pending::push(&g.root, crate::pending::Op::Runtime)?;
         return Ok(crate::ops::Outcome::Pending);
@@ -244,9 +263,20 @@ pub fn update_runtime(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate::op
 
 /// The version of the NeoUMM runtime in a game folder: its DLL's `FileVersion` (a UTF-16 string in the version
 /// resource). `None` when there is no NeoUMM or it has no such string.
-pub fn runtime_version(root: &Path) -> Option<String> {
-    let dll = std::fs::read(crate::fsx::join(root, "UnityModManager/UnityModManager.dll")).ok()?;
-    file_version(&dll)
+pub fn runtime_version(root: &Path, runtime: Runtime) -> Option<String> {
+    let rels: &[&str] = match runtime {
+        Runtime::Mono => &["UnityModManager/UnityModManager.dll"],
+        Runtime::Il2cpp => &["UnityModManager/il2cpp/UnityModManager.dll", "UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll"],
+        Runtime::Unknown => &[],
+    };
+    for rel in rels {
+        if let Ok(dll) = std::fs::read(crate::fsx::join(root, rel))
+            && let Some(v) = file_version(&dll)
+        {
+            return Some(v);
+        }
+    }
+    None
 }
 
 fn file_version(dll: &[u8]) -> Option<String> {
@@ -302,8 +332,84 @@ mod tests {
         let dll = [b"MZ..".to_vec(), utf16("FileVersion\0"), vec![0, 0], utf16("0.33.3\0"), utf16("ProductVersion\0")].concat();
         assert_eq!(file_version(&dll).as_deref(), Some("0.33.3"));
         assert_eq!(file_version(b"no version here"), None);
-        let boot = BootstrapPlan { version: "26.0.0".into(), files: Vec::new(), launch_option: None };
+        let boot = BootstrapPlan { version: "26.0.0".into(), files: Vec::new(), launch_option: None, dotnet: None };
         assert!(runtime_outdated(Some("0.33.3"), &boot));
         assert!(!runtime_outdated(Some("26.0.0"), &boot) && !runtime_outdated(Some("27.0.0"), &boot) && !runtime_outdated(None, &boot));
+
+        // Mono vs IL2CPP runtime_version: IL2CPP ignores a stale Mono DLL and reads only UnityModManager/il2cpp/*.
+        let t = tempfile::tempdir().unwrap();
+        let old_mono = [b"MZ..".to_vec(), utf16("FileVersion\0"), vec![0, 0], utf16("0.20.0\0")].concat();
+        let mono_dll = t.path().join("UnityModManager/UnityModManager.dll");
+        std::fs::create_dir_all(mono_dll.parent().unwrap()).unwrap();
+        std::fs::write(&mono_dll, &old_mono).unwrap();
+        let il2cpp_dll = t.path().join("UnityModManager/il2cpp/UnityModManager.dll");
+        std::fs::create_dir_all(il2cpp_dll.parent().unwrap()).unwrap();
+        std::fs::write(&il2cpp_dll, &dll).unwrap();
+        assert_eq!(runtime_version(t.path(), Runtime::Mono).as_deref(), Some("0.20.0"));
+        assert_eq!(runtime_version(t.path(), Runtime::Il2cpp).as_deref(), Some("0.33.3"));
+        assert_eq!(runtime_version(t.path(), Runtime::Unknown), None);
+    }
+
+    #[test]
+    fn update_runtime_blocks_unsupported_and_rolls_back_il2cpp_on_error() {
+        let make_game = |root: &Path, runtime: Runtime| GameInstall {
+            module: "game".into(),
+            name: "Game".into(),
+            official: false,
+            appid: String::new(),
+            root: root.to_path_buf(),
+            store: "manual".into(),
+            branch: None,
+            platform: Platform::Linux,
+            version: "1.0.0".into(),
+            runtime,
+            processes: vec!["neoumm-test-no-such-process".into()],
+        };
+        let t = tempfile::tempdir().unwrap();
+        let boot_empty = BootstrapPlan { version: "26.0.0".into(), files: Vec::new(), launch_option: None, dotnet: None };
+        // Unknown runtime and IL2CPP without payload/dotnet are blocked.
+        assert!(update_runtime(&make_game(t.path(), Runtime::Unknown), &boot_empty).is_err());
+        assert!(update_runtime(&make_game(t.path(), Runtime::Il2cpp), &boot_empty).is_err());
+        let boot_no_dotnet = BootstrapPlan {
+            version: "26.0.0".into(),
+            files: vec![("UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll".into(), Cow::Borrowed(b"boot"), false)],
+            launch_option: None,
+            dotnet: None,
+        };
+        assert!(update_runtime(&make_game(t.path(), Runtime::Il2cpp), &boot_no_dotnet).is_err());
+
+        // Also verify empty NEOUMM_DOTNET_CACHE falls back instead of returning "".
+        let prev = std::env::var_os("NEOUMM_DOTNET_CACHE");
+        // SAFETY: only test in neoumm-core that mutates NEOUMM_DOTNET_CACHE; restored before exit.
+        unsafe { std::env::set_var("NEOUMM_DOTNET_CACHE", "") };
+        assert!(!crate::dotnet::cache_root().unwrap().as_os_str().is_empty());
+
+        // Point NEOUMM_DOTNET_CACHE at a regular file so dotnet::install_in_tx fails offline mid-transaction.
+        let bad_cache = t.path().join("not-a-dir");
+        std::fs::write(&bad_cache, b"blocker").unwrap();
+        std::fs::write(t.path().join("run.sh"), b"old run.sh").unwrap();
+        // SAFETY: restored immediately below.
+        unsafe { std::env::set_var("NEOUMM_DOTNET_CACHE", &bad_cache) };
+        let boot_il2cpp = BootstrapPlan {
+            version: "26.0.0".into(),
+            files: vec![
+                ("UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll".into(), Cow::Borrowed(b"boot"), false),
+                ("run.sh".into(), Cow::Borrowed(b"new run.sh"), true),
+            ],
+            launch_option: None,
+            dotnet: Some(crate::dotnet::Rid::LinuxX64),
+        };
+        let res = update_runtime(&make_game(t.path(), Runtime::Il2cpp), &boot_il2cpp);
+        // SAFETY: restore previous env state.
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var("NEOUMM_DOTNET_CACHE", v),
+                None => std::env::remove_var("NEOUMM_DOTNET_CACHE"),
+            }
+        }
+        assert!(res.is_err());
+        // Transaction rolled back: old run.sh restored and new bootstrap DLL removed.
+        assert_eq!(std::fs::read(t.path().join("run.sh")).unwrap(), b"old run.sh");
+        assert!(!t.path().join("UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll").exists());
     }
 }

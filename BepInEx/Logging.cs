@@ -186,14 +186,18 @@ namespace BepInEx.Logging
     }
 
     // Sends what BepInEx's console shows by default (everything but Debug) to the NeoUMM log.
-    sealed class NeoUmmLogListener : ILogListener
+    internal sealed class NeoUmmLogListener : ILogListener
     {
+        readonly Func<Action<int, string, string>> getSink;
+
+        public NeoUmmLogListener(Func<Action<int, string, string>> getSink) => this.getSink = getSink;
+
         public void LogEvent(object sender, LogEventArgs e)
         {
             if ((e.Level & (LogLevel.Fatal | LogLevel.Error | LogLevel.Warning | LogLevel.Message | LogLevel.Info)) == 0)
                 return;
             var kind = (e.Level & (LogLevel.Fatal | LogLevel.Error)) != 0 ? 2 : (e.Level & LogLevel.Warning) != 0 ? 1 : 0;
-            Bootstrap.Host.Sink?.Invoke(kind, e.Source?.SourceName, e.Data?.ToString() ?? "null");
+            getSink()?.Invoke(kind, e.Source?.SourceName, e.Data?.ToString() ?? "null");
         }
 
         public void Dispose() { }

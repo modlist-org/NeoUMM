@@ -7,7 +7,8 @@
 //!   into a folder;
 //! - `Plugins/*.dll`: a MelonLoader plugin left there by another installer. NeoUMM doesn't load `Plugins/` or
 //!   `UserLibs/`; a migration moves them into mod folders;
-//! - `BepInEx/plugins/**/*.dll`: BepInEx plugins;
+//! - `BepInEx/plugins/**/*.dll`: BepInEx plugins left there by BepInEx. NeoUMM doesn't load `BepInEx/plugins/`;
+//!   a migration moves them into folders in `Mods/`;
 //! - `UMMMods/<folder>/Info.json`: UMMBridge's folder, read so a migration can move it.
 //!
 //! A mod is named by its key: its folder in `Mods/`, or the path of a DLL without `.disabled`.

@@ -53,11 +53,14 @@ namespace UnityModManagerNet
                     mWindowRect = new Rect(-9000, 0, 0, 0);
                 }
 
+                private GUI.WindowFunction mWindowDelegate;
+
                 public virtual void Render()
                 {
+                    mWindowDelegate ??= WrapWindow(WindowFunction);
                     if (Recalculating)
                     {
-                        mWindowRect = GUILayout.Window(mId, mWindowRect, WindowFunction, "", window);
+                        mWindowRect = GUILayout.Window(mId, mWindowRect, mWindowDelegate, "", window);
                         if (mWindowRect.width > 0)
                         {
                             mWidth = (int)(Math.Min(Math.Max(mWindowRect.width, 250), Screen.width - MARGIN));
@@ -68,7 +71,7 @@ namespace UnityModManagerNet
                     }
                     else
                     {
-                        mWindowRect = GUILayout.Window(mId, mWindowRect, WindowFunction, "", window, GUILayout.Width(mWidth), GUILayout.Height(mHeight + 20));
+                        mWindowRect = GUILayout.Window(mId, mWindowRect, mWindowDelegate, "", window, GUILayout.Width(mWidth), GUILayout.Height(mHeight + 20));
                         GUI.BringWindowToFront(mId);
                     }
                 }

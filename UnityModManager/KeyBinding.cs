@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace UnityModManagerNet
@@ -108,16 +109,26 @@ namespace UnityModManagerNet
             return $"{mod}{name ?? keyCode.ToString()}";
         }
 
+        // Kept out of callers so a missing/stripped InputLegacyModule throws inside Initialize's try block instead of at JIT time.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool LegacyGetKey(KeyCode key) => Input.GetKey(key);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool LegacyGetKeyDown(KeyCode key) => Input.GetKeyDown(key);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool LegacyGetKeyUp(KeyCode key) => Input.GetKeyUp(key);
+
         internal static void Initialize()
         {
             try
             {
-                if (Input.GetKey(KeyCode.Space))
+                if (LegacyGetKey(KeyCode.Space))
                 {
                     LegacyInputDisabled = false;
                 }
             }
-            catch (Exception e)
+            catch (Exception)
             {
                 LegacyInputDisabled = true;
                 UnityModManager.Logger.Log($"Legacy Input is disabled.");
@@ -220,7 +231,7 @@ namespace UnityModManagerNet
             }
             else
             {
-                return Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+                return LegacyGetKey(KeyCode.LeftControl) || LegacyGetKey(KeyCode.RightControl);
             }
         }
 
@@ -232,7 +243,7 @@ namespace UnityModManagerNet
             }
             else
             {
-                return Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                return LegacyGetKey(KeyCode.LeftShift) || LegacyGetKey(KeyCode.RightShift);
             }
         }
 
@@ -244,7 +255,7 @@ namespace UnityModManagerNet
             }
             else
             {
-                return Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+                return LegacyGetKey(KeyCode.LeftAlt) || LegacyGetKey(KeyCode.RightAlt);
             }
         }
 
@@ -278,7 +289,7 @@ namespace UnityModManagerNet
             }
             else
             {
-                return b && Input.GetKey(keyCode);
+                return b && LegacyGetKey(keyCode);
             }
         }
 
@@ -294,7 +305,7 @@ namespace UnityModManagerNet
             }
             else
             {
-                return b && Input.GetKeyDown(keyCode);
+                return b && LegacyGetKeyDown(keyCode);
             }
         }
 
@@ -310,7 +321,7 @@ namespace UnityModManagerNet
             }
             else
             {
-                return b && Input.GetKeyUp(keyCode);
+                return b && LegacyGetKeyUp(keyCode);
             }
         }
 

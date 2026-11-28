@@ -177,14 +177,20 @@ pub fn stage_file(g: &GameInstall, path: &Path) -> Result<(Installed, String)> {
 }
 
 /// `__gamename__` in archives: the name in front of `_Data`.
-fn data_prefix(g: &GameInstall) -> String {
-    fs::read_dir(&g.root)
+pub fn data_prefix(g: &GameInstall) -> String {
+    let mut stems: Vec<String> = fs::read_dir(&g.root)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| e.file_name().to_str()?.strip_suffix("_Data").map(str::to_string))
-        .find(|n| join(&g.root, &format!("{n}_Data/Managed")).is_dir())
-        .unwrap_or_else(|| g.name.clone())
+        .filter(|n| {
+            join(&g.root, &format!("{n}_Data/Managed")).is_dir()
+                || join(&g.root, &format!("{n}_Data/il2cpp_data")).is_dir()
+                || join(&g.root, &format!("{n}_Data/globalgamemanagers")).is_file()
+        })
+        .collect();
+    stems.sort();
+    stems.into_iter().next().unwrap_or_else(|| g.name.clone())
 }
 
 /// Installs (or updates) a mod from a branch and, first, the dependencies it lists that aren't installed. The mod
@@ -708,5 +714,28 @@ mod tests {
         assert_eq!(apply_pending(&g, &|| unreachable!(), false).unwrap(), 1);
         assert!(root.join("Mods/B.dll.disabled").is_file());
         assert!(!root.join(pending::FILE).exists());
+    }
+
+    #[test]
+    fn data_prefix_finds_mono_and_il2cpp_data_dirs() {
+        // Mono game: has <name>_Data/Managed
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("MyGame_Data/Managed")).unwrap();
+        assert_eq!(data_prefix(&game(t.path())), "MyGame");
+
+        // IL2CPP game: has <name>_Data/il2cpp_data (no Managed/)
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("Il2CppGame_Data/il2cpp_data")).unwrap();
+        assert_eq!(data_prefix(&game(t.path())), "Il2CppGame");
+
+        // IL2CPP game with only globalgamemanagers
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("MinimalGame_Data")).unwrap();
+        fs::write(t.path().join("MinimalGame_Data/globalgamemanagers"), b"ggm").unwrap();
+        assert_eq!(data_prefix(&game(t.path())), "MinimalGame");
+
+        // Fallback to game name when no _Data folder exists
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(data_prefix(&game(t.path())), "Test");
     }
 }

@@ -5,15 +5,27 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+#if BEPINEX_CORE
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+#endif
 using System.Text;
 using System.Threading;
+using BepInEx.Logging;
+#if !BEPINEX_CORE
 using BepInEx.Bootstrap;
 using BepInEx.Configuration;
-using BepInEx.Logging;
 using UnityEngine;
+#endif
+
+#if BEPINEX_CORE
+[assembly: InternalsVisibleTo("BepInEx.Unity.IL2CPP")]
+[assembly: InternalsVisibleTo("BepInEx.Il2Cpp.Tests")]
+#endif
 
 namespace BepInEx
 {
+#if !BEPINEX_CORE
     public abstract class BaseUnityPlugin : MonoBehaviour
     {
         public PluginInfo Info { get; }
@@ -36,6 +48,7 @@ namespace BepInEx
             Config = new ConfigFile(Utility.CombinePaths(Paths.ConfigPath, metadata.GUID + ".cfg"), false, metadata);
         }
     }
+#endif
 
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
     public class BepInPlugin : Attribute
@@ -48,14 +61,31 @@ namespace BepInEx
         {
             this.GUID = GUID;
             this.Name = Name;
+            this.Version = TryParseVersion(Version);
+        }
+
+        // Accepts standard System.Version strings and semver strings with -prerelease/+build suffixes.
+        internal static Version TryParseVersion(string version)
+        {
+            if (string.IsNullOrEmpty(version))
+                return null;
+            var trimmed = version.Trim();
+            if (trimmed.Length == 0)
+                return null;
+            var suffixIndex = trimmed.IndexOfAny(new[] { '-', '+' });
+            if (suffixIndex >= 0)
+                trimmed = trimmed.Substring(0, suffixIndex);
             try
             {
-                this.Version = new Version(Version);
+                return new Version(trimmed);
             }
             catch
             {
-                this.Version = null;
             }
+            // Single integer major version (e.g. "1") -> "1.0"
+            if (int.TryParse(trimmed, out var major) && major >= 0)
+                return new Version(major, 0);
+            return null;
         }
     }
 
@@ -72,15 +102,39 @@ namespace BepInEx
         public string DependencyGUID { get; protected set; }
         public DependencyFlags Flags { get; protected set; }
         public Version MinimumVersion { get; protected set; }
+        public string VersionRange { get; protected set; }
 
         public BepInDependency(string DependencyGUID, DependencyFlags Flags = DependencyFlags.HardDependency)
         {
             this.DependencyGUID = DependencyGUID;
             this.Flags = Flags;
-            MinimumVersion = new Version();
+            MinimumVersion = new Version(0, 0);
         }
 
-        public BepInDependency(string DependencyGUID, string MinimumDependencyVersion) : this(DependencyGUID) => MinimumVersion = new Version(MinimumDependencyVersion);
+        public BepInDependency(string DependencyGUID, string MinimumDependencyVersion) : this(DependencyGUID)
+        {
+            VersionRange = MinimumDependencyVersion;
+            MinimumVersion = ParseMinimumVersion(MinimumDependencyVersion);
+        }
+
+        internal static Version ParseMinimumVersion(string range)
+        {
+            if (string.IsNullOrEmpty(range))
+                return new Version(0, 0);
+            var s = range.Trim();
+            if (s.Length == 0)
+                return new Version(0, 0);
+            // Strip common semver range prefixes (>=, ~, ^, =) used by BepInEx 6 plugins.
+            var start = 0;
+            while (start < s.Length && !char.IsDigit(s[start]))
+                start++;
+            if (start >= s.Length)
+                return new Version(0, 0);
+            var end = start;
+            while (end < s.Length && (char.IsDigit(s[end]) || s[end] == '.'))
+                end++;
+            return BepInPlugin.TryParseVersion(s.Substring(start, end - start)) ?? new Version(0, 0);
+        }
     }
 
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
@@ -106,9 +160,15 @@ namespace BepInEx
         public IEnumerable<BepInDependency> Dependencies { get; internal set; }
         public IEnumerable<BepInIncompatibility> Incompatibilities { get; internal set; }
         public string Location { get; internal set; }
+#if BEPINEX_CORE
+        public object Instance { get; internal set; }
+        public string TypeName { get; internal set; }
+        public Version TargettedBepInExVersion { get; internal set; } = new Version(6, 0, 0, 0);
+#else
         public BaseUnityPlugin Instance { get; internal set; }
         internal string TypeName { get; set; }
         internal Type Type { get; set; }
+#endif
 
         public override string ToString() => $"{Metadata?.Name} {Metadata?.Version}";
     }
@@ -117,22 +177,26 @@ namespace BepInEx
     {
         public static BepInPlugin GetMetadata(Type pluginType)
         {
+            if (pluginType == null)
+                throw new ArgumentNullException(nameof(pluginType));
             var attributes = pluginType.GetCustomAttributes(typeof(BepInPlugin), false);
             return attributes.Length == 0 ? null : (BepInPlugin)attributes[0];
         }
 
-        public static BepInPlugin GetMetadata(object plugin) => GetMetadata(plugin.GetType());
+        public static BepInPlugin GetMetadata(object plugin) => GetMetadata(plugin?.GetType());
 
         public static T[] GetAttributes<T>(Type pluginType) where T : Attribute => (T[])pluginType.GetCustomAttributes(typeof(T), true);
 
         public static IEnumerable<T> GetAttributes<T>(object plugin) where T : Attribute => GetAttributes<T>(plugin.GetType());
 
         public static IEnumerable<BepInDependency> GetDependencies(Type plugin) => plugin.GetCustomAttributes(typeof(BepInDependency), true).Cast<BepInDependency>();
+
+        public static IEnumerable<BepInIncompatibility> GetIncompatibilities(Type plugin) => plugin.GetCustomAttributes(typeof(BepInIncompatibility), true).Cast<BepInIncompatibility>();
     }
 
     public static class Paths
     {
-        public static string[] DllSearchPaths { get; private set; }
+        public static string[] DllSearchPaths { get; private set; } = new string[0];
         public static string BepInExAssemblyDirectory { get; private set; }
         public static string BepInExAssemblyPath { get; private set; }
         public static string BepInExRootPath { get; private set; }
@@ -148,19 +212,23 @@ namespace BepInEx
 
         internal static void Set(string executablePath, string gameRootPath, string managedPath, string bepinRootPath)
         {
-            ExecutablePath = executablePath;
-            ProcessName = Path.GetFileNameWithoutExtension(executablePath);
-            GameRootPath = gameRootPath;
-            ManagedPath = managedPath;
-            BepInExRootPath = bepinRootPath;
+            ExecutablePath = executablePath ?? string.Empty;
+            ProcessName = string.IsNullOrEmpty(ExecutablePath) ? string.Empty : Path.GetFileNameWithoutExtension(ExecutablePath);
+            GameRootPath = gameRootPath ?? string.Empty;
+            ManagedPath = managedPath ?? string.Empty;
+            BepInExRootPath = bepinRootPath ?? string.Empty;
             ConfigPath = Path.Combine(BepInExRootPath, "config");
             BepInExConfigPath = Path.Combine(ConfigPath, "BepInEx.cfg");
-            PluginPath = Path.Combine(BepInExRootPath, "plugins");
+            PluginPath = Path.Combine(GameRootPath, "Mods");
             PatcherPluginPath = Path.Combine(BepInExRootPath, "patchers");
             BepInExAssemblyDirectory = Path.Combine(BepInExRootPath, "core");
+#if BEPINEX_CORE
+            BepInExAssemblyPath = Path.Combine(BepInExAssemblyDirectory, "BepInEx.Core.dll");
+#else
             BepInExAssemblyPath = Path.Combine(BepInExAssemblyDirectory, "BepInEx.dll");
+#endif
             CachePath = Path.Combine(BepInExRootPath, "cache");
-            DllSearchPaths = new[] { ManagedPath };
+            DllSearchPaths = string.IsNullOrEmpty(ManagedPath) ? new string[0] : new[] { ManagedPath };
         }
     }
 
@@ -237,7 +305,11 @@ namespace BepInEx
 
         public static string ConvertToWWWFormat(string path) => "file://" + path.Replace('\\', '/');
 
+#if BEPINEX_CORE
+        public static bool IsNullOrWhiteSpace(this string self) => string.IsNullOrWhiteSpace(self);
+#else
         public static bool IsNullOrWhiteSpace(this string self) => self?.All(char.IsWhiteSpace) ?? true;
+#endif
 
         public static IEnumerable<TNode> TopologicalSort<TNode>(IEnumerable<TNode> nodes, Func<TNode, IEnumerable<TNode>> dependencySelector)
         {
@@ -270,6 +342,8 @@ namespace BepInEx
         public static bool TryResolveDllAssembly(AssemblyName assemblyName, string directory, out Assembly assembly)
         {
             assembly = null;
+            if (!Directory.Exists(directory))
+                return false;
             foreach (var dir in new[] { directory }.Concat(Directory.GetDirectories(directory, "*", SearchOption.AllDirectories)))
             {
                 var path = Path.Combine(dir, assemblyName.Name + ".dll");
@@ -277,7 +351,11 @@ namespace BepInEx
                     continue;
                 try
                 {
+#if BEPINEX_CORE
+                    assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path));
+#else
                     assembly = Assembly.LoadFile(path);
+#endif
                     return true;
                 }
                 catch (Exception)
@@ -327,7 +405,11 @@ namespace BepInEx
     }
 
     /// <summary>Runs actions on Unity's main thread.</summary>
+#if BEPINEX_CORE
+    public sealed class ThreadingHelper : ISynchronizeInvoke
+#else
     public sealed class ThreadingHelper : MonoBehaviour, ISynchronizeInvoke
+#endif
     {
         sealed class InvokeResult : IAsyncResult
         {
@@ -350,11 +432,21 @@ namespace BepInEx
         Action _invokeList;
         Thread _mainThread;
 
+#if BEPINEX_CORE
+        public static ThreadingHelper Instance { get; } = new ThreadingHelper();
+#else
         public static ThreadingHelper Instance { get; private set; }
+#endif
         public static ISynchronizeInvoke SynchronizingObject => Instance;
 
         public bool InvokeRequired => _mainThread == null || _mainThread != Thread.CurrentThread;
 
+#if BEPINEX_CORE
+        internal void InitializeMainThread()
+        {
+            _mainThread = Thread.CurrentThread;
+        }
+#else
         internal static void Initialize()
         {
             var obj = new GameObject("BepInEx_ThreadingHelper");
@@ -363,6 +455,7 @@ namespace BepInEx
             // Initialize runs on the main thread, so InvokeRequired is right before the first Update.
             Instance._mainThread = Thread.CurrentThread;
         }
+#endif
 
         public void StartSyncInvoke(Action action)
         {
@@ -372,7 +465,7 @@ namespace BepInEx
                 _invokeList += action;
         }
 
-        void Update()
+        internal void Update()
         {
             _mainThread ??= Thread.CurrentThread;
             if (_invokeList == null)
@@ -398,6 +491,8 @@ namespace BepInEx
 
         public void StartAsyncInvoke(Func<Action> action)
         {
+            if (action == null)
+                throw new ArgumentNullException(nameof(action));
             void DoWork(object _)
             {
                 try
@@ -456,6 +551,161 @@ namespace BepInEx
         object ISynchronizeInvoke.Invoke(Delegate method, object[] args) => ((ISynchronizeInvoke)this).EndInvoke(((ISynchronizeInvoke)this).BeginInvoke(method, args));
     }
 
+    // Shared between Mono Chainloader and IL2CPPChainloader: newest of each GUID, process filter,
+    // incompatibilities, dependency cycles, topological order, and hard/soft dependencies.
+    internal static class PluginResolver
+    {
+        internal static void Resolve(
+            List<PluginInfo> list,
+            List<string> dependencyErrors,
+            Action<PluginInfo, string, string> onFailed,
+            Func<PluginInfo, bool> load)
+        {
+            var dependencyDict = new SortedDictionary<string, IEnumerable<string>>(StringComparer.InvariantCultureIgnoreCase);
+            var pluginsByGUID = new Dictionary<string, PluginInfo>(StringComparer.InvariantCultureIgnoreCase);
+            foreach (var group in list.GroupBy(info => info.Metadata.GUID, StringComparer.InvariantCultureIgnoreCase))
+            {
+                PluginInfo loaded = null;
+                foreach (var info in group.OrderByDescending(x => x.Metadata.Version))
+                {
+                    if (loaded != null)
+                    {
+                        Logging.Logger.LogWarning($"Skipping [{info}] because a newer version exists ({loaded})");
+                        continue;
+                    }
+                    var processes = (info.Processes ?? Enumerable.Empty<BepInProcess>()).ToList();
+                    if (processes.Count != 0 && processes.All(x => !string.Equals(x.ProcessName.Replace(".exe", ""), Paths.ProcessName, StringComparison.InvariantCultureIgnoreCase)))
+                    {
+                        Logging.Logger.LogWarning($"Skipping [{info}] because of process filters ({string.Join(", ", processes.Select(p => p.ProcessName).ToArray())})");
+                        continue;
+                    }
+                    loaded = info;
+                    var deps = info.Dependencies ?? Enumerable.Empty<BepInDependency>();
+                    dependencyDict[info.Metadata.GUID] = deps.Select(d => d.DependencyGUID);
+                    pluginsByGUID[info.Metadata.GUID] = info;
+                }
+            }
+
+            foreach (var info in pluginsByGUID.Values.ToList())
+            {
+                var incompats = info.Incompatibilities ?? Enumerable.Empty<BepInIncompatibility>();
+                if (!incompats.Any(x => pluginsByGUID.ContainsKey(x.IncompatibilityGUID)))
+                    continue;
+                pluginsByGUID.Remove(info.Metadata.GUID);
+                dependencyDict.Remove(info.Metadata.GUID);
+                var incompatible = incompats.Select(x => x.IncompatibilityGUID).Where(pluginsByGUID.ContainsKey).ToArray();
+                var message = $"Could not load [{info}] because it is incompatible with: {string.Join(", ", incompatible)}";
+                dependencyErrors.Add(message);
+                Logging.Logger.LogError(message);
+                onFailed(info, "plugin.incompatible", string.Join(", ", incompatible));
+            }
+
+            // BepInEx stops every plugin on a dependency cycle; here only the plugins in a cycle fail.
+            bool Reaches(string from, string target, HashSet<string> seen)
+                => dependencyDict.TryGetValue(from, out var deps) && deps.Any(d => StringComparer.InvariantCultureIgnoreCase.Equals(d, target) || (seen.Add(d) && Reaches(d, target, seen)));
+
+            foreach (var guid in dependencyDict.Keys.Where(g => Reaches(g, g, new HashSet<string>(StringComparer.InvariantCultureIgnoreCase))).ToList())
+            {
+                var info = pluginsByGUID[guid];
+                pluginsByGUID.Remove(guid);
+                dependencyDict.Remove(guid);
+                var message = $"Could not load [{info}] because it has a cyclic dependency";
+                dependencyErrors.Add(message);
+                Logging.Logger.LogError(message);
+                onFailed(info, "plugin.dependency", null);
+            }
+
+            var emptyDependencies = new string[0];
+            var sorted = Utility.TopologicalSort(dependencyDict.Keys, x => dependencyDict.TryGetValue(x, out var deps) ? deps : emptyDependencies).ToList();
+            var invalidPlugins = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
+            var processedPlugins = new Dictionary<string, Version>(StringComparer.InvariantCultureIgnoreCase);
+            foreach (var guid in sorted)
+            {
+                if (!pluginsByGUID.TryGetValue(guid, out var info))
+                    continue;
+                var dependsOnInvalidPlugin = false;
+                var missing = new List<BepInDependency>();
+                foreach (var dependency in info.Dependencies ?? Enumerable.Empty<BepInDependency>())
+                {
+                    if (!processedPlugins.TryGetValue(dependency.DependencyGUID, out var version) || version < dependency.MinimumVersion)
+                    {
+                        if (IsHardDependency(dependency))
+                            missing.Add(dependency);
+                    }
+                    else if (invalidPlugins.Contains(dependency.DependencyGUID) && IsHardDependency(dependency))
+                    {
+                        dependsOnInvalidPlugin = true;
+                        break;
+                    }
+                }
+                processedPlugins[guid] = info.Metadata.Version;
+
+                if (dependsOnInvalidPlugin)
+                {
+                    var message = $"Skipping [{info}] because it has a dependency that was not loaded. See previous errors for details.";
+                    dependencyErrors.Add(message);
+                    Logging.Logger.LogWarning(message);
+                    onFailed(info, "plugin.dependency", null);
+                    invalidPlugins.Add(guid);
+                    continue;
+                }
+                if (missing.Count != 0)
+                {
+                    var names = missing.Select(s => IsEmptyVersion(s.MinimumVersion) ? s.DependencyGUID : $"{s.DependencyGUID} (v{s.MinimumVersion} or newer)").ToArray();
+                    var message = $"Could not load [{info}] because it has missing dependencies: {string.Join(", ", names)}";
+                    dependencyErrors.Add(message);
+                    Logging.Logger.LogError(message);
+                    var shortNames = missing.Select(s => IsEmptyVersion(s.MinimumVersion) ? s.DependencyGUID : $"{s.DependencyGUID} v{s.MinimumVersion}+").ToArray();
+                    onFailed(info, "plugin.missing", string.Join(", ", shortNames));
+                    invalidPlugins.Add(guid);
+                    continue;
+                }
+
+                if (!load(info))
+                    invalidPlugins.Add(guid);
+            }
+        }
+
+        static bool IsEmptyVersion(Version v) => v == null || (v.Major == 0 && v.Minor == 0 && v.Build <= 0 && v.Revision <= 0);
+
+        static bool IsHardDependency(BepInDependency dep) => (dep.Flags & BepInDependency.DependencyFlags.HardDependency) != 0;
+    }
+
+    // A plugin installed in Mods/<folder>/ brings the native libraries a hand install puts in the game folder, where
+    // nothing looks in the folder. On Linux run.sh puts the folder on LD_LIBRARY_PATH, read only at start. Windows
+    // searches PATH, so the folder joins it. Qt looks for its plugins (platforms/) beside the executable unless
+    // QT_PLUGIN_PATH says otherwise.
+    internal static class Native
+    {
+        internal static void Prepare(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                return;
+            try
+            {
+                if (Directory.Exists(Path.Combine(dir, "platforms")))
+                    Prepend("QT_PLUGIN_PATH", dir);
+#if BEPINEX_CORE
+                if (OperatingSystem.IsWindows())
+#else
+                if (Application.platform == RuntimePlatform.WindowsPlayer)
+#endif
+                    Prepend("PATH", dir);
+            }
+            catch (Exception e)
+            {
+                Logging.Logger.LogWarning($"Native libraries in {dir}: {e.Message}");
+            }
+        }
+
+        static void Prepend(string name, string dir)
+        {
+            var value = Environment.GetEnvironmentVariable(name);
+            Environment.SetEnvironmentVariable(name, string.IsNullOrEmpty(value) ? dir : dir + Path.PathSeparator + value);
+        }
+    }
+
+#if !BEPINEX_CORE
     public interface IInputSystem
     {
         Vector3 mousePosition { get; }
@@ -503,4 +753,5 @@ namespace BepInEx
         public bool GetMouseButtonUp(int button) => Input.GetMouseButtonUp(button);
         public void ResetInputAxes() => Input.ResetInputAxes();
     }
+#endif
 }

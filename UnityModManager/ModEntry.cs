@@ -438,6 +438,9 @@ namespace UnityModManagerNet
                             mErrorOnLoading = true;
                             this.Logger.Error($"Error loading file '{assemblyPath}'.");
                             this.Logger.LogException(exception);
+#if IL2CPP
+                            WarnIfMonoIncompatible(exception);
+#endif
                             return false;
                         }
                     }
@@ -493,6 +496,9 @@ namespace UnityModManagerNet
                             mErrorOnLoading = true;
                             this.Logger.Error($"Error loading file '{assemblyPath}'.");
                             this.Logger.LogException(exception);
+#if IL2CPP
+                            WarnIfMonoIncompatible(exception);
+#endif
                             return false;
                         }
                     }
@@ -517,6 +523,9 @@ namespace UnityModManagerNet
                     {
                         mErrorOnLoading = true;
                         this.Logger.Log(e.ToString());
+#if IL2CPP
+                        WarnIfMonoIncompatible(e);
+#endif
                         return false;
                     }
 
@@ -681,10 +690,25 @@ namespace UnityModManagerNet
                 {
                     this.Logger.Error($"Error trying to call '{namespaceClassnameMethodname}'.");
                     this.Logger.LogException(exception);
+#if IL2CPP
+                    WarnIfMonoIncompatible(exception);
+#endif
                 }
 
                 return false;
             }
+
+#if IL2CPP
+            private void WarnIfMonoIncompatible(Exception e)
+            {
+                var inner = e is TargetInvocationException tie && tie.InnerException != null ? tie.InnerException : e;
+                if (inner is FileNotFoundException || inner is FileLoadException || inner is BadImageFormatException
+                    || inner is TypeLoadException || inner is MissingMemberException)
+                {
+                    this.Logger.Warning($"Mod '{Info.Id}' failed to load on IL2CPP ({inner.GetType().Name}: {inner.Message}). It may be a Mono-only UMM mod incompatible with IL2CPP.");
+                }
+            }
+#endif
 
             MethodInfo FindMethod(string namespaceClassnameMethodname, Type[] types, bool showLog = true)
             {

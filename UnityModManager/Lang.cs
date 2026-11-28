@@ -24,7 +24,7 @@ namespace UnityModManagerNet
             static string systemLanguage;
             static bool languagesRead;
 
-            static string LangPath(string file) => Path.Combine(Path.Combine(Path.GetDirectoryName(typeof(UI).Assembly.Location), "lang"), file);
+            static string LangPath(string file) => Path.Combine(Path.Combine(ManagerDir, "lang"), file);
 
             static void ReadLanguages()
             {

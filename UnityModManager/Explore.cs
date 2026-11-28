@@ -17,8 +17,8 @@ namespace UnityModManagerNet
         /// </summary>
         internal static class Installer
         {
-            static readonly string root = Path.GetDirectoryName(Path.GetDirectoryName(typeof(Installer).Assembly.Location));
-            static readonly string program = Path.Combine(Path.Combine(Path.Combine(root, "NeoUMM"), "bin"), Path.DirectorySeparatorChar == '\\' ? "neoumm.exe" : "neoumm");
+            static string root => GameRootDir;
+            static string program => Path.Combine(Path.Combine(Path.Combine(root, "NeoUMM"), "bin"), Path.DirectorySeparatorChar == '\\' ? "neoumm.exe" : "neoumm");
             static readonly Queue<Action> done = new Queue<Action>();
 
             public static bool Available => File.Exists(program);
@@ -230,6 +230,9 @@ namespace UnityModManagerNet
             }
 
             // From the branch picked for it, which it follows from then on; unpicked, the installer chooses.
+#if IL2CPP
+            [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
+#endif
             void Install(FoundMod mod)
             {
                 mInstalls[mod.slug] = null;
@@ -410,6 +413,9 @@ namespace UnityModManagerNet
 
             // A mod on a provider, laid out as the installer's Explore: name, version, author and tags over the summary,
             // the branches and the install button at the right.
+#if IL2CPP
+            [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
+#endif
             void DrawFound(FoundMod mod)
             {
                 GUILayout.BeginHorizontal(row);

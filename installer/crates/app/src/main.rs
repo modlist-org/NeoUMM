@@ -8,7 +8,7 @@ mod icons;
 #[cfg(windows)]
 mod win;
 
-use neoumm_core::game::{ExistingSetup, GameInstall, GameModule, LoadReport, MigrationPlan, Step};
+use neoumm_core::game::{BootstrapPlan, ExistingSetup, GameInstall, GameModule, LoadReport, MigrationPlan, Step};
 use neoumm_core::journal::{Transaction, TxStatus};
 use neoumm_core::layout::{FoundMod, ModKind};
 use neoumm_core::modules::{IndexEntry, Module};
@@ -65,6 +65,7 @@ struct Scan {
     game: GameInstall,
     setup: ExistingSetup,
     plan: MigrationPlan,
+    boot: BootstrapPlan,
     mods: Vec<FoundMod>,
     st: state::State,
     report: Option<LoadReport>,
@@ -196,6 +197,7 @@ impl App {
             let _ = journal::recover(&g.root);
             let setup = module_of(&g).scan_existing(&g);
             let plan = module_of(&g).migrate(&g, &setup);
+            let boot = module_of(&g).bootstrap(&g);
             if setup.loaders.iter().any(|l| l.kind == "neoumm") {
                 let _ = neoumm_core::game::install_helper(&g.root);
             }
@@ -206,10 +208,11 @@ impl App {
                 history: journal::history(&g.root),
                 pending: pending::load(&g.root).ops.len(),
                 running: g.running(),
-                runtime: neoumm_core::game::runtime_version(&g.root),
+                runtime: neoumm_core::game::runtime_version(&g.root, g.runtime),
                 game: g,
                 setup,
                 plan,
+                boot,
             }))
         });
     }
@@ -424,9 +427,8 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 let queued = x.pending > 0 && !x.running;
                 // A NeoUMM older than this installer's is updated on its own (a newer or unknown one is left alone),
                 // whether or not a migration waits.
-                let boot = module_of(&x.game).bootstrap(&x.game);
-                let outdated = (neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &boot) && !s.runtime_tried.contains(&x.game.root))
-                    .then(|| (x.runtime.clone().unwrap_or_default(), boot.version.clone()));
+                let outdated = (neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &x.boot) && !s.runtime_tried.contains(&x.game.root))
+                    .then(|| (x.runtime.clone().unwrap_or_default(), x.boot.version.clone()));
                 // Which installed mods have branches to choose from (the providers' lists, cached).
                 if !x.st.mods.is_empty() {
                     let (g, ps) = (x.game.clone(), s.providers());
@@ -896,7 +898,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
             card(k, "pending").child(label(k, t!("pending.waiting", count = x.pending))),
         );
     }
-    let boot = module_of(&x.game).bootstrap(&x.game);
+    let boot = &x.boot;
     if x.game.store == "steam" && !boot.launch_option_ok(x.setup.launch_option.as_deref()) {
         let opt = boot.launch_option.clone().unwrap_or_default();
         out = out.child(
@@ -1174,11 +1176,11 @@ fn settings_screen(s: &App, k: &Kit) -> El {
     let mut out = col().key("settings").w_full().gap(12.0);
     // Game
     if let Some(x) = &s.scan {
-        let boot = module_of(&x.game).bootstrap(&x.game);
+        let boot = &x.boot;
         let mut c = card(k, "game")
             .child(heading(k, t!("settings.game")))
             .child(label(k, x.game.root.display().to_string()))
-            .child(muted(k, format!("{} {} · {:?} · {:?} · {}{}", x.game.name, x.game.version, x.game.platform, x.game.runtime, x.game.store, x.game.branch.as_deref().map(|b| format!(" ({b})")).unwrap_or_default())))
+            .child(muted(k, format!("{} {} · {:?} · {} · {}{}", x.game.name, x.game.version, x.game.platform, runtime_label(x.game.runtime), x.game.store, x.game.branch.as_deref().map(|b| format!(" ({b})")).unwrap_or_default())))
             .child(muted(k, if x.setup.neoumm_current { t!("settings.neoumm_installed", version = boot.version) } else { t!("settings.neoumm_missing", version = boot.version) }));
         if let Some(opt) = &boot.launch_option {
             c = c.child(row().gap(8.0).center_y().child(muted(k, t!("launch_option.label"))).child(copyable(k, opt.clone())).child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t!("launch_option.set"), "success") } else { tag(k, t!("launch_option.not_set"), "warning") }));
@@ -1357,13 +1359,21 @@ fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
         .child(col().key(format!("wizard-{at:?}")).w_full().gap(12.0).child(body).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)))
 }
 
+fn runtime_label(r: neoumm_core::game::Runtime) -> &'static str {
+    match r {
+        neoumm_core::game::Runtime::Mono => t!("runtime.mono"),
+        neoumm_core::game::Runtime::Il2cpp => t!("runtime.il2cpp"),
+        neoumm_core::game::Runtime::Unknown => t!("runtime.unknown"),
+    }
+}
+
 fn wizard_detect(s: &App, k: &Kit) -> El {
     let mut out = col().w_full().gap(10.0).child(label(k, t!("wizard.pick")));
     for g in &s.games {
         let g2 = g.clone();
         out = out.child(
             card(k, format!("game-{}", g.root.display()))
-                .child(row().w_full().gap(10.0).center_y().child(heading(k, format!("{} {}", g.name, g.version))).child(if g.official { Badge::new(t!("wizard.official")).build(k) } else { el() }).child(muted(k, format!("{:?} · {}{}", g.platform, g.store, g.branch.as_deref().map(|b| format!(" · {b}")).unwrap_or_default()))).child(spacer()).child(Button::new(t!("wizard.use_this")).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(move |s: &mut App| pick_game(s, g2.clone())).build(k)))
+                .child(row().w_full().gap(10.0).center_y().child(heading(k, format!("{} {}", g.name, g.version))).child(if g.official { Badge::new(t!("wizard.official")).build(k) } else { el() }).child(muted(k, format!("{:?} · {} · {}{}", g.platform, runtime_label(g.runtime), g.store, g.branch.as_deref().map(|b| format!(" · {b}")).unwrap_or_default()))).child(spacer()).child(Button::new(t!("wizard.use_this")).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(move |s: &mut App| pick_game(s, g2.clone())).build(k)))
                 .child(muted(k, g.root.display().to_string())),
         );
     }
@@ -1418,7 +1428,11 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
         };
         changes = changes.child(col().gap(2.0).child(label(k, what)).child(muted(k, why.clone())));
     }
-    changes = changes.child(label(k, t!("wizard.install_runtime", version = p.runtime_version, count = module_of(&x.game).bootstrap(&x.game).files.len())));
+    let boot = &x.boot;
+    changes = changes.child(label(k, t!("wizard.install_runtime", version = p.runtime_version, count = boot.files.len())));
+    if let Some(rid) = boot.dotnet {
+        changes = changes.child(label(k, t!("wizard.install_dotnet", version = neoumm_core::dotnet::VERSION, rid = rid.as_str())));
+    }
     out = out.child(changes);
     if !p.kept.is_empty() {
         out = out.child(card(k, "kept").child(heading(k, t!("wizard.kept"))).child(text(p.kept.join(", ")).font(k.ty.small).color(k.c.text_muted).wrap()));
@@ -1444,7 +1458,7 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
 fn wizard_done(s: &App, k: &Kit) -> El {
     let mut out = col().w_full().gap(10.0).child(row().gap(8.0).center_y().child(tag(k, t!("outcome.done"), "success")).child(label(k, t!("wizard.migrated"))));
     if let Some(x) = &s.scan {
-        let boot = module_of(&x.game).bootstrap(&x.game);
+        let boot = &x.boot;
         if let Some(opt) = &boot.launch_option {
             out = out.child(
                 card(k, "launch")
@@ -1518,6 +1532,7 @@ fn demo_scan() -> Scan {
         launch_option: Some("./run.sh %command%".into()),
     };
     let tx = |id: &str, kind: &str, d: &str, status| Transaction { schema: 1, id: id.into(), kind: kind.into(), description: d.into(), created: "2026-11-09T13:00:00Z".into(), status, entries: vec![], conflicts: vec![] };
+    let boot = module_of(&game).bootstrap(&game);
     Scan {
         setup: ExistingSetup {
             loaders: vec![Loader { kind: "melonloader".into(), detail: "0.7.3".into() }, Loader { kind: "ummbridge".into(), detail: String::new() }],
@@ -1527,6 +1542,7 @@ fn demo_scan() -> Scan {
             launch_option: Some("./run.sh %command%".into()),
         },
         plan,
+        boot,
         mods,
         st,
         report: Some(LoadReport { loaded: 4, total: 5, failed: vec!["Example Mod".into()] }),

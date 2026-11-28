@@ -1,7 +1,13 @@
 ﻿using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
+#if IL2CPP
+using System.Runtime.Loader;
+#endif
 using UnityEngine;
 
 namespace UnityModManagerNet
@@ -15,6 +21,9 @@ namespace UnityModManagerNet
         static class Melons
         {
             static bool started;
+#if IL2CPP
+            static Assembly melonAssembly;
+#endif
 
             /// <summary>
             /// Plugins and MelonLoader's early events; runs before the UMM mods load.
@@ -23,7 +32,11 @@ namespace UnityModManagerNet
             {
                 try
                 {
+#if IL2CPP
+                    var gameRoot = !string.IsNullOrEmpty(Il2CppGameRoot) ? Il2CppGameRoot : Path.GetDirectoryName(Application.dataPath);
+#else
                     var gameRoot = Path.GetDirectoryName(Application.dataPath);
+#endif
                     var baseDirectory = Path.GetFullPath(gameRoot);
                     if (!HasMelons(modsPath))
                         return;
@@ -64,6 +77,70 @@ namespace UnityModManagerNet
             static bool HasMelons(string dir)
                 => Directory.Exists(dir) && (Directory.GetFiles(dir, "*.dll").Length > 0 || Directory.GetDirectories(dir).Any(d => File.Exists(Path.Combine(d, "manifest.json")) || (!Directory.GetFiles(d).Any(f => Path.GetFileName(f).ToLowerInvariant().StartsWith("info.json")) && Directory.GetFiles(d, "*.dll").Length > 0 && !BepInExPlugins.ModFolders().Contains(d))));
 
+#if IL2CPP
+            static void StartPlugins(string baseDirectory, string gameRoot)
+            {
+                var dllPath = Path.Combine(Il2CppDir, "MelonLoader.dll");
+                if (!File.Exists(dllPath))
+                {
+                    Logger.Log($"MelonLoader.dll not found at '{dllPath}'; skipping MelonLoader mods.");
+                    started = false;
+                    return;
+                }
+                melonAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(dllPath);
+                var hostType = melonAssembly.GetType("MelonLoader.Host", false);
+                var startPlugins = hostType?.GetMethod("StartPlugins", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null,
+                    new[] { typeof(string), typeof(string), typeof(string), typeof(ICollection<string>), typeof(Action<int, string, string>) }, null);
+                if (startPlugins == null)
+                {
+                    Logger.Error("MelonLoader.Host.StartPlugins not found in MelonLoader.dll.");
+                    started = false;
+                    return;
+                }
+                startPlugins.Invoke(null, new object[] { baseDirectory, gameRoot, modsPath, (ICollection<string>)BepInExPlugins.ModFolders(), new Action<int, string, string>(Log) });
+            }
+
+            static void StartModsCore()
+            {
+                var startMods = melonAssembly?.GetType("MelonLoader.Host", false)?.GetMethod("StartMods", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, Type.EmptyTypes, null);
+                startMods?.Invoke(null, null);
+            }
+
+            // shortcut: lists only melons that registered; ones that failed are in the log only.
+            static void ListMelons()
+            {
+                if (melonAssembly == null)
+                    return;
+                var melonBaseType = melonAssembly.GetType("MelonLoader.MelonBase", false);
+                var melonPluginType = melonAssembly.GetType("MelonLoader.MelonPlugin", false);
+                var registeredProp = melonBaseType?.GetProperty("RegisteredMelons", BindingFlags.Public | BindingFlags.Static);
+                if (registeredProp?.GetValue(null, null) is not IEnumerable registered)
+                    return;
+                foreach (var melon in registered)
+                {
+                    if (melon == null)
+                        continue;
+                    var info = melon.GetType().GetProperty("Info", BindingFlags.Public | BindingFlags.Instance)?.GetValue(melon, null);
+                    if (info == null)
+                        continue;
+                    var infoType = info.GetType();
+                    var name = ReadMember(infoType, info, "Name");
+                    var ver = ReadMember(infoType, info, "Version");
+                    var author = ReadMember(infoType, info, "Author");
+                    var kind = melonPluginType != null && melonPluginType.IsInstanceOfType(melon) ? "kind.plugin" : "kind.mod";
+                    externalMods.Add(new ExternalMod("MelonLoader", name, ver, kind, null, string.IsNullOrEmpty(author) ? null : author));
+                }
+            }
+
+            static string ReadMember(Type type, object instance, string name)
+            {
+                var prop = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+                if (prop != null)
+                    return prop.GetValue(instance, null)?.ToString();
+                var field = type.GetField(name, BindingFlags.Public | BindingFlags.Instance);
+                return field?.GetValue(instance)?.ToString();
+            }
+#else
             [MethodImpl(MethodImplOptions.NoInlining)]
             static void StartPlugins(string baseDirectory, string gameRoot) => MelonLoader.Host.StartPlugins(baseDirectory, gameRoot, modsPath, BepInExPlugins.ModFolders(), Log);
 
@@ -77,9 +154,10 @@ namespace UnityModManagerNet
                 foreach (var melon in MelonLoader.MelonBase.RegisteredMelons)
                 {
                     var kind = melon is MelonLoader.MelonPlugin ? "kind.plugin" : "kind.mod";
-                    UI.externalMods.Add(new UI.ExternalMod("MelonLoader", melon.Info.Name, melon.Info.Version, kind, null, string.IsNullOrEmpty(melon.Info.Author) ? null : melon.Info.Author));
+                    externalMods.Add(new ExternalMod("MelonLoader", melon.Info.Name, melon.Info.Version, kind, null, string.IsNullOrEmpty(melon.Info.Author) ? null : melon.Info.Author));
                 }
             }
+#endif
 
             internal static void Log(int kind, string section, string text)
             {

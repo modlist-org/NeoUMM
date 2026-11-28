@@ -4,8 +4,9 @@
 
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <TargetFramework>net35</TargetFramework>
+    <TargetFrameworks>net35;net6.0</TargetFrameworks>
     <LangVersion>latest</LangVersion>
+    <RestoreAdditionalProjectSources>https://api.nuget.org/v3/index.json;https://nuget.samboy.dev/v3/index.json;https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
 
     <AssemblyName>UnityModManager</AssemblyName>
     <RootNamespace>UnityModManagerNet</RootNamespace>
@@ -13,6 +14,11 @@
     <!-- Year-based (26.x = 2026): above every UMM 0.x, so mods' ManagerVersion checks pass and UMM's installer never
          offers to "update" a NeoUMM install back to UMM. Mods and UMM's installer read the assembly version. -->
     <Version>26.0.2</Version>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net6.0'">
+    <DefineConstants>$(DefineConstants);IL2CPP</DefineConstants>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -33,13 +39,16 @@
 
   <ItemGroup>
     <PackageReference Include="dnlib" Version="3.1.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net35'">
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net35'">
     <!-- NeoUMM's Harmony fork, merged with MonoMod like the upstream "fat" build. -->
     <ProjectReference Include="..\Harmony\Harmony\Harmony.csproj" SetConfiguration="Configuration=ReleaseFat" SetTargetFramework="TargetFramework=net35" />
     <!-- Runs HarmonyX IL manipulators; brings the MonoMod.Utils and Mono.Cecil that HarmonyX mods compile against. -->
@@ -50,7 +59,7 @@
     <ProjectReference Include="..\BepInEx\BepInEx.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net35'">
     <Reference Include="UnityEngine">
       <HintPath>..\lib\UnityEngine.dll</HintPath>
       <Private>false</Private>
@@ -61,8 +70,19 @@
     </Reference>
   </ItemGroup>
 
+  <ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
+    <PackageReference Include="Il2CppInterop.Runtime" Version="1.5.3" />
+    <PackageReference Include="HarmonyX" Version="2.10.2" />
+    <PackageReference Include="MonoMod.RuntimeDetour" Version="22.7.31.1" />
+    <PackageReference Include="Il2CppInterop.ReferenceLibs" Version="1.0.0" PrivateAssets="all" IncludeAssets="compile" />
+    <!-- Compile-time-only stubs matching Il2CppInterop.Generator output; resolved from <game>/NeoUMM/interop/ at runtime. -->
+    <ProjectReference Include="..\Il2CppStubs\UnityEngine.IMGUIModule\UnityEngine.IMGUIModule.csproj" Private="false" />
+    <ProjectReference Include="..\Il2CppStubs\UnityEngine.TextRenderingModule\UnityEngine.TextRenderingModule.csproj" Private="false" />
+    <ProjectReference Include="..\Il2CppStubs\UnityEngine.InputLegacyModule\UnityEngine.InputLegacyModule.csproj" Private="false" />
+  </ItemGroup>
+
   <!-- Release layout: extract dist/ into the game folder. -->
-  <Target Name="Dist" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+  <Target Name="Dist" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' And '$(TargetFramework)' == 'net35'">
     <PropertyGroup>
       <DistDir>$(MSBuildProjectDirectory)/../dist/</DistDir>
       <LibDir>$(MSBuildProjectDirectory)/../lib/</LibDir>
@@ -77,6 +97,39 @@
     <Copy SourceFiles="$(LibDir)winhttp_x64.dll" DestinationFiles="$(DistDir)winhttp.dll" />
     <Copy SourceFiles="$(LibDir)libdoorstop_x64.so" DestinationFiles="$(DistDir)libdoorstop.so" />
     <Copy SourceFiles="$(LibDir)libdoorstop.dylib;$(LibDir)run.sh;$(LibDir)doorstop_config.ini" DestinationFolder="$(DistDir)" />
+  </Target>
+
+  <!-- Release layout for IL2CPP (net6.0): emitted into dist/UnityModManager/il2cpp/, strictly excluding compile-time stubs. -->
+  <Target Name="DistIl2Cpp" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' And '$(TargetFramework)' == 'net6.0' And '$(BuildDist)' != 'false'">
+    <PropertyGroup>
+      <DistDir>$(MSBuildProjectDirectory)/../dist/</DistDir>
+      <Il2CppDistDir>$(DistDir)UnityModManager/il2cpp/</Il2CppDistDir>
+      <BootstrapOutDir>$(MSBuildProjectDirectory)/../Il2CppBootstrap/bin/Release/net6.0/</BootstrapOutDir>
+      <MelonIl2CppOutDir>$(MSBuildProjectDirectory)/../MelonLoader/bin/Release/net6.0/</MelonIl2CppOutDir>
+      <BepInExCoreOutDir>$(MSBuildProjectDirectory)/../BepInEx.Il2Cpp/BepInEx.Core/bin/Release/net6.0/</BepInExCoreOutDir>
+      <BepInExIl2CppOutDir>$(MSBuildProjectDirectory)/../BepInEx.Il2Cpp/BepInEx.Unity.IL2CPP/bin/Release/net6.0/</BepInExIl2CppOutDir>
+    </PropertyGroup>
+    <MSBuild Projects="..\Il2CppBootstrap\NeoUMM.Il2Cpp.Bootstrap.csproj;..\MelonLoader\MelonLoader.csproj;..\BepInEx.Il2Cpp\BepInEx.Unity.IL2CPP\BepInEx.Unity.IL2CPP.csproj"
+             Targets="Restore"
+             Properties="ExcludeRestorePackageImports=true"
+             RemoveProperties="TargetFramework;Configuration" />
+    <MSBuild Projects="..\Il2CppBootstrap\NeoUMM.Il2Cpp.Bootstrap.csproj;..\MelonLoader\MelonLoader.csproj;..\BepInEx.Il2Cpp\BepInEx.Unity.IL2CPP\BepInEx.Unity.IL2CPP.csproj"
+             Targets="Build"
+             Properties="Configuration=Release;TargetFramework=net6.0" />
+    <ItemGroup>
+      <Il2CppUmmFiles Include="$(TargetDir)*.dll;$(TargetDir)UnityModManager.xml" Exclude="$(TargetDir)Il2Cppmscorlib.dll;$(TargetDir)UnityEngine*.dll" />
+      <Il2CppBootstrapFiles Include="$(BootstrapOutDir)*.dll" Exclude="$(BootstrapOutDir)Il2Cppmscorlib.dll;$(BootstrapOutDir)UnityEngine*.dll" />
+      <Il2CppMelonFiles Include="$(MelonIl2CppOutDir)MelonLoader.dll" />
+      <Il2CppBepInExFiles Include="$(BepInExCoreOutDir)BepInEx.Core.dll;$(BepInExIl2CppOutDir)BepInEx.Unity.IL2CPP.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(Il2CppUmmFiles)" DestinationFolder="$(Il2CppDistDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(Il2CppBootstrapFiles)" DestinationFolder="$(Il2CppDistDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(Il2CppMelonFiles)" DestinationFolder="$(Il2CppDistDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(Il2CppBepInExFiles)" DestinationFolder="$(Il2CppDistDir)" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <Il2CppForbiddenFiles Include="$(Il2CppDistDir)Il2Cppmscorlib.dll;$(Il2CppDistDir)UnityEngine*.dll" />
+    </ItemGroup>
+    <Delete Files="@(Il2CppForbiddenFiles)" Condition="'@(Il2CppForbiddenFiles)' != ''" />
   </Target>
 
 </Project>

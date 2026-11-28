@@ -3,6 +3,10 @@ using System.IO;
 using System.Reflection;
 using UnityEngine;
 using HarmonyLib;
+#if IL2CPP
+using Il2CppInterop.Runtime;
+using UnityEngine.Events;
+#endif
 
 namespace UnityModManagerNet
 {
@@ -23,7 +27,11 @@ namespace UnityModManagerNet
             }
             catch (Exception e)
             {
+#if IL2CPP
+                UnityModManager.Logger.LogException("Injector", e);
+#else
                 Debug.LogException(e);
+#endif
                 UnityModManager.OpenUnityFileLog();
             }
         }
@@ -101,11 +109,21 @@ namespace UnityModManagerNet
             Run();
         }
 
+#if IL2CPP
+        static UnityAction<UnityEngine.SceneManagement.Scene, UnityEngine.SceneManagement.LoadSceneMode> firstSceneDelegate;
+#endif
+
         static void StartOnFirstScene()
         {
             try
             {
+#if IL2CPP
+                firstSceneDelegate = DelegateSupport.ConvertDelegate<UnityAction<UnityEngine.SceneManagement.Scene, UnityEngine.SceneManagement.LoadSceneMode>>(
+                    new Action<UnityEngine.SceneManagement.Scene, UnityEngine.SceneManagement.LoadSceneMode>(OnFirstSceneLoaded));
+                UnityEngine.SceneManagement.SceneManager.sceneLoaded += firstSceneDelegate;
+#else
                 UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnFirstSceneLoaded;
+#endif
                 UnityModManager.Logger.Log("Mods will start with the first scene.");
             }
             catch (Exception e)
@@ -117,7 +135,15 @@ namespace UnityModManagerNet
 
         static void OnFirstSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
         {
+#if IL2CPP
+            if (firstSceneDelegate != null)
+            {
+                UnityEngine.SceneManagement.SceneManager.sceneLoaded -= firstSceneDelegate;
+                firstSceneDelegate = null;
+            }
+#else
             UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnFirstSceneLoaded;
+#endif
             Start();
         }
 
@@ -128,7 +154,7 @@ namespace UnityModManagerNet
             {
                 UnityModManager.Logger.Error($"Can't load UI.");
             }
-            UnityModManager.UI.Instance.FirstLaunch();
+            UnityModManager.UI.Instance?.FirstLaunch();
         }
     }
 }

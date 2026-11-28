@@ -292,7 +292,7 @@ namespace MelonLoader
             if (type == typeof(Color32))
             {
                 var f = Floats(value, type, 4);
-                return new Color32((byte)f[0], (byte)f[1], (byte)f[2], (byte)f[3]);
+                return new Color32 { r = (byte)f[0], g = (byte)f[1], b = (byte)f[2], a = (byte)f[3] };
             }
             if (type == typeof(Vector2))
             {

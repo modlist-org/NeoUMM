@@ -4,7 +4,13 @@ using System.Linq;
 using System.Reflection;
 using UnityEngine;
 using UnityEngine.Events;
+#if IL2CPP
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.Attributes;
+using Il2CppInterop.Runtime.Injection;
+#else
 using UnityEngine.UI;
+#endif
 using HarmonyLib;
 
 namespace UnityModManagerNet
@@ -13,19 +19,46 @@ namespace UnityModManagerNet
     {
         public partial class UI : MonoBehaviour
         {
+#if IL2CPP
+            public UI(IntPtr ptr) : base(ptr) { }
+
+            internal static GUI.WindowFunction WrapWindow(Action<int> fn)
+                => DelegateSupport.ConvertDelegate<GUI.WindowFunction>(fn);
+#else
+            internal static GUI.WindowFunction WrapWindow(Action<int> fn)
+                => new GUI.WindowFunction(fn);
+#endif
+
             internal static bool Load()
             {
                 if (Instance) return true;
 
                 try
                 {
+#if IL2CPP
+                    if (!IsUiSupported())
+                    {
+                        Logger.Log("UnityEngine.IMGUIModule or UnityEngine.TextRenderingModule is missing or stripped in this game; skipping in-game UI. Mods will continue running.", "[Manager] [Warning] ");
+                        return false;
+                    }
+                    if (!ClassInjector.IsTypeRegisteredInIl2Cpp<UI>())
+                        ClassInjector.RegisterTypeInIl2Cpp<UI>();
+                    var go = new GameObject { name = typeof(UI).FullName };
+                    DontDestroyOnLoad(go);
+                    go.AddComponent(Il2CppType.Of<UI>());
+#else
                     new GameObject(typeof(UI).FullName, typeof(UI));
+#endif
 
                     return true;
                 }
                 catch (Exception e)
                 {
+#if IL2CPP
+                    Logger.LogException("UI.Load", e);
+#else
                     Debug.LogException(e);
+#endif
                 }
 
                 return false;
@@ -83,10 +116,20 @@ namespace UnityModManagerNet
                 mUIScale = Mathf.Clamp(Params.UIScale, 0.5f, 5f);
                 mExpectedUIScale = mUIScale;
 
-                var harmony = new HarmonyLib.Harmony("UnityModManager.UI");
-                var original = typeof(Screen).GetMethod("set_lockCursor");
-                var prefix = typeof(Screen_lockCursor_Patch).GetMethod("Prefix", BindingFlags.Static | BindingFlags.NonPublic);
-                harmony.Patch(original, new HarmonyMethod(prefix));
+                try
+                {
+                    var original = typeof(Screen).GetMethod("set_lockCursor");
+                    if (original != null)
+                    {
+                        var harmony = new HarmonyLib.Harmony("UnityModManager.UI");
+                        var prefix = typeof(Screen_lockCursor_Patch).GetMethod("Prefix", BindingFlags.Static | BindingFlags.NonPublic);
+                        harmony.Patch(original, new HarmonyMethod(prefix));
+                    }
+                }
+                catch (Exception e)
+                {
+                    Logger.Log($"Could not patch Screen.set_lockCursor (stripped or unsupported in this Unity version): {e.Message}", "[Manager] [Warning] ");
+                }
             }
 
             private void Start()
@@ -126,21 +169,7 @@ namespace UnityModManagerNet
                     Logger.LogException("BindKeyboard", e);
                 }
 
-                var deltaTime = Time.deltaTime;
-                foreach (var mod in modEntries)
-                {
-                    if (mod.Active && mod.OnUpdate != null)
-                    {
-                        try
-                        {
-                            mod.OnUpdate.Invoke(mod, deltaTime);
-                        }
-                        catch (Exception e)
-                        {
-                            mod.Logger.LogException("OnUpdate", e);
-                        }
-                    }
-                }
+                TickUpdate(Time.deltaTime);
 
                 // A hotkey of the user's replaces Ctrl + F10 rather than adding to it.
                 if ((Params.Hotkey.keyCode == KeyCode.None ? Param.DefaultHotkey : Params.Hotkey).Up())
@@ -181,51 +210,45 @@ namespace UnityModManagerNet
 
             private void FixedUpdate()
             {
-                var deltaTime = Time.fixedDeltaTime;
-                foreach (var mod in modEntries)
-                {
-                    if (mod.Active && mod.OnFixedUpdate != null)
-                    {
-                        try
-                        {
-                            mod.OnFixedUpdate.Invoke(mod, deltaTime);
-                        }
-                        catch (Exception e)
-                        {
-                            mod.Logger.LogException("OnFixedUpdate", e);
-                        }
-                    }
-                }
+                TickFixedUpdate(Time.fixedDeltaTime);
             }
 
             private void LateUpdate()
             {
-                var deltaTime = Time.deltaTime;
-                foreach (var mod in modEntries)
-                {
-                    if (mod.Active && mod.OnLateUpdate != null)
-                    {
-                        try
-                        {
-                            mod.OnLateUpdate.Invoke(mod, deltaTime);
-                        }
-                        catch (Exception e)
-                        {
-                            mod.Logger.LogException("OnLateUpdate", e);
-                        }
-                    }
-                }
-
-                Logger.Watcher(deltaTime);
+                TickLateUpdate(Time.deltaTime);
             }
+
+            private GUI.WindowFunction mWindowDelegate;
+            private GUI.WindowFunction mLanguageListDelegate;
+#if IL2CPP
+            private bool mGuiDisabled;
+#endif
 
             private void OnGUI()
             {
+#if IL2CPP
+                if (mGuiDisabled)
+                    return;
+#endif
                 if (!mInit)
                 {
                     mInit = true;
+#if IL2CPP
+                    try
+                    {
+                        PrepareGUI();
+                        ScaleGUI();
+                    }
+                    catch (Exception e)
+                    {
+                        mGuiDisabled = true;
+                        Logger.Log($"In-game UI disabled because IMGUI/TextRendering is incomplete or stripped in this game ({e.GetType().Name}: {e.Message}).", "[Manager] [Warning] ");
+                        return;
+                    }
+#else
                     PrepareGUI();
                     ScaleGUI();
+#endif
                 }
                 GUI.skin = mSkin;
 
@@ -280,7 +303,8 @@ namespace UnityModManagerNet
                     var color = GUI.color;
                     GUI.backgroundColor = Color.white;
                     GUI.color = Color.white;
-                    mWindowRect = GUILayout.Window(0, mWindowRect, WindowFunction, "", window, GUILayout.Width(mWindowSize.x), GUILayout.Height(mWindowSize.y));
+                    mWindowDelegate ??= WrapWindow(WindowFunction);
+                    mWindowRect = GUILayout.Window(0, mWindowRect, mWindowDelegate, "", window, GUILayout.Width(mWindowSize.x), GUILayout.Height(mWindowSize.y));
                     mWindowRect.x = (int)mWindowRect.x;
                     mWindowRect.y = (int)mWindowRect.y;
                     if (mLanguageListOpen)
@@ -308,28 +332,6 @@ namespace UnityModManagerNet
             public int tabId = 0;
             public string[] tabs = { "Mods", "Explore", "Logs", "Settings" };
 
-            /// <summary>A MelonLoader melon or BepInEx plugin, listed read-only in the Mods tab.</summary>
-            internal sealed class ExternalMod
-            {
-                // Detail shows as "Detail by Author" when there is an author, and Problem is a message key with ProblemArg
-                // as its {{name}}; both are translated when drawn.
-                public readonly string Loader, Name, Version, Detail, Problem, Author, ProblemArg;
-
-                public ExternalMod(string loader, string name, string version, string detail, string problem, string author = null, string problemArg = null)
-                {
-                    Loader = loader;
-                    Name = name;
-                    Version = version;
-                    Detail = detail;
-                    Problem = problem;
-                    Author = author;
-                    ProblemArg = problemArg;
-                }
-            }
-
-            // Filled once at startup, grouped by loader.
-            internal static readonly List<ExternalMod> externalMods = new List<ExternalMod>();
-
             private Vector2[] mScrollPosition = new Vector2[0];
             private Vector2 mScrollPositionMax = new Vector2();
 
@@ -347,9 +349,15 @@ namespace UnityModManagerNet
                             {
                                 mod.OnHideGUI(mod);
                             }
+#if IL2CPP
+                            catch (Il2CppException ex) when (ex.Message != null && ex.Message.IndexOf("ExitGUIException", StringComparison.Ordinal) >= 0)
+                            {
+                            }
+#else
                             catch (ExitGUIException)
                             {
                             }
+#endif
                             catch (Exception ex)
                             {
                                 mod.Logger.LogException("OnHideGUI", ex);
@@ -365,9 +373,15 @@ namespace UnityModManagerNet
                             {
                                 mod.OnShowGUI(mod);
                             }
+#if IL2CPP
+                            catch (Il2CppException ex) when (ex.Message != null && ex.Message.IndexOf("ExitGUIException", StringComparison.Ordinal) >= 0)
+                            {
+                            }
+#else
                             catch (ExitGUIException)
                             {
                             }
+#endif
                             catch (Exception ex)
                             {
                                 mod.Logger.LogException("OnShowGUI", ex);
@@ -434,7 +448,7 @@ namespace UnityModManagerNet
                 if (KeyBinding.Ctrl())
                     GUI.DragWindow(new Rect(0, 0, 10000, 10000));
 
-                UnityAction buttons = () => { };
+                Action buttons = () => { };
 
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("NeoUMM", title);
@@ -493,7 +507,10 @@ namespace UnityModManagerNet
             static List<string> mJoinList = new List<string>();
             string[] mLogLines;
 
-            private void DrawTab(int tabId, ref UnityAction buttons)
+#if IL2CPP
+            [HideFromIl2Cpp]
+#endif
+            private void DrawTab(int tabId, ref Action buttons)
             {
                 switch (tabs[tabId])
                 {
@@ -508,7 +525,7 @@ namespace UnityModManagerNet
                     case "Logs":
                         {
                             var scrollToBottom = false;
-                            if (Event.current.type == EventType.repaint)
+                            if (Event.current.type == EventType.Repaint)
                             {
                                 scrollToBottom = mScrollPositionMax == mScrollPosition[tabId];
                             }
@@ -529,7 +546,7 @@ namespace UnityModManagerNet
                             GUILayout.EndVertical();
 
                             var verticalHeight = 0f;
-                            if (Event.current.type == EventType.repaint)
+                            if (Event.current.type == EventType.Repaint)
                             {
                                 Rect r = GUILayoutUtility.GetLastRect();
                                 verticalHeight = r.height + r.y * 2;
@@ -537,7 +554,7 @@ namespace UnityModManagerNet
 
                             GUILayout.EndScrollView();
 
-                            if (Event.current.type == EventType.repaint)
+                            if (Event.current.type == EventType.Repaint)
                             {
                                 Rect r = GUILayoutUtility.GetLastRect();
                                 mScrollPositionMax = new Vector2(0, verticalHeight - r.height);
@@ -642,6 +659,9 @@ namespace UnityModManagerNet
                     ShowModSettings = next;
             }
 
+#if IL2CPP
+            [HideFromIl2Cpp]
+#endif
             private void DrawMod(int i, ModEntry mod, string name, bool open, ref int next)
             {
                 var expandable = mod.OnGUI != null || mod.CanReload;
@@ -724,6 +744,9 @@ namespace UnityModManagerNet
             }
 
             // Same row as a UMM mod, without the switch and options: MelonLoader and BepInEx have no way to turn one off.
+#if IL2CPP
+            [HideFromIl2Cpp]
+#endif
             private void DrawExternalMod(ExternalMod mod)
             {
                 GUILayout.BeginHorizontal(row);
@@ -747,6 +770,9 @@ namespace UnityModManagerNet
             // allocating, so an unchanged row costs no strings per frame.
             private readonly Dictionary<object, KeyValuePair<int, string>> mRowText = new Dictionary<object, KeyValuePair<int, string>>();
 
+#if IL2CPP
+            [HideFromIl2Cpp]
+#endif
             private string RowText(ModEntry mod, int key, ExternalMod external)
             {
                 var owner = (object)mod ?? external;
@@ -815,7 +841,8 @@ namespace UnityModManagerNet
                 if (Event.current.type == EventType.Repaint)
                 {
                     var r = GUILayoutUtility.GetLastRect();
-                    mLanguageButton = new Rect(GUIUtility.GUIToScreenPoint(r.position), r.size);
+                    var p = GUIUtility.GUIToScreenPoint(r.position);
+                    mLanguageButton = new Rect(p.x, p.y, r.width, r.height);
                 }
                 GUILayout.EndHorizontal();
 
@@ -916,7 +943,7 @@ namespace UnityModManagerNet
                     return;
                 }
                 var b = mLanguageButton;
-                mLanguageList = GUILayout.Window(mLanguageListId, new Rect(b.x, b.yMax + Scale(4), 0, 0), id =>
+                mLanguageListDelegate ??= WrapWindow(id =>
                 {
                     var current = Mathf.Max(0, Array.IndexOf(languageCodes, Params.Language));
                     for (var i = 0; i < languageCodes.Length; i++)
@@ -929,7 +956,8 @@ namespace UnityModManagerNet
                             mUIScaleChanged = true;
                         }
                     }
-                }, "", dropdownList, GUILayout.MinWidth(Mathf.Max(b.width, Scale(160))));
+                });
+                mLanguageList = GUILayout.Window(mLanguageListId, new Rect(b.x, b.yMax + Scale(4), 0, 0), mLanguageListDelegate, "", dropdownList, GUILayout.MinWidth(Mathf.Max(b.width, Scale(160))));
                 GUI.BringWindowToFront(mLanguageListId);
             }
 
@@ -956,22 +984,42 @@ namespace UnityModManagerNet
             {
                 // Listing the OS fonts takes about a second with a few hundred installed, so it waits for this click.
                 if (mOSfonts == null)
-                    mOSfonts = Font.GetOSInstalledFontNames();
-                ShowWindow(picker =>
                 {
+#if IL2CPP
+                    try
+                    {
+                        mOSfonts = Font.GetOSInstalledFontNames()?.ToArray() ?? Array.Empty<string>();
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Log($"Can't enumerate OS fonts: {e.Message}", "[Manager] [Warning] ");
+                        mOSfonts = Array.Empty<string>();
+                    }
+#else
+                    mOSfonts = Font.GetOSInstalledFontNames();
+#endif
+                }
+                ShowWindow(static picker =>
+                {
+                    var ui = Instance;
+                    if (ui == null)
+                        return;
                     // The current font shows in the selected (accent) state.
                     var builtIn = string.IsNullOrEmpty(Params.UIFont);
                     if (GUILayout.Toggle(builtIn, T(BuiltInFont), option) != builtIn)
-                        SetFont(null, picker);
-                    foreach (var font in mOSfonts)
+                        ui.SetFont(null, picker);
+                    foreach (var font in ui.mOSfonts)
                     {
                         var current = font == Params.UIFont;
                         if (GUILayout.Toggle(current, font, option) != current)
-                            SetFont(font, picker);
+                            ui.SetFont(font, picker);
                     }
                 }, T("settings.font"), 0x4E554D46);
             }
 
+#if IL2CPP
+            [HideFromIl2Cpp]
+#endif
             private void SetFont(string font, Window_GUI picker)
             {
                 Params.UIFont = font;
@@ -1052,6 +1100,58 @@ namespace UnityModManagerNet
 
             private void BlockGameUI(bool value)
             {
+#if IL2CPP
+                try
+                {
+                    if (value)
+                    {
+                        var canvasType = FindUnityType("UnityEngine.Canvas", "UnityEngine.UIModule", "UnityEngine");
+                        var raycasterType = FindUnityType("UnityEngine.UI.GraphicRaycaster", "UnityEngine.UI");
+                        var imageType = FindUnityType("UnityEngine.UI.Image", "UnityEngine.UI");
+                        var rectTransformType = FindUnityType("UnityEngine.RectTransform", "UnityEngine.CoreModule", "UnityEngine");
+                        if (canvasType == null || raycasterType == null || imageType == null || rectTransformType == null)
+                            return;
+
+                        mCanvas = new GameObject { name = "UMM blocking UI" };
+                        DontDestroyOnLoad(mCanvas);
+                        var canvas = CastIl2Cpp(mCanvas.AddComponent(Il2CppType.From(canvasType)), canvasType);
+                        mCanvas.AddComponent(Il2CppType.From(raycasterType));
+                        var renderModeProp = canvasType.GetProperty("renderMode", BindingFlags.Public | BindingFlags.Instance);
+                        if (canvas != null && renderModeProp != null)
+                            renderModeProp.SetValue(canvas, Enum.ToObject(renderModeProp.PropertyType, 0), null); // ScreenSpaceOverlay
+                        if (canvas != null)
+                            canvasType.GetProperty("sortingOrder", BindingFlags.Public | BindingFlags.Instance)?.SetValue(canvas, (int)Int16.MaxValue, null);
+
+                        var panel = new GameObject { name = "Image" };
+                        var image = CastIl2Cpp(panel.AddComponent(Il2CppType.From(imageType)), imageType);
+                        panel.transform.SetParent(mCanvas.transform);
+                        var rect = CastIl2Cpp(panel.GetComponent(Il2CppType.From(rectTransformType)), rectTransformType);
+                        if (rect != null)
+                        {
+                            rectTransformType.GetProperty("anchorMin", BindingFlags.Public | BindingFlags.Instance)?.SetValue(rect, new Vector2(0, 0), null);
+                            rectTransformType.GetProperty("anchorMax", BindingFlags.Public | BindingFlags.Instance)?.SetValue(rect, new Vector2(1, 1), null);
+                            rectTransformType.GetProperty("offsetMin", BindingFlags.Public | BindingFlags.Instance)?.SetValue(rect, Vector2.zero, null);
+                            rectTransformType.GetProperty("offsetMax", BindingFlags.Public | BindingFlags.Instance)?.SetValue(rect, Vector2.zero, null);
+                        }
+                        if (image != null)
+                            imageType.GetProperty("color", BindingFlags.Public | BindingFlags.Instance)?.SetValue(image, new Color(0, 0, 0, 0.3f), null);
+                    }
+                    else if (mCanvas != null)
+                    {
+                        Destroy(mCanvas);
+                        mCanvas = null;
+                    }
+                }
+                catch (Exception e)
+                {
+                    Logger.Log($"Could not toggle blocking UI overlay: {e.Message}", "[Manager] [Warning] ");
+                    if (mCanvas != null)
+                    {
+                        try { Destroy(mCanvas); } catch { }
+                        mCanvas = null;
+                    }
+                }
+#else
                 if (value)
                 {
                     mCanvas = new GameObject("UMM blocking UI", typeof(Canvas), typeof(GraphicRaycaster));
@@ -1073,16 +1173,54 @@ namespace UnityModManagerNet
                     if (mCanvas)
                         Destroy(mCanvas);
                 }
+#endif
+            }
+
+#if IL2CPP
+            private static object CastIl2Cpp(Component component, Type targetType)
+            {
+                if (component == null)
+                    return null;
+                return targetType.IsInstanceOfType(component)
+                    ? component
+                    : Activator.CreateInstance(targetType, component.Pointer);
+            }
+
+            private static Type FindUnityType(string fullName, params string[] assemblies)
+            {
+                foreach (var asmName in assemblies)
+                {
+                    var t = Type.GetType(fullName + ", " + asmName, false);
+                    if (t != null)
+                        return t;
+                }
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    var t = asm.GetType(fullName, false);
+                    if (t != null)
+                        return t;
+                }
+                return null;
+            }
+#endif
+
+            private static RectOffset RectOffset(int left, int right, int top, int bottom)
+            {
+#if IL2CPP
+                return new RectOffset { left = left, right = right, top = top, bottom = bottom };
+#else
+                return new RectOffset(left, right, top, bottom);
+#endif
             }
 
             private static RectOffset RectOffset(int value)
             {
-                return new RectOffset(value, value, value, value);
+                return RectOffset(value, value, value, value);
             }
 
             private static RectOffset RectOffset(int x, int y)
             {
-                return new RectOffset(x, x, y, y);
+                return RectOffset(x, x, y, y);
             }
 
             private static int mLastWindowId = 0;

@@ -12,6 +12,7 @@
 //! - [`snapshot`]: profiles stored like git commits.
 
 pub mod archive;
+pub mod dotnet;
 pub mod fsx;
 pub mod game;
 pub mod hash;

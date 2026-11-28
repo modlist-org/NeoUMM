@@ -41,25 +41,34 @@ namespace UnityModManagerNet
             static bool iconFontTried;
             static GUIStyle iconStyle;
             // Each style with room for an icon before its text; styles are rebuilt on a scale change.
-            static readonly Dictionary<GUIStyle, GUIStyle> iconRoom = new Dictionary<GUIStyle, GUIStyle>();
-            static readonly Dictionary<GUIStyle, GUIStyle> chevronRoom = new Dictionary<GUIStyle, GUIStyle>();
+            static Dictionary<GUIStyle, GUIStyle> iconRoom;
+            static Dictionary<GUIStyle, GUIStyle> chevronRoom;
 
             // Whatever the text font; Unity versions that can't load font files show no icons.
             static void LoadIconFont()
             {
-                iconRoom.Clear();
-                chevronRoom.Clear();
-                if (iconFontTried || !canLoadFontFiles)
+                iconRoom?.Clear();
+                chevronRoom?.Clear();
+                if (iconFontTried || !CanLoadFontFiles())
                     return;
                 iconFontTried = true;
-                var path = Path.Combine(Path.GetDirectoryName(typeof(UI).Assembly.Location), "Lucide.ttf");
+                var path = Path.Combine(ManagerDir, "Lucide.ttf");
                 if (!File.Exists(path))
                 {
                     Logger.Error("Can't find Lucide.ttf next to UnityModManager.dll, showing no icons.");
                     return;
                 }
-                iconFont = new Font(path);
-                iconStyle = new GUIStyle { font = iconFont, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Overflow, wordWrap = false };
+                try
+                {
+                    iconFont = new Font(path);
+                    iconStyle = new GUIStyle { font = iconFont, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Overflow, wordWrap = false };
+                }
+                catch (System.Exception e)
+                {
+                    Logger.Log($"Can't load Lucide.ttf ({e.Message}), showing no icons.", "[Manager] [Warning] ");
+                    iconFont = null;
+                    iconStyle = null;
+                }
             }
 
             // Every style of the window sets its font size; 14 is the body size.
@@ -71,11 +80,12 @@ namespace UnityModManagerNet
             {
                 if (iconFont == null)
                     return style;
+                iconRoom ??= new Dictionary<GUIStyle, GUIStyle>();
                 if (!iconRoom.TryGetValue(style, out var room))
                 {
                     room = new GUIStyle(style);
                     var p = style.padding;
-                    room.padding = new RectOffset(p.left + IconSize(style) + IconGap, p.right, p.top, p.bottom);
+                    room.padding = RectOffset(p.left + IconSize(style) + IconGap, p.right, p.top, p.bottom);
                     iconRoom[style] = room;
                 }
                 return room;
@@ -110,11 +120,12 @@ namespace UnityModManagerNet
             {
                 if (iconFont == null)
                     return GUILayout.Button(text, style, options);
+                chevronRoom ??= new Dictionary<GUIStyle, GUIStyle>();
                 if (!chevronRoom.TryGetValue(style, out var room))
                 {
                     room = new GUIStyle(style);
                     var p = style.padding;
-                    room.padding = new RectOffset(p.left, p.right + IconSize(style) + IconGap, p.top, p.bottom);
+                    room.padding = RectOffset(p.left, p.right + IconSize(style) + IconGap, p.top, p.bottom);
                     chevronRoom[style] = room;
                 }
                 var content = new GUIContent(text);

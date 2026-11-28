@@ -8,7 +8,8 @@ use neoumm_core::fsx::{self, join};
 use neoumm_core::game::*;
 use neoumm_core::layout::{self, ModKind};
 use neoumm_core::t;
-use neoumm_core::{hash, steam, version};
+use neoumm_core::{dotnet, hash, steam, version};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -105,7 +106,7 @@ fn exists(root: &Path, rel: &str) -> bool {
     std::fs::symlink_metadata(join(root, rel)).is_ok()
 }
 
-const ML_FILES: [&str; 11] = [
+const ML_FILES: [&str; 13] = [
     "MelonLoader",
     "version.dll",
     "setup_helper.sh",
@@ -117,9 +118,53 @@ const ML_FILES: [&str; 11] = [
     "libMelonLoader.dylib",
     "NOTICE.txt",
     "dobby.dll",
+    "libdobby.so",
+    "libdobby.dylib",
 ];
 const UMM_PATCHED: [&str; 2] = ["UnityEngine.CoreModule.dll", "UnityEngine.dll"];
 const BACKUP_SUFFIXES: [&str; 4] = [".original_", ".backup_", ".original", ".bak"];
+
+/// Windows/Proton Doorstop config for IL2CPP games (targets `UnityModManager\il2cpp\NeoUMM.Il2Cpp.Bootstrap.dll`
+/// and CoreCLR in `NeoUMM\dotnet`).
+pub const IL2CPP_DOORSTOP_CONFIG: &[u8] = b"[General]\nenabled = true\ntarget_assembly = UnityModManager\\il2cpp\\NeoUMM.Il2Cpp.Bootstrap.dll\n\n[Il2Cpp]\ncoreclr_path = NeoUMM\\dotnet\\coreclr.dll\ncorlib_dir = NeoUMM\\dotnet\n";
+
+/// Patches the bundled Unix `run.sh` launcher for an IL2CPP game (`coreclr_path` + `corlib_dir` + IL2CPP bootstrap).
+pub fn render_il2cpp_run_sh(base: &[u8]) -> Vec<u8> {
+    String::from_utf8_lossy(base)
+        .replace(
+            "target_assembly=\"UnityModManager/UnityModManager.dll\"",
+            "target_assembly=\"UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll\"",
+        )
+        .replace("coreclr_path=\"\"", "coreclr_path=\"NeoUMM/dotnet/libcoreclr\"")
+        .replace("corlib_dir=\"\"", "corlib_dir=\"NeoUMM/dotnet\"")
+        .into_bytes()
+}
+
+/// Detects whether a Unity game folder uses Mono or IL2CPP (including macOS `*.app/Contents/{Frameworks,MacOS}/GameAssembly.dylib`).
+pub fn detect_runtime(root: &Path, platform: Platform, data: &str, exe: &str) -> Runtime {
+    if exists(root, &format!("{data}/Managed/Assembly-CSharp.dll")) {
+        Runtime::Mono
+    } else if exists(root, "GameAssembly.dll")
+        || exists(root, "GameAssembly.so")
+        || exists(root, "GameAssembly.dylib")
+        || (platform == Platform::Mac
+            && (exists(root, &format!("{exe}.app/Contents/Frameworks/GameAssembly.dylib"))
+                || exists(root, &format!("{exe}.app/Contents/MacOS/GameAssembly.dylib"))))
+        || exists(root, &format!("{data}/il2cpp_data"))
+    {
+        Runtime::Il2cpp
+    } else {
+        Runtime::Unknown
+    }
+}
+
+fn is_il2cpp_shared_asset(rel: &str) -> bool {
+    if rel.starts_with("UnityModManager/lang/") {
+        return true;
+    }
+    let Some(file) = rel.strip_prefix("UnityModManager/") else { return false };
+    !file.contains('/') && (file.ends_with(".otf") || file.ends_with(".ttf") || file.ends_with(".txt"))
+}
 
 /// The game in a folder; `app`: the Steam app it is the folder of. An officially supported game is known by its
 /// appid, or else by its executable's name.
@@ -135,13 +180,7 @@ fn open_in(root: PathBuf, app: Option<steam::AppInstall>) -> Result<GameInstall>
         bail!("{} is not a Unity game folder", root.display());
     }
     let version = find_version(&read(&root, &format!("{data}/globalgamemanagers"))).unwrap_or_default();
-    let runtime = if exists(&root, &format!("{data}/Managed/Assembly-CSharp.dll")) {
-        Runtime::Mono
-    } else if exists(&root, "GameAssembly.dll") || exists(&root, "GameAssembly.so") || exists(&root, &format!("{data}/il2cpp_data")) {
-        Runtime::Il2cpp
-    } else {
-        Runtime::Unknown
-    };
+    let runtime = detect_runtime(&root, platform, &data, &exe);
     // A folder in a Steam library is a Steam install even when opened by path.
     let store = if app.is_some() || root.ancestors().any(|a| a.file_name().is_some_and(|n| n == "steamapps")) { "steam" } else { "manual" };
     Ok(GameInstall {
@@ -165,9 +204,13 @@ fn open_in(root: PathBuf, app: Option<steam::AppInstall>) -> Result<GameInstall>
 }
 
 impl GameModule for UnityGames {
-    /// The Unity games in the Steam libraries: the officially supported ones, then the other Mono ones by name.
+    /// The Unity games in the Steam libraries: the officially supported ones, then the other Mono and IL2CPP ones by name.
     fn detect(&self) -> Vec<GameInstall> {
-        let mut v: Vec<GameInstall> = steam::apps().into_iter().filter_map(|a| open_in(a.dir.clone(), Some(a)).ok()).filter(|g| g.official || g.runtime == Runtime::Mono).collect();
+        let mut v: Vec<GameInstall> = steam::apps()
+            .into_iter()
+            .filter_map(|a| open_in(a.dir.clone(), Some(a)).ok())
+            .filter(|g| g.official || matches!(g.runtime, Runtime::Mono | Runtime::Il2cpp))
+            .collect();
         v.sort_by_key(|g| (OFFICIAL.iter().position(|o| o.id == g.module).unwrap_or(OFFICIAL.len()), g.name.to_lowercase()));
         v
     }
@@ -179,6 +222,48 @@ impl GameModule for UnityGames {
     }
 
     fn bootstrap(&self, g: &GameInstall) -> BootstrapPlan {
+        let launch_option = match g.platform {
+            Platform::Windows => None,
+            Platform::Proton => Some("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%".into()),
+            Platform::Linux | Platform::Mac => Some("./run.sh %command%".into()),
+        };
+        if g.runtime == Runtime::Il2cpp {
+            let mut files: Vec<(String, Cow<'static, [u8]>, bool)> = neoumm_payload::FILES
+                .iter()
+                .filter(|(rel, _)| rel.starts_with("UnityModManager/il2cpp/") || is_il2cpp_shared_asset(rel))
+                .map(|(rel, bytes)| (rel.to_string(), Cow::Borrowed(*bytes), false))
+                .collect();
+            match g.platform {
+                Platform::Windows | Platform::Proton => {
+                    if let Some(b) = neoumm_payload::file("winhttp.dll") {
+                        files.push(("winhttp.dll".into(), Cow::Borrowed(b), false));
+                    }
+                    files.push(("doorstop_config.ini".into(), Cow::Borrowed(IL2CPP_DOORSTOP_CONFIG), false));
+                }
+                Platform::Linux => {
+                    if let Some(b) = neoumm_payload::file("libdoorstop.so") {
+                        files.push(("libdoorstop.so".into(), Cow::Borrowed(b), false));
+                    }
+                    if let Some(b) = neoumm_payload::file("run.sh") {
+                        files.push(("run.sh".into(), Cow::Owned(render_il2cpp_run_sh(b)), true));
+                    }
+                }
+                Platform::Mac => {
+                    if let Some(b) = neoumm_payload::file("libdoorstop.dylib") {
+                        files.push(("libdoorstop.dylib".into(), Cow::Borrowed(b), false));
+                    }
+                    if let Some(b) = neoumm_payload::file("run.sh") {
+                        files.push(("run.sh".into(), Cow::Owned(render_il2cpp_run_sh(b)), true));
+                    }
+                }
+            }
+            return BootstrapPlan {
+                version: neoumm_payload::VERSION.into(),
+                files,
+                launch_option,
+                dotnet: dotnet::rid_for_game(g).ok(),
+            };
+        }
         let extra: &[&str] = match g.platform {
             Platform::Windows | Platform::Proton => &["winhttp.dll", "doorstop_config.ini"],
             Platform::Linux => &["run.sh", "libdoorstop.so"],
@@ -186,17 +271,14 @@ impl GameModule for UnityGames {
         };
         let files = neoumm_payload::FILES
             .iter()
-            .filter(|(rel, _)| rel.starts_with("UnityModManager/") || extra.contains(rel))
-            .map(|(rel, bytes)| (rel.to_string(), *bytes, rel.ends_with(".sh")))
+            .filter(|(rel, _)| (rel.starts_with("UnityModManager/") && !rel.starts_with("UnityModManager/il2cpp/")) || extra.contains(rel))
+            .map(|(rel, bytes)| (rel.to_string(), Cow::Borrowed(*bytes), rel.ends_with(".sh")))
             .collect();
         BootstrapPlan {
             version: neoumm_payload::VERSION.into(),
             files,
-            launch_option: match g.platform {
-                Platform::Windows => None,
-                Platform::Proton => Some("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%".into()),
-                Platform::Linux | Platform::Mac => Some("./run.sh %command%".into()),
-            },
+            launch_option,
+            dotnet: None,
         }
     }
 
@@ -205,12 +287,40 @@ impl GameModule for UnityGames {
         let data = data_dir(r).unwrap_or_default();
         let mut loaders = Vec::new();
         let mut add = |kind: &str, detail: String| loaders.push(Loader { kind: kind.into(), detail });
-        let ours = neoumm_payload::file("UnityModManager/UnityModManager.dll").map(hash::sha256_bytes);
-        let neoumm_dll = join(r, "UnityModManager/UnityModManager.dll");
-        let neoumm_current = neoumm_dll.is_file() && hash::sha256_file(&neoumm_dll).ok() == ours;
-        if neoumm_dll.is_file() {
-            add("neoumm", if neoumm_current { format!("NeoUMM {}", neoumm_payload::VERSION) } else { "NeoUMM (another version)".into() });
-        }
+        let neoumm_current = if g.runtime == Runtime::Il2cpp {
+            let boot = self.bootstrap(g);
+            let cfg_rel = match g.platform {
+                Platform::Windows | Platform::Proton => "doorstop_config.ini",
+                Platform::Linux | Platform::Mac => "run.sh",
+            };
+            let cfg_ok = boot
+                .files
+                .iter()
+                .find(|(rel, _, _)| rel == cfg_rel)
+                .is_some_and(|(_, bytes, _)| hash::sha256_file(&join(r, cfg_rel)).ok() == Some(hash::sha256_bytes(bytes)));
+            let dotnet_ok = boot.dotnet.is_some_and(|rid| dotnet::is_installed_in_game(r, rid));
+            let (installed, current) = match neoumm_payload::file(neoumm_payload::IL2CPP_ENTRY) {
+                Some(ours) => {
+                    let dll = join(r, neoumm_payload::IL2CPP_ENTRY);
+                    let present = dll.is_file();
+                    let cur = present && hash::sha256_file(&dll).ok() == Some(hash::sha256_bytes(ours)) && cfg_ok && dotnet_ok;
+                    (present, cur)
+                }
+                None => (exists(r, neoumm_payload::IL2CPP_ENTRY), false),
+            };
+            if installed {
+                add("neoumm", if current { format!("NeoUMM {} (IL2CPP)", neoumm_payload::VERSION) } else { "NeoUMM (another version)".into() });
+            }
+            current
+        } else {
+            let ours = neoumm_payload::file("UnityModManager/UnityModManager.dll").map(hash::sha256_bytes);
+            let neoumm_dll = join(r, "UnityModManager/UnityModManager.dll");
+            let current = neoumm_dll.is_file() && hash::sha256_file(&neoumm_dll).ok() == ours;
+            if neoumm_dll.is_file() {
+                add("neoumm", if current { format!("NeoUMM {}", neoumm_payload::VERSION) } else { "NeoUMM (another version)".into() });
+            }
+            current
+        };
         let doorstop = [read(r, "doorstop_config.ini"), read(r, "DoorstopConfig.ini")].concat().to_ascii_lowercase();
         if contains(&doorstop, b"managed") && contains(&doorstop, b"unitymodmanager") || exists(r, &format!("{data}/Managed/UnityModManager")) || exists(r, "Doorstop.dll") {
             add("umm-doorstop", format!("{data}/Managed/UnityModManager"));
@@ -226,8 +336,8 @@ impl GameModule for UnityGames {
         if ["Plugins/UMMBridge.dll", "Plugins/UMMBridge.dll.disabled", "UMMMods"].iter().any(|p| exists(r, p)) {
             add("ummbridge", "Plugins/UMMBridge.dll, UMMMods/".into());
         }
-        if exists(r, "BepInEx/core") {
-            add("bepinex", "BepInEx/core".into());
+        if exists(r, "BepInEx/core") || exists(r, "BepInEx/interop") {
+            add("bepinex", if exists(r, "BepInEx/interop") { "BepInEx 6 IL2CPP".into() } else { "BepInEx/core".into() });
         }
         let mods = layout::scan(r);
         ExistingSetup {
@@ -253,12 +363,22 @@ impl GameModule for UnityGames {
             }
         };
 
-        if g.runtime != Runtime::Mono {
-            blocked = Some(t!("migrate.not_mono").into());
+        match g.runtime {
+            Runtime::Mono => {}
+            Runtime::Il2cpp => {
+                if !neoumm_payload::has_il2cpp() {
+                    blocked = Some(t!("migrate.unsupported_il2cpp", reason = "this build does not include the IL2CPP payload"));
+                } else if let Err(e) = dotnet::rid_for_game(g) {
+                    blocked = Some(t!("migrate.unsupported_il2cpp", reason = e));
+                }
+            }
+            Runtime::Unknown => {
+                blocked = Some(t!("migrate.unknown_runtime").into());
+            }
         }
         // Proxy files that aren't NeoUMM's: another loader's, or left over from one.
         for f in ["winhttp.dll", "doorstop_config.ini", "DoorstopConfig.ini", "Doorstop.dll", "run.sh", "libdoorstop.so", "libdoorstop.dylib"] {
-            let ours = neoumm_payload::file(f).map(hash::sha256_bytes);
+            let ours = boot.files.iter().find(|(rel, _, _)| rel == f).map(|(_, bytes, _)| hash::sha256_bytes(bytes));
             if exists(r, f) && hash::sha256_file(&join(r, f)).ok() != ours {
                 remove(f, t!("migrate.old_proxy"), &mut steps);
             }
@@ -286,6 +406,7 @@ impl GameModule for UnityGames {
             for f in ML_FILES {
                 remove(f, t!("migrate.melonloader"), &mut steps);
             }
+            remove("dotnet", t!("migrate.melonloader"), &mut steps);
         }
         // UMMBridge: NeoUMM runs UMM mods directly, and they live in Mods/.
         let mut moved = std::collections::BTreeMap::new();
@@ -307,7 +428,7 @@ impl GameModule for UnityGames {
         // NeoUMM loads a MelonLoader mod (its plugins, mods and libraries) only from its own folder in Mods/.
         let taken: Vec<String> = fs_names(&r.join("Mods")).into_iter().chain(moved.values().filter_map(|t| t.strip_prefix("Mods/").map(str::to_string))).collect();
         let removed: Vec<String> = steps.iter().filter_map(|s| if let Step::Remove { path, .. } = s { Some(path.clone()) } else { None }).collect();
-        let melons = melon_folders(r, taken, &removed);
+        let melons = melon_folders(r, taken.clone(), &removed);
         for (from, to) in &melons.moves {
             let dll = from.strip_suffix(layout::DISABLED).unwrap_or(from);
             if let Some(name) = dll.strip_prefix("Mods/").filter(|d| !d.contains('/') && d.to_ascii_lowercase().ends_with(".dll")) {
@@ -324,8 +445,59 @@ impl GameModule for UnityGames {
         for dir in ["UserLibs", "Plugins"] {
             remove(dir, t!("migrate.unused_folder"), &mut steps);
         }
+        // NeoUMM loads BepInEx plugins only from their own folder in Mods/, never from BepInEx/plugins/.
+        let mut bep_taken: Vec<String> = taken
+            .into_iter()
+            .chain(melons.moves.iter().filter_map(|(_, to)| to.strip_prefix("Mods/").and_then(|s| s.split('/').next()).map(str::to_string)))
+            .collect();
+        let mut bep_folder = |n: &str| {
+            let base = neoumm_core::archive::folder_name(n, "Plugin");
+            let (mut folder, mut i) = (base.clone(), 1);
+            while bep_taken.iter().any(|t| t.eq_ignore_ascii_case(&folder)) {
+                folder = if i == 1 { format!("{base} (BepInEx)") } else { format!("{base} (BepInEx {i})") };
+                i += 1;
+            }
+            bep_taken.push(folder.clone());
+            folder
+        };
+        let bep_plugins = r.join("BepInEx/plugins");
+        let mut bep_loose: Vec<String> = Vec::new();
+        for name in fs_names(&bep_plugins) {
+            let p = bep_plugins.join(&name);
+            let from = format!("BepInEx/plugins/{name}");
+            if p.is_dir() {
+                let folder = bep_folder(&name);
+                let to = format!("Mods/{folder}");
+                for rel in fsx::files_under(&p) {
+                    let key = rel.strip_suffix(layout::DISABLED).unwrap_or(&rel);
+                    if key.to_ascii_lowercase().ends_with(".dll") {
+                        moved.insert(format!("{from}/{key}"), to.clone());
+                    }
+                }
+                steps.push(Step::Move { from, to, why: t!("migrate.bepinex").into() });
+            } else if p.is_file() {
+                bep_loose.push(name);
+            }
+        }
+        let bep_dlls: Vec<String> = bep_loose.iter().filter(|f| is_dll(f)).cloned().collect();
+        for dll in bep_dlls {
+            let dll_key = dll.strip_suffix(layout::DISABLED).unwrap_or(&dll);
+            let stem = Path::new(dll_key).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let files: Vec<String> = bep_loose
+                .iter()
+                .filter(|f| **f == dll || (!is_dll(f) && f.strip_prefix(&format!("{stem}.")).is_some()))
+                .cloned()
+                .collect();
+            bep_loose.retain(|f| !files.contains(f));
+            let folder = bep_folder(&stem);
+            moved.insert(format!("BepInEx/plugins/{dll_key}"), format!("Mods/{folder}"));
+            for f in files {
+                steps.push(Step::Move { from: format!("BepInEx/plugins/{f}"), to: format!("Mods/{folder}/{f}"), why: t!("migrate.bepinex").into() });
+            }
+        }
+        remove("BepInEx/plugins", t!("migrate.unused_folder"), &mut steps);
         if has("bepinex") {
-            for f in ["BepInEx/core", ".doorstop_version", "doorstop_libs", "run_bepinex.sh", "changelog.txt"] {
+            for f in ["BepInEx/core", "BepInEx/interop", "BepInEx/unity-libs", "BepInEx/cache", ".doorstop_version", "doorstop_libs", "run_bepinex.sh", "changelog.txt", "dotnet"] {
                 remove(f, t!("migrate.bepinex"), &mut steps);
             }
         }
@@ -358,7 +530,7 @@ impl GameModule for UnityGames {
         {
             warnings.push(t!("migrate.launch_option", option = opt));
         }
-        let mut kept: Vec<String> = ["Mods", "Plugins", "UserLibs", "UserData", "BepInEx/plugins", "BepInEx/config", "UnityModManager/Params.xml"]
+        let mut kept: Vec<String> = ["Mods", "Plugins", "UserLibs", "UserData", "BepInEx/config", "UnityModManager/Params.xml"]
             .iter()
             .filter(|p| exists(r, p) && !steps.iter().any(|s| matches!(s, Step::Remove { path, .. } if path == *p)))
             .map(|p| p.to_string())
@@ -370,6 +542,9 @@ impl GameModule for UnityGames {
 
     fn log_paths(&self, g: &GameInstall) -> Vec<PathBuf> {
         let mut v = vec![g.root.join("UnityModManager/Log.txt")];
+        if g.runtime == Runtime::Il2cpp {
+            v.push(g.root.join("UnityModManager/Bootstrap.log"));
+        }
         // Unity's own log is under the company and product names, which `app.info` holds.
         let info = String::from_utf8_lossy(&read(&g.root, &format!("{}/app.info", data_dir(&g.root).unwrap_or_default()))).into_owned();
         let (Some(company), Some(product)) = (info.lines().next(), info.lines().nth(1)) else { return v };
@@ -636,5 +811,90 @@ mod tests {
         let log = "[Manager] Loading mods.\n[Broken] Not loaded.\n[MelonLoader] Failed to load Melon 'X' from 'Mods/X.dll'\n[Manager] FINISH. SUCCESSFUL LOADED 3/5 MODS.\n";
         let r = parse_log(log).unwrap();
         assert_eq!((r.loaded, r.total, r.failed), (3, 5, vec!["Broken".to_string(), "X".to_string()]));
+    }
+
+    #[test]
+    fn detects_il2cpp_across_windows_linux_and_macos() {
+        // Windows: GameAssembly.dll
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("GameAssembly.dll"), b"pe").unwrap();
+        assert_eq!(detect_runtime(t.path(), Platform::Windows, "Game_Data", "Game"), Runtime::Il2cpp);
+
+        // Linux: GameAssembly.so
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("GameAssembly.so"), b"elf").unwrap();
+        assert_eq!(detect_runtime(t.path(), Platform::Linux, "Game_Data", "Game"), Runtime::Il2cpp);
+
+        // macOS: <exe>.app/Contents/Frameworks/GameAssembly.dylib and Contents/MacOS/GameAssembly.dylib
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("MyGame.app/Contents/Frameworks")).unwrap();
+        std::fs::write(t.path().join("MyGame.app/Contents/Frameworks/GameAssembly.dylib"), b"macho").unwrap();
+        assert_eq!(detect_runtime(t.path(), Platform::Mac, "MyGame.app/Contents/Resources/Data", "MyGame"), Runtime::Il2cpp);
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("MyGame.app/Contents/MacOS")).unwrap();
+        std::fs::write(t.path().join("MyGame.app/Contents/MacOS/GameAssembly.dylib"), b"macho").unwrap();
+        assert_eq!(detect_runtime(t.path(), Platform::Mac, "MyGame.app/Contents/Resources/Data", "MyGame"), Runtime::Il2cpp);
+
+        // Data-only marker: <data>/il2cpp_data
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("Game_Data/il2cpp_data")).unwrap();
+        assert_eq!(detect_runtime(t.path(), Platform::Linux, "Game_Data", "Game"), Runtime::Il2cpp);
+
+        // Mono wins when Assembly-CSharp.dll exists
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("Game_Data/Managed")).unwrap();
+        std::fs::write(t.path().join("Game_Data/Managed/Assembly-CSharp.dll"), b"il").unwrap();
+        assert_eq!(detect_runtime(t.path(), Platform::Windows, "Game_Data", "Game"), Runtime::Mono);
+    }
+
+    #[test]
+    fn il2cpp_bootstrap_generates_doorstop_config_and_run_sh() {
+        let t = tempfile::tempdir().unwrap();
+        let make = |platform, runtime| GameInstall {
+            module: "game".into(),
+            name: "Game".into(),
+            official: false,
+            appid: String::new(),
+            root: t.path().to_path_buf(),
+            store: "manual".into(),
+            branch: None,
+            platform,
+            version: "1.0.0".into(),
+            runtime,
+            processes: vec![],
+        };
+
+        // Windows/Proton IL2CPP: doorstop_config.ini has [Il2Cpp] section, win-x64 dotnet, no Mono net35 DLLs.
+        let win = UNITY.bootstrap(&make(Platform::Proton, Runtime::Il2cpp));
+        assert_eq!(win.dotnet, Some(dotnet::Rid::WinX64));
+        assert!(!win.files.iter().any(|(r, _, _)| r == "UnityModManager/UnityModManager.dll"));
+        let ini = win.files.iter().find(|(r, _, _)| r == "doorstop_config.ini").unwrap();
+        let ini_text = std::str::from_utf8(&ini.1).unwrap();
+        assert!(ini_text.contains("target_assembly = UnityModManager\\il2cpp\\NeoUMM.Il2Cpp.Bootstrap.dll"));
+        assert!(ini_text.contains("[Il2Cpp]"));
+        assert!(ini_text.contains("coreclr_path = NeoUMM\\dotnet\\coreclr.dll"));
+        assert!(ini_text.contains("corlib_dir = NeoUMM\\dotnet"));
+
+        // Linux IL2CPP: run.sh has IL2CPP target_assembly + coreclr_path + corlib_dir, executable flag set.
+        let linux = UNITY.bootstrap(&make(Platform::Linux, Runtime::Il2cpp));
+        assert_eq!(linux.dotnet, Some(dotnet::Rid::LinuxX64));
+        let sh = linux.files.iter().find(|(r, _, _)| r == "run.sh").unwrap();
+        assert!(sh.2, "run.sh must be executable");
+        let sh_text = std::str::from_utf8(&sh.1).unwrap();
+        assert!(sh_text.contains("target_assembly=\"UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll\""));
+        assert!(sh_text.contains("coreclr_path=\"NeoUMM/dotnet/libcoreclr\""));
+        assert!(sh_text.contains("corlib_dir=\"NeoUMM/dotnet\""));
+
+        // macOS IL2CPP: libdoorstop.dylib + run.sh + osx-{x64,arm64} dotnet.
+        let mac = UNITY.bootstrap(&make(Platform::Mac, Runtime::Il2cpp));
+        assert!(matches!(mac.dotnet, Some(dotnet::Rid::OsxX64 | dotnet::Rid::OsxArm64)));
+        assert!(mac.files.iter().any(|(r, _, _)| r == "libdoorstop.dylib"));
+        assert!(mac.files.iter().any(|(r, _, _)| r == "run.sh"));
+
+        // Mono bootstrap never includes UnityModManager/il2cpp/ or dotnet.
+        let mono = UNITY.bootstrap(&make(Platform::Linux, Runtime::Mono));
+        assert_eq!(mono.dotnet, None);
+        assert!(mono.files.iter().any(|(r, _, _)| r == "UnityModManager/UnityModManager.dll"));
+        assert!(!mono.files.iter().any(|(r, _, _)| r.starts_with("UnityModManager/il2cpp/")));
     }
 }

@@ -11,7 +11,12 @@ using System.Text;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.Events;
+#if IL2CPP
+using System.Net.Http;
+using System.Threading.Tasks;
+#else
 using UnityEngine.Networking;
+#endif
 using static UnityModManagerNet.UnityModManager;
 
 namespace UnityModManagerNet
@@ -52,6 +57,9 @@ namespace UnityModManagerNet
             {
                 foreach (var url in urls)
                 {
+#if IL2CPP
+                    DownloadStringAsync(url, ParseRepository);
+#else
                     if (unityVersion < new Version(5, 4))
                     {
                         UI.Instance.StartCoroutine(DownloadString_5_3(url, ParseRepository));
@@ -60,6 +68,7 @@ namespace UnityModManagerNet
                     {
                         UI.Instance.StartCoroutine(DownloadString(url, ParseRepository));
                     }
+#endif
                 }
             }
 
@@ -67,10 +76,14 @@ namespace UnityModManagerNet
             {
                 foreach (var url in nexusUrls)
                 {
+#if IL2CPP
+                    DownloadStringAsync(url, ParseNexus);
+#else
                     if (unityVersion >= new Version(5, 4))
                     {
                         UI.Instance.StartCoroutine(DownloadString(url, ParseNexus));
                     }
+#endif
                 }
             }
         }
@@ -143,18 +156,18 @@ namespace UnityModManagerNet
 
         public static bool HasNetworkConnection()
         {
-            //try
-            //{
-            //    using (var ping = new System.Net.NetworkInformation.Ping())
-            //    {
-            //        return ping.Send("8.8.8.8", 3000).Status == IPStatus.Success;
-            //    }
-            //}
-            //catch (Exception e)
-            //{
-            //    Console.WriteLine(e.Message);
-            //}
-
+#if IL2CPP
+            try
+            {
+                using var ping = new System.Net.NetworkInformation.Ping();
+                return ping.Send("8.8.8.8", 2000).Status == IPStatus.Success;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine(e.Message);
+                return false;
+            }
+#else
             try
             {
                 var timeout = 2000;
@@ -176,10 +189,62 @@ namespace UnityModManagerNet
             }
 
             return false;
+#endif
         }
 
         private static bool nexusApiSupportLogged;
 
+#if IL2CPP
+        private static readonly HttpClient httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+
+        private static void DownloadStringAsync(string url, Action<string, string> handler)
+        {
+            var orgUrl = url;
+            var nexus = ParseNexusUrl(url, out string nexusGame, out string nexusModId);
+            if (nexus)
+            {
+                if (string.IsNullOrEmpty(InstallerParams.APIkey))
+                {
+                    if (!nexusApiSupportLogged)
+                    {
+                        nexusApiSupportLogged = true;
+                        Logger.Log($"The nexus api key is missing. Without it, you won't be able to check for updates. You can configure it via the UnityModManager Installer. If you don't need it, just ignore.");
+                    }
+                    return;
+                }
+                url = $"https://api.nexusmods.com/v1/games/{nexusGame}/mods/{nexusModId}.json";
+            }
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                    if (nexus)
+                    {
+                        req.Headers.TryAddWithoutValidation("apikey", InstallerParams.APIkey);
+                        req.Headers.TryAddWithoutValidation("Application-Version", version.ToString());
+                        req.Headers.TryAddWithoutValidation("Application-Name", "UnityModManager");
+                    }
+                    using var resp = await httpClient.SendAsync(req).ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        Logger.Log($"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}");
+                        Logger.Log(string.Format("Error downloading '{0}'.", url));
+                        return;
+                    }
+                    var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    Params.LastUpdateCheck = DateTime.Now;
+                    handler(body, orgUrl);
+                }
+                catch (Exception e)
+                {
+                    Logger.Log(e.Message);
+                    Logger.Log(string.Format("Error downloading '{0}'.", url));
+                }
+            });
+        }
+#else
         private static IEnumerator DownloadString(string url, UnityAction<string, string> handler)
         {
             var orgUrl = url;
@@ -243,5 +308,6 @@ namespace UnityModManagerNet
             Params.LastUpdateCheck = DateTime.Now;
             handler(www.text, url);
         }
+#endif
     }
 }

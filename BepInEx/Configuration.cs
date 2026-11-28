@@ -5,16 +5,20 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+#if !BEPINEX_CORE
 using System.Runtime.CompilerServices;
+#endif
 using System.Text;
 using System.Text.RegularExpressions;
 using BepInEx.Logging;
+#if !BEPINEX_CORE
 using UnityEngine;
+#endif
 using Logger = BepInEx.Logging.Logger;
 
 namespace BepInEx.Configuration
 {
-    /// <summary>A BepInEx .cfg file. Reads and writes the same format as BepInEx 5, keeping values no plugin has bound.</summary>
+    /// <summary>A BepInEx .cfg file. Reads and writes the same format as BepInEx 5/6, keeping values no plugin has bound.</summary>
     public class ConfigFile : IDictionary<ConfigDefinition, ConfigEntryBase>
     {
         readonly BepInPlugin _ownerMetadata;
@@ -178,11 +182,13 @@ namespace BepInEx.Configuration
             }
         }
 
+#if !BEPINEX_CORE
         [Obsolete("Use ConfigFile[key] or TryGetEntry instead")]
         public ConfigEntry<T> GetSetting<T>(ConfigDefinition configDefinition) => TryGetEntry(configDefinition, out ConfigEntry<T> entry) ? entry : null;
 
         [Obsolete("Use ConfigFile[key] or TryGetEntry instead")]
         public ConfigEntry<T> GetSetting<T>(string section, string key) => TryGetEntry(section, key, out ConfigEntry<T> entry) ? entry : null;
+#endif
 
         public bool TryGetEntry<T>(ConfigDefinition configDefinition, out ConfigEntry<T> entry)
         {
@@ -227,6 +233,7 @@ namespace BepInEx.Configuration
         public ConfigEntry<T> Bind<T>(string section, string key, T defaultValue, string description)
             => Bind(new ConfigDefinition(section, key), defaultValue, new ConfigDescription(description, null));
 
+#if !BEPINEX_CORE
         [Obsolete("Use Bind instead")]
         public ConfigEntry<T> AddSetting<T>(ConfigDefinition configDefinition, T defaultValue, ConfigDescription configDescription = null) => Bind(configDefinition, defaultValue, configDescription);
 
@@ -245,6 +252,7 @@ namespace BepInEx.Configuration
 
         [Obsolete("Use Bind instead")]
         public ConfigWrapper<T> Wrap<T>(ConfigDefinition configDefinition, T defaultValue = default) => Wrap(configDefinition.Section, configDefinition.Key, null, defaultValue);
+#endif
 
         internal void OnSettingChanged(object sender, ConfigEntryBase changedEntryBase)
         {
@@ -421,6 +429,7 @@ namespace BepInEx.Configuration
         }
     }
 
+#if !BEPINEX_CORE
     [Obsolete("Use ConfigFile from new Bind overloads instead")]
     public sealed class ConfigWrapper<T>
     {
@@ -446,6 +455,7 @@ namespace BepInEx.Configuration
             };
         }
     }
+#endif
 
     public class ConfigDefinition : IEquatable<ConfigDefinition>
     {
@@ -462,12 +472,14 @@ namespace BepInEx.Configuration
             Section = section;
         }
 
+#if !BEPINEX_CORE
         [Obsolete("description argument is no longer used, put it in a ConfigDescription instead")]
         public ConfigDefinition(string section, string key, string description)
         {
             Key = key ?? "";
             Section = section ?? "";
         }
+#endif
 
         static void CheckInvalidConfigChars(string val, string name)
         {
@@ -569,7 +581,9 @@ namespace BepInEx.Configuration
 
     public static class TomlTypeConverter
     {
+#if !BEPINEX_CORE
         static bool unityConvertersAdded;
+#endif
 
         static TypeConverter Simple(Func<string, object> parse) => new TypeConverter { ConvertToString = (obj, type) => obj.ToString(), ConvertToObject = (str, type) => parse(str) };
 
@@ -578,19 +592,21 @@ namespace BepInEx.Configuration
             // A value that looks like a Windows path keeps its backslashes, as in BepInEx.
             [typeof(string)] = new TypeConverter { ConvertToString = (obj, type) => Escape((string)obj), ConvertToObject = (str, type) => Regex.IsMatch(str, @"^""?\w:\\(?!\\)(?!.+\\\\)") ? str : Unescape(str) },
             [typeof(bool)] = new TypeConverter { ConvertToString = (obj, type) => obj.ToString().ToLowerInvariant(), ConvertToObject = (str, type) => bool.Parse(str) },
-            [typeof(byte)] = Simple(s => byte.Parse(s)),
-            [typeof(sbyte)] = Simple(s => sbyte.Parse(s)),
-            [typeof(short)] = Simple(s => short.Parse(s)),
-            [typeof(ushort)] = Simple(s => ushort.Parse(s)),
-            [typeof(int)] = Simple(s => int.Parse(s)),
-            [typeof(uint)] = Simple(s => uint.Parse(s)),
-            [typeof(long)] = Simple(s => long.Parse(s)),
-            [typeof(ulong)] = Simple(s => ulong.Parse(s)),
+            [typeof(byte)] = Simple(s => byte.Parse(s, CultureInfo.InvariantCulture)),
+            [typeof(sbyte)] = Simple(s => sbyte.Parse(s, CultureInfo.InvariantCulture)),
+            [typeof(short)] = Simple(s => short.Parse(s, CultureInfo.InvariantCulture)),
+            [typeof(ushort)] = Simple(s => ushort.Parse(s, CultureInfo.InvariantCulture)),
+            [typeof(int)] = Simple(s => int.Parse(s, CultureInfo.InvariantCulture)),
+            [typeof(uint)] = Simple(s => uint.Parse(s, CultureInfo.InvariantCulture)),
+            [typeof(long)] = Simple(s => long.Parse(s, CultureInfo.InvariantCulture)),
+            [typeof(ulong)] = Simple(s => ulong.Parse(s, CultureInfo.InvariantCulture)),
             [typeof(float)] = new TypeConverter { ConvertToString = (obj, type) => ((float)obj).ToString(NumberFormatInfo.InvariantInfo), ConvertToObject = (str, type) => float.Parse(str, NumberFormatInfo.InvariantInfo) },
             [typeof(double)] = new TypeConverter { ConvertToString = (obj, type) => ((double)obj).ToString(NumberFormatInfo.InvariantInfo), ConvertToObject = (str, type) => double.Parse(str, NumberFormatInfo.InvariantInfo) },
             [typeof(decimal)] = new TypeConverter { ConvertToString = (obj, type) => ((decimal)obj).ToString(NumberFormatInfo.InvariantInfo), ConvertToObject = (str, type) => decimal.Parse(str, NumberFormatInfo.InvariantInfo) },
             [typeof(Enum)] = new TypeConverter { ConvertToString = (obj, type) => obj.ToString(), ConvertToObject = (str, type) => Enum.Parse(type, str, true) },
+#if !BEPINEX_CORE
             [typeof(KeyboardShortcut)] = new TypeConverter { ConvertToString = (obj, type) => ((KeyboardShortcut)obj).Serialize(), ConvertToObject = (str, type) => KeyboardShortcut.Deserialize(str) },
+#endif
         };
 
         public static string ConvertToString(object value, Type valueType)
@@ -607,6 +623,7 @@ namespace BepInEx.Configuration
                 throw new ArgumentNullException(nameof(valueType));
             if (valueType.IsEnum)
                 return TypeConverters[typeof(Enum)];
+#if !BEPINEX_CORE
             if (!TypeConverters.TryGetValue(valueType, out var converter) && !unityConvertersAdded)
             {
                 unityConvertersAdded = true;
@@ -620,6 +637,9 @@ namespace BepInEx.Configuration
                 }
                 TypeConverters.TryGetValue(valueType, out converter);
             }
+#else
+            TypeConverters.TryGetValue(valueType, out var converter);
+#endif
             return converter;
         }
 
@@ -642,6 +662,7 @@ namespace BepInEx.Configuration
 
         public static IEnumerable<Type> GetSupportedTypes() => TypeConverters.Keys;
 
+#if !BEPINEX_CORE
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void AddUnityConverters()
         {
@@ -684,6 +705,7 @@ namespace BepInEx.Configuration
             var rect = (Rect)o;
             return string.Format(CultureInfo.InvariantCulture, "{{ \"x\":{0}, \"y\":{1}, \"width\":{2}, \"height\":{3} }}", rect.x, rect.y, rect.width, rect.height);
         }
+#endif
 
         // BepInEx's escaping; a backslash stays a single backslash, so Windows paths survive a round trip.
         static string Escape(string txt)
@@ -747,6 +769,7 @@ namespace BepInEx.Configuration
         }
     }
 
+#if !BEPINEX_CORE
     public struct KeyboardShortcut
     {
         public static readonly KeyboardShortcut Empty = new KeyboardShortcut();
@@ -808,4 +831,5 @@ namespace BepInEx.Configuration
 
         public override int GetHashCode() => MainKey == KeyCode.None ? 0 : _allKeys.Aggregate(_allKeys.Length, (current, item) => current * 31 + (int)item);
     }
+#endif
 }

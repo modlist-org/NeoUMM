@@ -325,7 +325,11 @@ pub fn run() -> Result<()> {
                     Step::Disable { key, why } => println!("  turn off {key}  — {why}"),
                 }
             }
-            println!("  install  NeoUMM {} ({} files)", plan.runtime_version, m.bootstrap(&g).files.len());
+            let boot = m.bootstrap(&g);
+            println!("  install  NeoUMM {} ({} files)", plan.runtime_version, boot.files.len());
+            if let Some(rid) = boot.dotnet {
+                println!("  install  .NET {} runtime ({}) → {}/", neoumm_core::dotnet::VERSION, rid.as_str(), neoumm_core::dotnet::GAME_DIR);
+            }
             println!("Kept as they are: {}", plan.kept.join(", "));
             println!("Everything removed is kept in the journal; `neoumm revert <id>` puts it back.");
             for w in &plan.warnings {
@@ -577,7 +581,7 @@ pub fn run() -> Result<()> {
             }
             let loose = m.migrate(&g, &e).steps.iter().filter(|s| matches!(s, Step::Move { .. })).count();
             if loose > 0 {
-                println!("{loose} file(s) in Mods/, UserLibs/ or Plugins/ that NeoUMM won't load; `neoumm migrate` moves them into mod folders");
+                println!("{loose} file(s) in Mods/, UserLibs/, Plugins/ or BepInEx/plugins/ that NeoUMM won't load; `neoumm migrate` moves them into mod folders");
             }
             if let Some(opt) = &boot.launch_option {
                 let set = boot.launch_option_ok(e.launch_option.as_deref());

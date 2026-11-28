@@ -40,12 +40,16 @@ namespace UnityModManagerNet
                 modName, modNameOff, link, chip, primary, option, search, placeholder, toggleSwitch, row, panel, logLine, logError,
                 section, settingLabel, valueLabel, sliderRow, dropdownList, chipPrimary, segments, segment, page, fit, badge, tagDanger;
 
-            static Color32 Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
+            static Color32 Rgb(int rgb) => new Color32 { r = (byte)(rgb >> 16), g = (byte)(rgb >> 8), b = (byte)rgb, a = 255 };
             static string Html(Color32 c) => $"#{c.r:X2}{c.g:X2}{c.b:X2}";
 
             private void PrepareGUI()
             {
+#if IL2CPP
+                mSkin = Instantiate(GUI.skin).Cast<GUISkin>();
+#else
                 mSkin = Instantiate(GUI.skin);
+#endif
                 mSkin.hideFlags = HideFlags.HideAndDontSave;
                 // Mods keep references to these, so they are created once and restyled in place.
                 window = new GUIStyle { name = "umm window" };
@@ -104,13 +108,13 @@ namespace UnityModManagerNet
                 // Unity measures a file font's text field a few pixels short. The single-line field takes a label's
                 // height and margins instead, so a mod's Label + TextField row shares one centre line.
                 s.textField.fixedHeight = Mathf.Round(s.label.CalcHeight(new GUIContent("Ag"), 1000));
-                s.textField.margin = new RectOffset(s.textField.margin.left, s.textField.margin.right, s.label.margin.top, s.label.margin.bottom);
+                s.textField.margin = RectOffset(s.textField.margin.left, s.textField.margin.right, s.label.margin.top, s.label.margin.bottom);
                 s.textField.padding = Pad(8, 8, 0, 0);
                 s.textField.alignment = TextAnchor.MiddleLeft;
                 s.textField.wordWrap = false;
                 // A text field types only the characters its font reports having (Font.HasCharacter), and a font loaded
                 // from a file reports none: fields take the built-in dynamic font, labels keep the loaded one.
-                if (!regularFont.dynamic && mSkin.font != null)
+                if (regularFont != null && !regularFont.dynamic && mSkin.font != null)
                     s.textField.font = s.textArea.font = mSkin.font;
                 s.settings.cursorColor = cTextStrong;
                 s.settings.selectionColor = new Color(cAccent.r / 255f, cAccent.g / 255f, cAccent.b / 255f, 0.35f);
@@ -126,8 +130,8 @@ namespace UnityModManagerNet
                 Look(s.toggle.onHover, Check(true, true, box, boxRow), cTextStrong);
                 Look(s.toggle.onActive, Check(true, true, box, boxRow), cTextStrong);
                 Look(s.toggle.onFocused, Check(true, false, box, boxRow), cText);
-                s.toggle.border = new RectOffset(box, 0, 0, 0);
-                s.toggle.padding = new RectOffset(box + Scale(8), 0, 0, 0);
+                s.toggle.border = RectOffset(box, 0, 0, 0);
+                s.toggle.padding = RectOffset(box + Scale(8), 0, 0, 0);
                 s.toggle.margin = Pad(4, 10, 2, 2);
                 s.toggle.overflow = new RectOffset();
                 s.toggle.contentOffset = Vector2.zero;
@@ -137,7 +141,7 @@ namespace UnityModManagerNet
 
                 int bar = Mathf.Max(2, Scale(4)), thumb = Scale(16);
                 Background(s.horizontalSlider, Paint(bar + 1, thumb, (x, y) => Fill(cLineStrong, Cover(Rounded(x, y, 0, (thumb - bar) / 2f, bar + 1, bar, bar / 2f)))));
-                s.horizontalSlider.border = new RectOffset(bar / 2, bar / 2, 0, 0);
+                s.horizontalSlider.border = RectOffset(bar / 2, bar / 2, 0, 0);
                 s.horizontalSlider.fixedHeight = thumb;
                 s.horizontalSlider.padding = new RectOffset();
                 s.horizontalSlider.overflow = new RectOffset();
@@ -221,7 +225,7 @@ namespace UnityModManagerNet
                 Background(tab, null);
                 foreach (var on in new[] { tab.onNormal, tab.onHover, tab.onActive, tab.onFocused })
                     Look(on, Paint(1, underline + 2, (x, y) => y > 2 ? (Color)cAccent : Color.clear), cTextStrong);
-                tab.border = new RectOffset(0, 0, 1, underline);
+                tab.border = RectOffset(0, 0, 1, underline);
                 tab.fixedHeight = Scale(header);
                 tab.alignment = TextAnchor.MiddleCenter;
                 tab.padding = Pad(10, 10, 0, 0);
@@ -293,7 +297,7 @@ namespace UnityModManagerNet
                     t.alignment = TextAnchor.MiddleLeft;
                     t.wordWrap = false;
                     t.padding = Pad(6, 6, 0, 0);
-                    t.margin = new RectOffset(Scale(4), Scale(4), Scale(3) + (Scale(line) - tagHeight) / 2, 0);
+                    t.margin = RectOffset(Scale(4), Scale(4), Scale(3) + (Scale(line) - tagHeight) / 2, 0);
                     return t;
                 };
                 badge = tag(cText2, cControl, cControl);
@@ -331,7 +335,7 @@ namespace UnityModManagerNet
                 toggleSwitch.onHover.background = toggleSwitch.onActive.background = Switch(true, true, switchW, switchH);
                 toggleSwitch.fixedWidth = switchW;
                 toggleSwitch.fixedHeight = switchH;
-                toggleSwitch.margin = new RectOffset(0, Scale(12), Scale(3) + (Scale(line) - switchH) / 2, 0);
+                toggleSwitch.margin = RectOffset(0, Scale(12), Scale(3) + (Scale(line) - switchH) / 2, 0);
 
                 // Margin, not padding: a styled group takes max(padding, child margin), which would undo the switch's centring margin.
                 row = new GUIStyle { margin = Pad(0, 0, 9, 9) };
@@ -360,7 +364,21 @@ namespace UnityModManagerNet
             }
 
             // Unity versions without this read new Font(path) as an OS font name and render nothing.
-            static readonly bool canLoadFontFiles = typeof(Font).GetMethod("Internal_CreateFontFromPath", BindingFlags.NonPublic | BindingFlags.Static) != null;
+            static bool? canLoadFontFilesCache;
+            static bool CanLoadFontFiles()
+            {
+                if (canLoadFontFilesCache.HasValue)
+                    return canLoadFontFilesCache.Value;
+                try
+                {
+                    canLoadFontFilesCache = typeof(Font).GetMethod("Internal_CreateFontFromPath", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static) != null;
+                }
+                catch
+                {
+                    canLoadFontFilesCache = false;
+                }
+                return canLoadFontFilesCache.Value;
+            }
             static string loadedFont = "";
 
             private void LoadFonts()
@@ -376,20 +394,37 @@ namespace UnityModManagerNet
                 loadedFont = key;
                 if (name.Length > 0)
                 {
-                    regularFont = strongFont = Font.CreateDynamicFontFromOSFont(name, Scale(globalFontSize));
-                    strongStyle = FontStyle.Bold;
-                    return;
+                    try
+                    {
+                        regularFont = strongFont = Font.CreateDynamicFontFromOSFont(name, Scale(globalFontSize));
+                        strongStyle = FontStyle.Bold;
+                        return;
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Log($"Can't create OS font '{name}' ({e.Message}), using Unity's default font.", "[Manager] [Warning] ");
+                        regularFont = strongFont = mSkin.font;
+                        strongStyle = FontStyle.Bold;
+                        return;
+                    }
                 }
-                var dir = Path.GetDirectoryName(typeof(UI).Assembly.Location);
+                var dir = ManagerDir;
                 var regular = Path.Combine(dir, files[0]);
                 var strong = Path.Combine(dir, files[1]);
-                if (canLoadFontFiles && File.Exists(regular) && File.Exists(strong))
+                if (CanLoadFontFiles() && File.Exists(regular) && File.Exists(strong))
                 {
-                    // A font loaded from a file has no default size, so every style sets one.
-                    regularFont = new Font(regular);
-                    strongFont = new Font(strong);
-                    strongStyle = FontStyle.Normal;
-                    return;
+                    try
+                    {
+                        // A font loaded from a file has no default size, so every style sets one.
+                        regularFont = new Font(regular);
+                        strongFont = new Font(strong);
+                        strongStyle = FontStyle.Normal;
+                        return;
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Log($"Can't load font files ({e.Message}), using Unity's default font.", "[Manager] [Warning] ");
+                    }
                 }
                 Logger.Error($"Can't load {files[0]} and {files[1]} next to UnityModManager.dll, using Unity's default font.");
                 regularFont = strongFont = mSkin.font;
@@ -455,21 +490,21 @@ namespace UnityModManagerNet
                 Background(bar, null);
                 bar.border = new RectOffset();
                 bar.padding = new RectOffset();
-                bar.margin = vertical ? new RectOffset(Scale(4), 0, 0, 0) : new RectOffset(0, 0, Scale(4), 0);
+                bar.margin = vertical ? RectOffset(Scale(4), 0, 0, 0) : RectOffset(0, 0, Scale(4), 0);
                 int w = vertical ? track : pill + 1, h = vertical ? pill + 1 : track;
                 Func<Color32, Texture2D> paint = c => Paint(w, h, (x, y) => Fill(c, Cover(vertical
                     ? Rounded(x, y, (track - pill) / 2f, 0, pill, h, pill / 2f)
                     : Rounded(x, y, 0, (track - pill) / 2f, w, pill, pill / 2f))));
                 Background(thumb, paint(cLineStrong));
                 thumb.hover.background = thumb.active.background = paint(cText3);
-                thumb.border = vertical ? new RectOffset(0, 0, pill / 2, pill / 2) : new RectOffset(pill / 2, pill / 2, 0, 0);
+                thumb.border = vertical ? RectOffset(0, 0, pill / 2, pill / 2) : RectOffset(pill / 2, pill / 2, 0, 0);
                 thumb.padding = new RectOffset();
                 thumb.margin = new RectOffset();
                 if (vertical) { bar.fixedWidth = track; thumb.fixedWidth = track; }
                 else { bar.fixedHeight = track; thumb.fixedHeight = track; }
             }
 
-            static RectOffset Pad(int left, int right, int top, int bottom) => new RectOffset(Scale(left), Scale(right), Scale(top), Scale(bottom));
+            static RectOffset Pad(int left, int right, int top, int bottom) => RectOffset(Scale(left), Scale(right), Scale(top), Scale(bottom));
 
             static RectOffset Slice(int radius) => RectOffset(radius + 1);
 
@@ -478,7 +513,14 @@ namespace UnityModManagerNet
             static Texture2D Paint(int w, int h, Func<float, float, Color> shade)
             {
                 // Point filtering: textures are drawn at their pixel size, and a stretched one-texel 9-slice centre must not blend with its neighbours.
+#if IL2CPP
+                var tex = Utils.CreateTexture2D(w, h, TextureFormat.ARGB32, false);
+                tex.hideFlags = HideFlags.HideAndDontSave;
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Point;
+#else
                 var tex = new Texture2D(w, h, TextureFormat.ARGB32, false) { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point };
+#endif
                 var pixels = new Color[w * h];
                 for (var y = 0; y < h; y++)
                     for (var x = 0; x < w; x++)

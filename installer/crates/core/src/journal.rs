@@ -379,6 +379,11 @@ pub fn revert(root: &Path, id: &str) -> Result<Vec<Transaction>> {
 // after a crash during the revert itself, and safe for entries whose change never happened.
 fn revert_dir(root: &Path, dir: &Path) -> Result<Transaction> {
     let mut tx: Transaction = fsx::read_json(&dir.join("journal.json"))?;
+    if tx.kind == "migrate" {
+        // Runtime artifacts created by NeoUMM.Il2Cpp.Bootstrap (remove before MkDir revert so UnityModManager/ can clean up without conflicts).
+        let _ = fs::remove_dir_all(join(root, "NeoUMM/interop"));
+        let _ = fs::remove_file(join(root, "UnityModManager/Bootstrap.log"));
+    }
     let conflicts = dir.join("conflicts");
     let mut conflicted = Vec::new();
     let mut park = |rel: &str, path: &Path| -> Result<()> {
