@@ -14,10 +14,11 @@
   --color-ink: oklch(97.3% 0.005 286); --color-ink-2: oklch(92% 0.005 286); --color-muted: oklch(72% 0.012 286);
   --color-rule: oklch(29.1% 0.009 286); --color-rule-2: oklch(38% 0.012 286); --color-control-edge: oklch(54% 0.012 286);
   --color-bar-umm: oklch(40.5% 0.009 286);
+  --color-dot: oklch(29.8% 0.011 286);
   --color-accent: oklch(80.5% 0.117 156); --color-accent-hover: oklch(85.5% 0.098 157); --color-accent-ink: oklch(18.6% 0.015 163); --color-accent-soft: oklch(26% 0.035 156); --color-focus: oklch(83% 0.14 156);
   --color-cool: oklch(77% 0.12 245); --color-cool-soft: oklch(26% 0.04 245);
   --color-ok: oklch(80.5% 0.117 156); --color-ok-soft: oklch(24.5% 0.032 156); --color-bad: oklch(70% 0.164 26); --color-bad-soft: oklch(24.5% 0.035 26);
-  --color-warn: oklch(80.4% 0.124 81); --color-error: oklch(70% 0.164 26); --color-success: oklch(80.5% 0.117 156);
+  --color-warn: oklch(80.4% 0.124 81); --color-warn-soft: oklch(24.5% 0.032 81); --color-error: oklch(70% 0.164 26); --color-success: oklch(80.5% 0.117 156);
   --font-display: "Pretendard Variable", "Pretendard", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
   --font-outlier: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
   --radius-card: 10px; --radius-pill: 6px; --radius-chip: 4px; --rule-hair: 1px;

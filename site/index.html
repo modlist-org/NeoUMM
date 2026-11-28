@@ -11,67 +11,98 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./base.css">
   <link rel="stylesheet" href="./style.css">
+  <script>if(!matchMedia('(prefers-reduced-motion: reduce)').matches)document.documentElement.classList.add('is-entering');</script>
 </head>
 <body>
-  <a class="skip" href="#main">본문으로 건너뛰기</a>
+  <div class="intro-stage" data-intro aria-hidden="true">
+    <div class="intro-stage__bg" data-intro-bg></div>
+    <div class="intro-stage__inner">
+      <div class="intro-stage__clip" data-intro-logo>
+        <span class="intro-stage__word" data-intro-word><span class="brand__neo">Neo</span><span class="brand__umm">UMM</span></span>
+      </div>
+      <div class="intro-stage__meta" data-intro-meta>
+        <span class="intro-stage__meta-text" data-intro-meta-text data-i18n="hero.leadLoaders">UMM, MelonLoader, BepInEx</span>
+      </div>
+      <div class="intro-stage__track" data-intro-track><div class="intro-stage__fill"></div></div>
+    </div>
+  </div>
+  <a class="skip" href="#main" data-i18n="skip">본문으로 건너뛰기</a>
 
   <header class="masthead">
     <div class="container masthead__inner">
       <ul class="masthead__group">
-        <li><a class="masthead__link" href="#screens">실제 화면</a></li>
-        <li><a class="masthead__link" href="#architecture">로더 구조</a></li>
-        <li><a class="masthead__link" href="#migration">전환 비교</a></li>
+        <li><a class="masthead__link" href="#screens" data-i18n="nav.screens">인스톨러 화면</a></li>
+        <li><a class="masthead__link" href="#architecture" data-i18n="nav.arch">로더 구조</a></li>
+        <li><a class="masthead__link" href="#migration" data-i18n="nav.migration">전환 비교</a></li>
       </ul>
 
-      <a class="brand" href="#top" aria-label="NeoUMM 홈">
+      <a class="brand" href="#top" data-magnetic data-i18n-aria="nav.homeAria" aria-label="NeoUMM 홈">
         <span class="brand__neo">Neo</span><span class="brand__umm">UMM</span>
       </a>
 
       <ul class="masthead__group masthead__group--right">
-        <li><a class="masthead__link" href="#platforms">지원 환경</a></li>
+        <li><a class="masthead__link" href="#platforms" data-i18n="nav.platforms">지원 환경</a></li>
         <li><a class="masthead__link" href="https://modlist.org" rel="noopener">modlist.org</a></li>
         <li><a class="masthead__link" href="https://github.com/modlist-org/NeoUMM" rel="noopener">GitHub</a></li>
+        <li>
+          <select class="lang-select" data-lang-select data-i18n-aria="nav.langAria" aria-label="언어 선택">
+            <option value="ko">한국어</option>
+            <option value="en">English</option>
+            <option value="zh-CN">简体中文</option>
+          </select>
+        </li>
       </ul>
 
       <details class="masthead__mobile">
-        <summary class="masthead__mobile-btn">메뉴</summary>
-        <nav class="masthead__drawer" aria-label="페이지 이동">
-          <a href="#screens">실제 화면</a>
-          <a href="#architecture">로더 구조</a>
-          <a href="#migration">전환 비교</a>
-          <a href="#platforms">지원 환경</a>
-          <a href="#download">다운로드</a>
+        <summary class="masthead__mobile-btn" data-i18n="nav.menu">메뉴</summary>
+        <nav class="masthead__drawer" data-i18n-aria="nav.drawerAria" aria-label="페이지 이동">
+          <a href="#screens" data-i18n="nav.screens">인스톨러 화면</a>
+          <a href="#architecture" data-i18n="nav.arch">로더 구조</a>
+          <a href="#migration" data-i18n="nav.migration">전환 비교</a>
+          <a href="#platforms" data-i18n="nav.platforms">지원 환경</a>
+          <a href="#download" data-i18n="nav.download">다운로드</a>
           <a href="https://modlist.org" rel="noopener">modlist.org</a>
           <a href="https://github.com/modlist-org/NeoUMM" rel="noopener">GitHub</a>
+          <div class="masthead__drawer-lang">
+            <select class="lang-select lang-select--mobile" data-lang-select data-i18n-aria="nav.langAria" aria-label="언어 선택">
+              <option value="ko">한국어</option>
+              <option value="en">English</option>
+              <option value="zh-CN">简体中文</option>
+            </select>
+          </div>
         </nav>
       </details>
     </div>
+    <div class="scroll-progress" data-scroll-progress aria-hidden="true"></div>
   </header>
 
   <main id="main">
     <section class="hero" id="top" aria-labelledby="hero-heading">
+      <canvas class="hero__canvas" data-dot-canvas aria-hidden="true"></canvas>
       <div class="container">
         <div class="hero__banner">
           <div class="hero__copy">
-            <h1 class="hero__title" id="hero-heading">세 로더를 하나로, 3.2배 빠르게</h1>
-            <p class="lead hero__lead">UMM, MelonLoader, BepInEx 모드를 로더 구분 없이 하나의 런타임으로 실행해요.</p>
+            <h1 class="hero__title" id="hero-heading" data-i18n="hero.title">세 로더를 하나로, 3.2배 빠르게</h1>
+            <p class="lead hero__lead"><span class="hero__lead-loaders" data-lead-loaders data-i18n="hero.leadLoaders">UMM, MelonLoader, BepInEx</span><span class="hero__lead-rest" data-i18n="hero.leadRest"> 모드를 Mono·IL2CPP 구분 없이 하나의 런타임으로 실행해요.</span></p>
             <div class="hero__actions">
-              <a class="btn btn--primary" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">
+              <a class="btn btn--primary" data-magnetic href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                   <polyline points="7 10 12 15 17 10"/>
                   <line x1="12" x2="12" y1="15" y2="3"/>
                 </svg>
-                인스톨러 다운로드
+                <span data-os-cta data-i18n="osCta.default">인스톨러 다운로드</span>
               </a>
-              <a class="btn" href="#platforms">플랫폼별 파일 보기</a>
+              <a class="btn" data-magnetic href="#platforms" data-i18n="hero.ctaPlatform">플랫폼별 파일 보기</a>
             </div>
           </div>
 
-          <aside class="hero__telemetry" data-bench aria-label="실측 모드 로딩 시간 비교">
+          <aside class="hero__telemetry" data-bench data-i18n-aria="bench.aria" aria-label="실측 모드 로딩 시간 비교">
             <div class="bench__head">
-              <span class="bench__label">UMM보다 모드 로딩 3.2배 빠르게</span>
+              <span class="bench__label" data-i18n="bench.label">UMM보다 모드 로딩 3.2배 빠르게</span>
               <span class="bench__ratio">3.2×</span>
             </div>
 
@@ -81,7 +112,7 @@
                 <div class="bench__lane">
                   <div class="bench__bar-wrap">
                     <div class="bench__bar bench__bar--neo" data-bench-bar aria-hidden="true"></div>
-                    <span class="bench__clock" data-bench-clock title="정확한 평균 2.295초">2.3&nbsp;s</span>
+                    <span class="bench__clock" data-bench-clock data-i18n-title="bench.neoTitle" title="정확한 평균 2.295초">2.3&nbsp;s</span>
                   </div>
                 </div>
               </li>
@@ -90,62 +121,83 @@
                 <div class="bench__lane">
                   <div class="bench__bar-wrap">
                     <div class="bench__bar bench__bar--umm" data-bench-bar aria-hidden="true"></div>
-                    <span class="bench__clock bench__clock--umm" data-bench-clock title="정확한 평균 7.419초">7.4&nbsp;s</span>
+                    <span class="bench__clock bench__clock--umm" data-bench-clock data-i18n-title="bench.ummTitle" title="정확한 평균 7.419초">7.4&nbsp;s</span>
                   </div>
                 </div>
               </li>
             </ul>
 
             <div class="bench__foot">
-              <span class="bench__note">게임 실행부터 모든 모드 로드 완료까지, StutterFix 2.8.1 기준 (ADOFAI, Linux, 3회 평균)</span>
+              <span class="bench__note" data-i18n="bench.note">게임 실행부터 모든 모드 로드 완료까지, StutterFix 2.8.1 기준 (ADOFAI, Linux, 3회 평균)</span>
               <button class="bench__replay" type="button" data-bench-replay>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>
                   <path d="M21 3v5h-5"/>
                 </svg>
-                다시 재생
+                <span data-i18n="bench.replay">다시 재생</span>
               </button>
             </div>
           </aside>
         </div>
 
-        <figure class="hero__stage">
-          <div class="hero__frame" data-slot="hero" data-kind="product" data-alt="NeoUMM 인스톨러 모드 관리 화면">
-            <img src="./assets/screen-mods.webp" width="1920" height="1200" alt="NeoUMM 인스톨러의 모드 화면. A Dance of Fire and Ice에서 UMM 모드와 MelonLoader 모드를 한 목록에서 관리해요." fetchpriority="high">
+        <figure class="hero__stage" data-scroll-stage>
+          <div class="hero__frame" data-tilt data-slot="hero" data-kind="product" data-alt="NeoUMM 인스톨러 모드 관리 화면">
+            <img src="./assets/screen-mods.webp" data-i18n-shot="mods" width="1920" height="1200" data-i18n-alt="hero.imgAlt" alt="NeoUMM 인스톨러의 모드 화면. A Dance of Fire and Ice에서 UMM 모드와 MelonLoader 모드를 한 목록에서 관리해요." fetchpriority="high">
           </div>
           <figcaption class="hero__caption">
-            <span>NeoUMM 인스톨러의 모드 화면이에요. UMM과 MelonLoader 모드를 한 목록에서 켜고 끄고 업데이트할 수 있어요.</span>
-            <span class="hero__caption-meta">A Dance of Fire and Ice</span>
+            <span data-i18n="hero.caption">NeoUMM 인스톨러의 모드 화면이에요. UMM과 MelonLoader 모드를 한 목록에서 켜고 끄고 업데이트할 수 있어요.</span>
+            <div class="hero__caption-end">
+              <span class="hero__caption-meta">A Dance of Fire and Ice</span>
+              <button type="button" class="zoom-btn" data-magnetic data-zoom data-i18n-zoom-shot="mods" data-zoom-src="./assets/screen-mods.webp" data-i18n-zoom-alt="hero.imgAlt" data-zoom-alt="NeoUMM 인스톨러의 모드 화면. A Dance of Fire and Ice에서 UMM 모드와 MelonLoader 모드를 한 목록에서 관리해요." data-i18n-zoom-caption="hero.caption" data-zoom-caption="NeoUMM 인스톨러의 모드 화면이에요. UMM과 MelonLoader 모드를 한 목록에서 켜고 끄고 업데이트할 수 있어요.">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 3 21 3 21 9"/>
+                  <polyline points="9 21 3 21 3 15"/>
+                  <line x1="21" x2="14" y1="3" y2="10"/>
+                  <line x1="3" x2="10" y1="21" y2="14"/>
+                </svg>
+                <span data-i18n="zoom.btn">크게 보기</span>
+              </button>
+            </div>
           </figcaption>
         </figure>
       </div>
     </section>
 
     <section class="screens" id="screens" aria-labelledby="screens-heading">
-      <div class="container">
+      <div class="container" data-reveal>
         <div class="section-head">
-          <h2 class="section-head__title" id="screens-heading">인스톨러와 Ctrl + F10 실제 화면</h2>
-          <p class="lead section-head__lead">전환 미리보기, 프로필 전환, 출처 설정, 게임 안 탐색까지 같은 방식으로 다뤄요.</p>
+          <h2 class="section-head__title" id="screens-heading" data-i18n="screens.title">설치부터 인게임까지 한 화면에서 관리해요</h2>
+          <p class="lead section-head__lead" data-i18n="screens.lead">기존 로더 전환 미리보기, 프로필 전환, modlist.org 출처 설정, 인게임 탐색 화면을 차례로 볼 수 있어요.</p>
         </div>
 
         <div class="switcher" data-tabs>
-          <div class="switcher__bar" role="tablist" focusgroup="tablist nomemory" aria-label="NeoUMM 기능별 화면">
-            <button class="switcher__tab" type="button" role="tab" id="tab-preview" aria-selected="true" focusgroupstart>미리보기</button>
-            <button class="switcher__tab" type="button" role="tab" id="tab-profiles" aria-selected="false" tabindex="-1">프로필</button>
-            <button class="switcher__tab" type="button" role="tab" id="tab-settings" aria-selected="false" tabindex="-1">출처 설정</button>
-            <button class="switcher__tab" type="button" role="tab" id="tab-ingame" aria-selected="false" tabindex="-1">인게임 탐색</button>
+          <div class="switcher__bar" data-slide-tabs role="tablist" focusgroup="tablist nomemory" data-i18n-aria="screens.tablistAria" aria-label="NeoUMM 기능별 화면">
+            <button class="switcher__tab" type="button" role="tab" id="tab-preview" aria-selected="true" focusgroupstart data-i18n="screens.tabPreview">미리보기</button>
+            <button class="switcher__tab" type="button" role="tab" id="tab-profiles" aria-selected="false" tabindex="-1" data-i18n="screens.tabProfiles">프로필</button>
+            <button class="switcher__tab" type="button" role="tab" id="tab-settings" aria-selected="false" tabindex="-1" data-i18n="screens.tabSettings">출처 설정</button>
+            <button class="switcher__tab" type="button" role="tab" id="tab-ingame" aria-selected="false" tabindex="-1" data-i18n="screens.tabIngame">인게임 탐색</button>
+            <span class="tab-glider" data-tab-glider aria-hidden="true"></span>
           </div>
 
           <div class="switcher__panels">
             <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-preview" tabindex="0">
               <div class="switcher__panel-inner">
-                <figure class="switcher__figure">
-                  <div class="switcher__slot" data-slot="screen-preview" data-kind="product" data-alt="NeoUMM 전환 미리보기 화면">
-                    <img src="./assets/screen-preview.webp" width="1920" height="1200" alt="기존 MelonLoader와 UMMBridge를 감지하고 바뀔 파일과 유지할 설정을 보여 주는 전환 미리보기 화면" loading="lazy">
+                <figure class="switcher__figure" data-scroll-stage>
+                  <div class="switcher__slot" data-tilt data-slot="screen-preview" data-kind="product" data-alt="NeoUMM 전환 미리보기 화면">
+                    <img src="./assets/screen-preview.webp" data-i18n-shot="preview" width="1920" height="1200" data-i18n-alt="screens.previewAlt" alt="기존 MelonLoader와 UMMBridge를 감지하고 바뀔 파일과 유지할 설정을 보여 주는 전환 미리보기 화면" loading="lazy">
                   </div>
                   <figcaption class="switcher__caption">
-                    <h3 class="switcher__caption-title">동의 전에 바뀔 내역을 모두 보여 줘요</h3>
-                    <p class="switcher__caption-body">기존 MelonLoader와 UMMBridge를 알아서 찾고, 삭제하거나 옮길 파일과 그대로 둘 모드 설정을 먼저 알려 줘요.</p>
+                    <h3 class="switcher__caption-title" data-i18n="screens.previewTitle">동의 전에 바뀔 내역을 모두 보여 줘요</h3>
+                    <p class="switcher__caption-body" data-i18n="screens.previewBody">기존 MelonLoader와 UMMBridge를 알아서 찾고, 삭제하거나 옮길 파일과 그대로 둘 모드 설정을 먼저 알려 줘요.</p>
+                    <button type="button" class="zoom-btn switcher__zoom" data-magnetic data-zoom data-i18n-zoom-shot="preview" data-zoom-src="./assets/screen-preview.webp" data-i18n-zoom-alt="screens.previewAlt" data-zoom-alt="기존 MelonLoader와 UMMBridge를 감지하고 바뀔 파일과 유지할 설정을 보여 주는 전환 미리보기 화면" data-i18n-zoom-caption="screens.previewBody" data-zoom-caption="기존 MelonLoader와 UMMBridge를 알아서 찾고, 삭제하거나 옮길 파일과 그대로 둘 모드 설정을 먼저 알려 줘요.">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="15 3 21 3 21 9"/>
+                        <polyline points="9 21 3 21 3 15"/>
+                        <line x1="21" x2="14" y1="3" y2="10"/>
+                        <line x1="3" x2="10" y1="21" y2="14"/>
+                      </svg>
+                      <span data-i18n="zoom.btn">크게 보기</span>
+                    </button>
                   </figcaption>
                 </figure>
               </div>
@@ -153,13 +205,22 @@
 
             <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-profiles" hidden="until-found">
               <div class="switcher__panel-inner">
-                <figure class="switcher__figure">
-                  <div class="switcher__slot" data-slot="screen-profiles" data-kind="product" data-alt="NeoUMM 프로필 전환 화면">
-                    <img src="./assets/screen-profiles.webp" width="1920" height="1200" alt="casual과 tournament 프로필을 저장하고 한 번에 전환하는 NeoUMM 프로필 화면" loading="lazy" fetchpriority="low">
+                <figure class="switcher__figure" data-scroll-stage>
+                  <div class="switcher__slot" data-tilt data-slot="screen-profiles" data-kind="product" data-alt="NeoUMM 프로필 전환 화면">
+                    <img src="./assets/screen-profiles.webp" data-i18n-shot="profiles" width="1920" height="1200" data-i18n-alt="screens.profilesAlt" alt="casual과 tournament 프로필을 저장하고 한 번에 전환하는 NeoUMM 프로필 화면" loading="lazy" fetchpriority="low">
                   </div>
                   <figcaption class="switcher__caption">
-                    <h3 class="switcher__caption-title">저장해 둔 모드 구성을 한 번에 바꿔요</h3>
-                    <p class="switcher__caption-body">설치된 모드, 켜고 끈 상태, UserData 설정까지 프로필로 묶어 일상 플레이와 대회용 구성을 바로 오갈 수 있어요.</p>
+                    <h3 class="switcher__caption-title" data-i18n="screens.profilesTitle">저장해 둔 모드 구성을 한 번에 바꿔요</h3>
+                    <p class="switcher__caption-body" data-i18n="screens.profilesBody">설치된 모드, 켜고 끈 상태, UserData 설정까지 프로필로 묶어 일상 플레이와 대회용 구성을 바로 오갈 수 있어요.</p>
+                    <button type="button" class="zoom-btn switcher__zoom" data-magnetic data-zoom data-i18n-zoom-shot="profiles" data-zoom-src="./assets/screen-profiles.webp" data-i18n-zoom-alt="screens.profilesAlt" data-zoom-alt="casual과 tournament 프로필을 저장하고 한 번에 전환하는 NeoUMM 프로필 화면" data-i18n-zoom-caption="screens.profilesBody" data-zoom-caption="설치된 모드, 켜고 끈 상태, UserData 설정까지 프로필로 묶어 일상 플레이와 대회용 구성을 바로 오갈 수 있어요.">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="15 3 21 3 21 9"/>
+                        <polyline points="9 21 3 21 3 15"/>
+                        <line x1="21" x2="14" y1="3" y2="10"/>
+                        <line x1="3" x2="10" y1="21" y2="14"/>
+                      </svg>
+                      <span data-i18n="zoom.btn">크게 보기</span>
+                    </button>
                   </figcaption>
                 </figure>
               </div>
@@ -167,13 +228,22 @@
 
             <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-settings" hidden="until-found">
               <div class="switcher__panel-inner">
-                <figure class="switcher__figure">
-                  <div class="switcher__slot" data-slot="screen-settings" data-kind="product" data-alt="NeoUMM 출처 및 설정 화면">
-                    <img src="./assets/screen-settings.webp" width="1920" height="1200" alt="modlist.org 출처 토글, Steam 실행 옵션 확인, JSON 모듈 목록을 보여 주는 설정 화면" loading="lazy" fetchpriority="low">
+                <figure class="switcher__figure" data-scroll-stage>
+                  <div class="switcher__slot" data-tilt data-slot="screen-settings" data-kind="product" data-alt="NeoUMM 출처 및 설정 화면">
+                    <img src="./assets/screen-settings.webp" data-i18n-shot="settings" width="1920" height="1200" data-i18n-alt="screens.settingsAlt" alt="modlist.org 출처 토글, Steam 실행 옵션 확인, JSON 모듈 목록을 보여 주는 설정 화면" loading="lazy" fetchpriority="low">
                   </div>
                   <figcaption class="switcher__caption">
-                    <h3 class="switcher__caption-title">modlist.org를 기본 출처로 지원해요</h3>
-                    <p class="switcher__caption-body"><a class="inline-link" href="https://modlist.org" rel="noopener">modlist.org</a> 앱을 대신해요. 코드를 실행하지 않는 JSON 모듈로 다른 모드 출처도 자유롭게 추가할 수 있어요.</p>
+                    <h3 class="switcher__caption-title" data-i18n="screens.settingsTitle">modlist.org를 기본 출처로 지원해요</h3>
+                    <p class="switcher__caption-body"><a class="inline-link" href="https://modlist.org" rel="noopener">modlist.org</a><span data-i18n="screens.settingsBodyAfter"> 앱을 대신해요. 코드를 실행하지 않는 JSON 모듈로 다른 모드 출처도 자유롭게 추가할 수 있어요.</span></p>
+                    <button type="button" class="zoom-btn switcher__zoom" data-magnetic data-zoom data-i18n-zoom-shot="settings" data-zoom-src="./assets/screen-settings.webp" data-i18n-zoom-alt="screens.settingsAlt" data-zoom-alt="modlist.org 출처 토글, Steam 실행 옵션 확인, JSON 모듈 목록을 보여 주는 설정 화면" data-i18n-zoom-caption="screens.settingsZoom" data-zoom-caption="modlist.org 앱을 대신하고, 코드를 실행하지 않는 JSON 모듈로 다른 모드 출처도 자유롭게 추가할 수 있어요.">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="15 3 21 3 21 9"/>
+                        <polyline points="9 21 3 21 3 15"/>
+                        <line x1="21" x2="14" y1="3" y2="10"/>
+                        <line x1="3" x2="10" y1="21" y2="14"/>
+                      </svg>
+                      <span data-i18n="zoom.btn">크게 보기</span>
+                    </button>
                   </figcaption>
                 </figure>
               </div>
@@ -181,13 +251,22 @@
 
             <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-ingame" hidden="until-found">
               <div class="switcher__panel-inner">
-                <figure class="switcher__figure">
-                  <div class="switcher__slot" data-slot="screen-ingame-explore" data-kind="product" data-alt="인게임 NeoUMM 탐색 화면">
-                    <img src="./assets/screen-ingame-explore.webp" width="1920" height="1080" alt="A Dance of Fire and Ice 실행 중 Ctrl + F10 창에서 modlist.org 모드를 검색해 설치하는 화면" loading="lazy" fetchpriority="low">
+                <figure class="switcher__figure" data-scroll-stage>
+                  <div class="switcher__slot" data-tilt data-slot="screen-ingame-explore" data-kind="product" data-alt="인게임 NeoUMM 탐색 화면">
+                    <img src="./assets/screen-ingame-explore-ko.webp" data-i18n-shot="ingame" width="1920" height="1080" data-i18n-alt="screens.ingameAlt" alt="A Dance of Fire and Ice 실행 중 Ctrl + F10 창에서 modlist.org 모드를 검색해 설치하는 화면" loading="lazy" fetchpriority="low">
                   </div>
                   <figcaption class="switcher__caption">
-                    <h3 class="switcher__caption-title">게임을 끄지 않고 모드를 찾아 설치해요</h3>
-                    <p class="switcher__caption-body">게임 안에서 Ctrl + F10을 눌러 모드를 검색하고 바로 설치해요. 인게임 창도 한국어, English, 简体中文을 지원해요 (위 화면은 영어 예시).</p>
+                    <h3 class="switcher__caption-title" data-i18n="screens.ingameTitle">게임을 끄지 않고 모드를 찾아 설치해요</h3>
+                    <p class="switcher__caption-body" data-i18n="screens.ingameBody">게임 안에서 Ctrl + F10을 눌러 모드를 검색하고 바로 설치해요. 인게임 창도 한국어, English, 简体中文을 지원해요.</p>
+                    <button type="button" class="zoom-btn switcher__zoom" data-magnetic data-zoom data-i18n-zoom-shot="ingame" data-zoom-src="./assets/screen-ingame-explore-ko.webp" data-i18n-zoom-alt="screens.ingameAlt" data-zoom-alt="A Dance of Fire and Ice 실행 중 Ctrl + F10 창에서 modlist.org 모드를 검색해 설치하는 화면" data-i18n-zoom-caption="screens.ingameZoom" data-zoom-caption="게임 안에서 Ctrl + F10을 눌러 모드를 검색하고 바로 설치해요. 한국어, English, 简体中文을 지원해요.">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="15 3 21 3 21 9"/>
+                        <polyline points="9 21 3 21 3 15"/>
+                        <line x1="21" x2="14" y1="3" y2="10"/>
+                        <line x1="3" x2="10" y1="21" y2="14"/>
+                      </svg>
+                      <span data-i18n="zoom.btn">크게 보기</span>
+                    </button>
                   </figcaption>
                 </figure>
               </div>
@@ -197,89 +276,126 @@
       </div>
     </section>
 
-    <section class="architecture" id="architecture" aria-labelledby="arch-heading">
-      <div class="container">
+    <section class="architecture" id="architecture" data-arch-root aria-labelledby="arch-heading">
+      <div class="container" data-reveal>
         <div class="section-head">
-          <h2 class="section-head__title" id="arch-heading">세 로더를 하나의 런타임으로 묶었어요</h2>
-          <p class="lead section-head__lead">따로 Config.xml을 쓰지 않아도 첫 씬 로드 직전에 모든 모드를 실행하고 변경마다 기록을 남겨요.</p>
+          <h2 class="section-head__title" id="arch-heading" data-i18n="arch.title">세 로더를 하나의 런타임으로 묶었어요</h2>
+          <p class="lead section-head__lead" data-i18n="arch.lead">따로 Config.xml을 쓰지 않아도 첫 씬 로드 직전에 모든 모드를 실행하고 변경마다 기록을 남겨요.</p>
         </div>
 
         <div class="diagram-wrap">
-          <svg class="system-diagram" viewBox="0 0 1200 390" role="img" aria-label="UMM, MelonLoader, BepInEx 모드와 modlist.org 및 JSON 모듈 출처가 NeoUMM 26.x 단일 런타임을 거쳐 Mods 폴더, 50단계 저널, 인게임 창으로 연결되는 통합 구조도">
-            <text class="diag-group" x="24" y="26">기존 모드 및 출처</text>
-            <text class="diag-group" x="456" y="26">단일 런타임 및 인스톨러</text>
-            <text class="diag-group" x="888" y="26">게임 폴더 및 인게임</text>
+          <svg class="system-diagram" viewBox="0 0 1200 390" role="group" data-i18n-aria="arch.svgAria" aria-label="UMM, MelonLoader, BepInEx 모드와 modlist.org 및 JSON 모듈 출처가 NeoUMM 26.x 단일 런타임을 거쳐 Mods 폴더, 50단계 저널, 인게임 창으로 연결되는 통합 구조도">
+            <text class="diag-group" x="24" y="26" data-i18n="arch.colLeft">기존 모드 및 출처</text>
+            <text class="diag-group" x="456" y="26" data-i18n="arch.colMid">단일 런타임 및 인스톨러</text>
+            <text class="diag-group" x="888" y="26" data-i18n="arch.colRight">게임 폴더 및 인게임</text>
 
             <!-- Left branches merging cleanly into accented core trunk -->
-            <path class="diag-line" d="M 324 84 L 388 84 L 388 330 L 324 330"/>
-            <path class="diag-line" d="M 324 166 L 388 166"/>
-            <path class="diag-line" d="M 324 248 L 388 248"/>
-            <path class="diag-line--trunk" d="M 388 195 L 444 195"/>
+            <path class="diag-line" data-arch-edge="umm-core" d="M 324 84 L 388 84 L 388 195"/>
+            <path class="diag-line" data-arch-edge="melonloader-core" d="M 324 166 L 388 166 L 388 195"/>
+            <path class="diag-line" data-arch-edge="bepinex-core" d="M 324 248 L 388 248 L 388 195"/>
+            <path class="diag-line" data-arch-edge="sources-core" d="M 324 330 L 388 330 L 388 195"/>
+            <path class="diag-line diag-line--trunk" data-arch-edge="left-trunk" d="M 388 195 L 444 195"/>
 
             <!-- Accented core trunk fanning cleanly into right outputs -->
-            <path class="diag-line--trunk" d="M 756 195 L 820 195"/>
-            <path class="diag-line" d="M 876 96 L 820 96 L 820 294 L 876 294"/>
-            <path class="diag-line" d="M 820 195 L 876 195"/>
+            <path class="diag-line diag-line--trunk" data-arch-edge="right-trunk" d="M 756 195 L 820 195"/>
+            <path class="diag-line" data-arch-edge="core-mods" d="M 820 195 L 820 96 L 876 96"/>
+            <path class="diag-line" data-arch-edge="core-journal" d="M 820 195 L 876 195"/>
+            <path class="diag-line" data-arch-edge="core-ingame" d="M 820 195 L 820 294 L 876 294"/>
+
+            <!-- Kinetic signal-flow pulse overlays -->
+            <path class="diag-pulse" data-arch-pulse="umm-core" d="M 324 84 L 388 84 L 388 195" aria-hidden="true"/>
+            <path class="diag-pulse" data-arch-pulse="melonloader-core" d="M 324 166 L 388 166 L 388 195" aria-hidden="true"/>
+            <path class="diag-pulse" data-arch-pulse="bepinex-core" d="M 324 248 L 388 248 L 388 195" aria-hidden="true"/>
+            <path class="diag-pulse" data-arch-pulse="sources-core" d="M 324 330 L 388 330 L 388 195" aria-hidden="true"/>
+            <path class="diag-pulse is-ambient" data-arch-pulse="left-trunk" d="M 388 195 L 444 195" aria-hidden="true"/>
+            <path class="diag-pulse is-ambient" data-arch-pulse="right-trunk" d="M 756 195 L 820 195" aria-hidden="true"/>
+            <path class="diag-pulse" data-arch-pulse="core-mods" d="M 820 195 L 820 96 L 876 96" aria-hidden="true"/>
+            <path class="diag-pulse" data-arch-pulse="core-journal" d="M 820 195 L 876 195" aria-hidden="true"/>
+            <path class="diag-pulse" data-arch-pulse="core-ingame" d="M 820 195 L 820 294 L 876 294" aria-hidden="true"/>
 
             <!-- Left column nodes -->
-            <rect class="diag-node" x="24" y="50" width="300" height="68" rx="8"/>
-            <text class="diag-title" x="44" y="79">UnityModManager 모드</text>
-            <text class="diag-meta" x="44" y="102">Info.json / UnityModManagerNet</text>
+            <g class="diag-item" data-arch-node="umm" tabindex="0" role="button" aria-pressed="false" data-i18n-aria="arch.nodeUmm" aria-label="UnityModManager 모드">
+              <rect class="diag-node" x="24" y="50" width="300" height="68" rx="8"/>
+              <text class="diag-title" x="44" y="79" data-i18n="arch.nodeUmm">UnityModManager 모드</text>
+              <text class="diag-meta" x="44" y="102">Info.json / UnityModManagerNet</text>
+            </g>
 
-            <rect class="diag-node" x="24" y="132" width="300" height="68" rx="8"/>
-            <text class="diag-title" x="44" y="161">MelonLoader 모드</text>
-            <text class="diag-meta" x="44" y="184">Mods/&lt;ModName&gt;/</text>
+            <g class="diag-item" data-arch-node="melonloader" tabindex="0" role="button" aria-pressed="false" data-i18n-aria="arch.nodeMelon" aria-label="MelonLoader 모드">
+              <rect class="diag-node" x="24" y="132" width="300" height="68" rx="8"/>
+              <text class="diag-title" x="44" y="161" data-i18n="arch.nodeMelon">MelonLoader 모드</text>
+              <text class="diag-meta" x="44" y="184">Mods/&lt;ModName&gt;/</text>
+            </g>
 
-            <rect class="diag-node" x="24" y="214" width="300" height="68" rx="8"/>
-            <text class="diag-title" x="44" y="243">BepInEx 플러그인</text>
-            <text class="diag-meta" x="44" y="266">Mods/, BepInEx/plugins/</text>
+            <g class="diag-item" data-arch-node="bepinex" tabindex="0" role="button" aria-pressed="false" data-i18n-aria="arch.nodeBepinex" aria-label="BepInEx 플러그인">
+              <rect class="diag-node" x="24" y="214" width="300" height="68" rx="8"/>
+              <text class="diag-title" x="44" y="243" data-i18n="arch.nodeBepinex">BepInEx 플러그인</text>
+              <text class="diag-meta" x="44" y="266">Mods/&lt;ModName&gt;/</text>
+            </g>
 
-            <rect class="diag-node" x="24" y="296" width="300" height="68" rx="8"/>
-            <text class="diag-title" x="44" y="325">modlist.org 및 JSON 모듈</text>
-            <text class="diag-desc" x="44" y="348">HTTPS SHA-256 검증, ZIP과 DLL 직접 설치</text>
+            <g class="diag-item" data-arch-node="sources" tabindex="0" role="button" aria-pressed="false" data-i18n-aria="arch.nodeSources" aria-label="modlist.org 및 JSON 모듈">
+              <rect class="diag-node" x="24" y="296" width="300" height="68" rx="8"/>
+              <text class="diag-title" x="44" y="325" data-i18n="arch.nodeSources">modlist.org 및 JSON 모듈</text>
+              <text class="diag-desc" x="44" y="348" data-i18n="arch.nodeSourcesDesc">HTTPS SHA-256 검증, ZIP과 DLL 직접 설치</text>
+            </g>
 
             <!-- Center core node -->
-            <rect class="diag-node--core" x="444" y="108" width="312" height="174" rx="10"/>
-            <text class="diag-title--core" x="468" y="148">NeoUMM 26.x</text>
-            <text class="diag-accent-text" x="468" y="178">BeforeSceneLoad 단일 진입</text>
-            <text class="diag-desc" x="468" y="210">게임별 Config.xml 없이 자동 실행</text>
-            <text class="diag-meta" x="468" y="236">HarmonyX ILContext</text>
-            <text class="diag-meta" x="468" y="260">neoumm-installer / neoumm</text>
+            <g class="diag-item diag-item--core" data-arch-node="core" tabindex="0" role="button" aria-pressed="false" aria-label="NeoUMM 26.x">
+              <rect class="diag-node--core" x="444" y="108" width="312" height="174" rx="10"/>
+              <text class="diag-title--core" x="468" y="148">NeoUMM 26.x</text>
+              <text class="diag-accent-text" x="468" y="178" data-i18n="arch.coreAccent">BeforeSceneLoad 단일 진입</text>
+              <text class="diag-desc" x="468" y="210" data-i18n="arch.coreDesc">게임별 Config.xml 없이 자동 실행</text>
+              <text class="diag-meta" x="468" y="236">Mono · IL2CPP · HarmonyX</text>
+              <text class="diag-meta" x="468" y="260">neoumm-installer / neoumm</text>
+            </g>
 
             <!-- Right column nodes -->
-            <rect class="diag-node" x="876" y="54" width="300" height="84" rx="8"/>
-            <text class="diag-title" x="896" y="88">Mods/&lt;ModName&gt;/</text>
-            <text class="diag-desc" x="896" y="114">모드별 라이브러리 격리 및 설정 보존</text>
+            <g class="diag-item" data-arch-node="mods" tabindex="0" role="button" aria-pressed="false" aria-label="Mods">
+              <rect class="diag-node" x="876" y="54" width="300" height="84" rx="8"/>
+              <text class="diag-title" x="896" y="88">Mods/&lt;ModName&gt;/</text>
+              <text class="diag-desc" x="896" y="114" data-i18n="arch.nodeModsDesc">모드별 라이브러리 격리 및 설정 보존</text>
+            </g>
 
-            <rect class="diag-node" x="876" y="153" width="300" height="84" rx="8"/>
-            <text class="diag-title" x="896" y="187">NeoUMM/journal/</text>
-            <text class="diag-desc" x="896" y="213">트랜잭션 기록, 최근 50건 되돌리기</text>
+            <g class="diag-item" data-arch-node="journal" tabindex="0" role="button" aria-pressed="false" aria-label="NeoUMM/journal/">
+              <rect class="diag-node" x="876" y="153" width="300" height="84" rx="8"/>
+              <text class="diag-title" x="896" y="187">NeoUMM/journal/</text>
+              <text class="diag-desc" x="896" y="213" data-i18n="arch.nodeJournalDesc">트랜잭션 기록, 최근 50건 되돌리기</text>
+            </g>
 
-            <rect class="diag-node" x="876" y="252" width="300" height="84" rx="8"/>
-            <text class="diag-title" x="896" y="286">인게임 창 (Ctrl + F10)</text>
-            <text class="diag-desc" x="896" y="312">켜고 끄기, 옵션 수정, 게임 중 설치</text>
+            <g class="diag-item" data-arch-node="ingame" tabindex="0" role="button" aria-pressed="false" data-i18n-aria="arch.nodeIngame" aria-label="인게임 창 (Ctrl + F10)">
+              <rect class="diag-node" x="876" y="252" width="300" height="84" rx="8"/>
+              <text class="diag-title" x="896" y="286" data-i18n="arch.nodeIngame">인게임 창 (Ctrl + F10)</text>
+              <text class="diag-desc" x="896" y="312" data-i18n="arch.nodeIngameDesc">켜고 끄기, 옵션 수정, 게임 중 설치</text>
+            </g>
           </svg>
         </div>
 
-        <div class="arch-flow" aria-label="NeoUMM 통합 로더 흐름">
+        <div class="arch-flow" data-i18n-aria="arch.flowAria" aria-label="NeoUMM 통합 로더 흐름">
           <div class="arch-flow__tier">
-            <div class="arch-flow__head">기존 모드 및 출처</div>
+            <div class="arch-flow__head" data-i18n="arch.colLeft">기존 모드 및 출처</div>
             <ul class="arch-flow__list">
-              <li class="arch-flow__node">
-                <span class="arch-flow__name">UnityModManager 모드</span>
-                <span class="arch-flow__meta mono">Info.json / UnityModManagerNet</span>
+              <li class="arch-flow__item">
+                <button type="button" class="arch-flow__node" data-arch-node="umm" aria-pressed="false">
+                  <span class="arch-flow__name" data-i18n="arch.nodeUmm">UnityModManager 모드</span>
+                  <span class="arch-flow__meta mono">Info.json / UnityModManagerNet</span>
+                </button>
               </li>
-              <li class="arch-flow__node">
-                <span class="arch-flow__name">MelonLoader 모드</span>
-                <span class="arch-flow__meta mono">Mods/&lt;ModName&gt;/</span>
+              <li class="arch-flow__item">
+                <button type="button" class="arch-flow__node" data-arch-node="melonloader" aria-pressed="false">
+                  <span class="arch-flow__name" data-i18n="arch.nodeMelon">MelonLoader 모드</span>
+                  <span class="arch-flow__meta mono">Mods/&lt;ModName&gt;/</span>
+                </button>
               </li>
-              <li class="arch-flow__node">
-                <span class="arch-flow__name">BepInEx 플러그인</span>
-                <span class="arch-flow__meta mono">Mods/, BepInEx/plugins/</span>
+              <li class="arch-flow__item">
+                <button type="button" class="arch-flow__node" data-arch-node="bepinex" aria-pressed="false">
+                  <span class="arch-flow__name" data-i18n="arch.nodeBepinex">BepInEx 플러그인</span>
+                  <span class="arch-flow__meta mono">Mods/&lt;ModName&gt;/</span>
+                </button>
               </li>
-              <li class="arch-flow__node">
-                <span class="arch-flow__name">modlist.org 및 JSON 모듈</span>
-                <span class="arch-flow__meta">HTTPS SHA-256 검증, ZIP과 DLL 직접 설치</span>
+              <li class="arch-flow__item">
+                <button type="button" class="arch-flow__node" data-arch-node="sources" aria-pressed="false">
+                  <span class="arch-flow__name" data-i18n="arch.nodeSources">modlist.org 및 JSON 모듈</span>
+                  <span class="arch-flow__meta" data-i18n="arch.nodeSourcesDesc">HTTPS SHA-256 검증, ZIP과 DLL 직접 설치</span>
+                </button>
               </li>
             </ul>
           </div>
@@ -287,11 +403,13 @@
           <div class="arch-flow__connector" aria-hidden="true"></div>
 
           <div class="arch-flow__tier arch-flow__tier--core">
-            <div class="arch-flow__head">단일 런타임 및 인스톨러</div>
+            <div class="arch-flow__head" data-i18n="arch.colMid">단일 런타임 및 인스톨러</div>
             <ul class="arch-flow__list">
-              <li class="arch-flow__node">
-                <span class="arch-flow__name">NeoUMM 26.x</span>
-                <span class="arch-flow__meta">BeforeSceneLoad 단일 진입, 게임별 Config.xml 없이 자동 실행, HarmonyX ILContext 지원</span>
+              <li class="arch-flow__item">
+                <button type="button" class="arch-flow__node" data-arch-node="core" aria-pressed="false">
+                  <span class="arch-flow__name">NeoUMM 26.x</span>
+                  <span class="arch-flow__meta" data-i18n="arch.coreMobileMeta">BeforeSceneLoad 단일 진입, Mono·IL2CPP(.NET 6) 지원, 게임별 Config.xml 없이 자동 실행, HarmonyX ILContext 지원</span>
+                </button>
               </li>
             </ul>
           </div>
@@ -299,66 +417,92 @@
           <div class="arch-flow__connector" aria-hidden="true"></div>
 
           <div class="arch-flow__tier">
-            <div class="arch-flow__head">게임 폴더 및 인게임</div>
+            <div class="arch-flow__head" data-i18n="arch.colRight">게임 폴더 및 인게임</div>
             <ul class="arch-flow__list">
-              <li class="arch-flow__node">
-                <span class="arch-flow__name">Mods/&lt;ModName&gt;/</span>
-                <span class="arch-flow__meta">모드별 라이브러리 격리 및 설정 보존</span>
+              <li class="arch-flow__item">
+                <button type="button" class="arch-flow__node" data-arch-node="mods" aria-pressed="false">
+                  <span class="arch-flow__name">Mods/&lt;ModName&gt;/</span>
+                  <span class="arch-flow__meta" data-i18n="arch.nodeModsDesc">모드별 라이브러리 격리 및 설정 보존</span>
+                </button>
               </li>
-              <li class="arch-flow__node">
-                <span class="arch-flow__name">NeoUMM/journal/</span>
-                <span class="arch-flow__meta">트랜잭션 기록, 최근 50건 되돌리기</span>
+              <li class="arch-flow__item">
+                <button type="button" class="arch-flow__node" data-arch-node="journal" aria-pressed="false">
+                  <span class="arch-flow__name">NeoUMM/journal/</span>
+                  <span class="arch-flow__meta" data-i18n="arch.nodeJournalDesc">트랜잭션 기록, 최근 50건 되돌리기</span>
+                </button>
               </li>
-              <li class="arch-flow__node">
-                <span class="arch-flow__name">인게임 창 (Ctrl + F10)</span>
-                <span class="arch-flow__meta">켜고 끄기, 옵션 수정, 게임 중 설치</span>
+              <li class="arch-flow__item">
+                <button type="button" class="arch-flow__node" data-arch-node="ingame" aria-pressed="false">
+                  <span class="arch-flow__name" data-i18n="arch.nodeIngame">인게임 창 (Ctrl + F10)</span>
+                  <span class="arch-flow__meta" data-i18n="arch.nodeIngameDesc">켜고 끄기, 옵션 수정, 게임 중 설치</span>
+                </button>
               </li>
             </ul>
           </div>
         </div>
 
-        <ol class="map-legend">
-          <li class="map-legend__item">
-            <h3 class="map-legend__title">세 로더 동시 호환</h3>
-            <p class="map-legend__body">기존 UMM, MelonLoader, BepInEx 모드를 브리지 충돌 없이 하나의 로더로 실행해요.</p>
+        <div class="arch-detail" data-arch-detail aria-live="polite">
+          <div class="arch-detail__copy">
+            <span class="arch-detail__title" data-arch-detail-title data-i18n="arch.defaultTitle">경로 탐색</span>
+            <span class="arch-detail__body" data-arch-detail-body data-i18n="arch.defaultBody">노드에 마우스를 올리거나 클릭하면 해당 경로와 세부 동작을 바로 볼 수 있어요.</span>
+          </div>
+          <div class="arch-detail__actions">
+            <code class="arch-detail__code" data-arch-detail-code></code>
+            <button type="button" class="arch-detail__reset" data-arch-reset data-i18n="arch.reset" hidden>전체 보기</button>
+          </div>
+        </div>
+
+        <ol class="map-legend" data-stagger>
+          <li class="map-legend__item" data-arch-link="umm">
+            <h3 class="map-legend__title" data-i18n="arch.leg1Title">세 로더 동시 호환</h3>
+            <p class="map-legend__body" data-i18n="arch.leg1Body">Mono와 IL2CPP에서 기존 UMM, MelonLoader, BepInEx(5·6) 모드를 브리지 충돌 없이 하나의 로더로 실행해요.</p>
           </li>
-          <li class="map-legend__item">
-            <h3 class="map-legend__title">별도 설정 파일 없음</h3>
-            <p class="map-legend__body">게임별 Config.xml 없이 첫 씬 로드 직전에 진입하고 HarmonyX IL 매니퓰레이터도 동작해요.</p>
+          <li class="map-legend__item" data-arch-link="core">
+            <h3 class="map-legend__title" data-i18n="arch.leg2Title">별도 설정 파일 없음</h3>
+            <p class="map-legend__body" data-i18n="arch.leg2Body">게임별 Config.xml 없이 첫 씬 로드 직전에 진입하고 HarmonyX IL 매니퓰레이터도 동작해요.</p>
           </li>
-          <li class="map-legend__item">
-            <h3 class="map-legend__title">50단계 저널 복구</h3>
-            <p class="map-legend__body">모든 변경을 NeoUMM/journal/에 남겨 최근 50건까지 되돌리고, 충돌 파일은 따로 보관해요.</p>
+          <li class="map-legend__item" data-arch-link="journal">
+            <h3 class="map-legend__title" data-i18n="arch.leg3Title">50단계 저널 복구</h3>
+            <p class="map-legend__body" data-i18n="arch.leg3Body">모든 변경을 NeoUMM/journal/에 남겨 최근 50건까지 되돌리고, 충돌 파일은 따로 보관해요.</p>
           </li>
-          <li class="map-legend__item">
-            <h3 class="map-legend__title">검증된 출처와 직접 설치</h3>
-            <p class="map-legend__body"><a class="inline-link" href="https://modlist.org" rel="noopener">modlist.org</a>와 추가 모듈 다운로드를 SHA-256으로 검증하고, ZIP이나 DLL 파일을 창에 끌어다 설치할 수 있어요.</p>
+          <li class="map-legend__item" data-arch-link="sources">
+            <h3 class="map-legend__title" data-i18n="arch.leg4Title">검증된 출처와 직접 설치</h3>
+            <p class="map-legend__body"><a class="inline-link" href="https://modlist.org" rel="noopener">modlist.org</a><span data-i18n="arch.leg4BodyAfter">와 추가 모듈 다운로드를 SHA-256으로 검증하고, ZIP이나 DLL 파일을 창에 끌어다 설치할 수 있어요.</span></p>
           </li>
         </ol>
       </div>
     </section>
 
     <section class="migration" id="migration" aria-labelledby="migration-heading">
-      <div class="container">
+      <div class="container" data-reveal>
         <div class="section-head">
-          <h2 class="section-head__title" id="migration-heading">기존 폴더에서 바꾸는 것과 지키는 것</h2>
-          <p class="lead section-head__lead">기존 UMM, MelonLoader, UMMBridge, BepInEx 환경을 미리보기와 동의 뒤에 안전하게 옮겨요.</p>
+          <h2 class="section-head__title" id="migration-heading" data-i18n="migrate.title">기존 폴더에서 바꾸는 것과 지키는 것</h2>
+          <p class="lead section-head__lead" data-i18n="migrate.lead">기존 UMM, MelonLoader, UMMBridge, BepInEx 환경을 미리보기와 동의 뒤에 안전하게 옮겨요.</p>
         </div>
 
         <div class="diff-panel">
           <div class="diff-panel__bar">
-            <span class="diff-panel__path">A Dance of Fire and Ice / NeoUMM migration preview</span>
-            <span class="diff-panel__note">바뀐 내용은 모두 NeoUMM/journal/에 남아 되돌릴 수 있어요</span>
+            <div class="diff-panel__head">
+              <span class="diff-panel__path" data-migrate-path>A Dance of Fire and Ice / MelonLoader + UMMBridge 전환 미리보기</span>
+              <span class="diff-panel__note" data-i18n="migrate.note">바뀐 내용은 모두 NeoUMM/journal/에 남아 되돌릴 수 있어요</span>
+            </div>
+            <div class="migrate-tabs" role="tablist" data-i18n-aria="migrate.tablistAria" aria-label="기존 로더 선택" data-migrate-tabs>
+              <button type="button" class="migrate-tabs__btn" role="tab" data-preset="melonloader" aria-selected="true">MelonLoader + UMMBridge</button>
+              <button type="button" class="migrate-tabs__btn" role="tab" data-preset="umm" aria-selected="false" tabindex="-1">UMM</button>
+              <button type="button" class="migrate-tabs__btn" role="tab" data-preset="bepinex" aria-selected="false" tabindex="-1">BepInEx</button>
+              <button type="button" class="migrate-tabs__btn" role="tab" data-preset="fresh" aria-selected="false" tabindex="-1" data-i18n="migrate.tabFresh">처음 설치</button>
+            </div>
           </div>
+
           <table class="diff-table">
             <thead>
               <tr>
-                <th scope="col">항목</th>
-                <th scope="col">기존 환경</th>
-                <th scope="col">NeoUMM 전환 후</th>
+                <th scope="col" data-i18n="migrate.colTopic">항목</th>
+                <th scope="col" data-i18n="migrate.colBefore">기존 환경</th>
+                <th scope="col" data-i18n="migrate.colAfter">NeoUMM 전환 후</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody data-migrate-body>
               <tr>
                 <td class="diff-table__topic">로더 런타임</td>
                 <td class="diff-table__before" data-label="기존 환경"><span class="diff-mark diff-mark--bad" aria-hidden="true">-</span><span class="diff-code">MelonLoader/</span>, <span class="diff-code">Plugins/UMMBridge.dll</span> 중복 설치</td>
@@ -386,114 +530,125 @@
     </section>
 
     <section class="platforms" id="platforms" aria-labelledby="platforms-heading">
-      <div class="container">
+      <div class="container" data-reveal>
         <div class="section-head">
-          <h2 class="section-head__title" id="platforms-heading">Windows부터 Apple Silicon까지 지원해요</h2>
-          <p class="lead section-head__lead"><a class="inline-link" href="https://modlist.org" rel="noopener">modlist.org</a> 등록 게임을 공식 지원하고, 모든 Mono Unity 게임 폴더도 직접 열 수 있어요.</p>
+          <h2 class="section-head__title" id="platforms-heading" data-i18n="plat.title">Windows부터 Apple Silicon까지 지원해요</h2>
+          <p class="lead section-head__lead"><span data-i18n="plat.leadBefore"></span><a class="inline-link" href="https://modlist.org" rel="noopener">modlist.org</a><span data-i18n="plat.leadAfter"> 등록 게임을 공식 지원하고, 모든 Mono·IL2CPP Unity 게임 폴더도 직접 열 수 있어요.</span></p>
         </div>
 
         <table class="platform-table">
           <thead>
             <tr>
-              <th scope="col">플랫폼</th>
-              <th scope="col">인스톨러 바이너리</th>
-              <th scope="col">실행 방식 및 참고</th>
-              <th scope="col">릴리즈</th>
+              <th scope="col" data-i18n="plat.colOs">플랫폼</th>
+              <th scope="col" data-i18n="plat.colBin">인스톨러 바이너리</th>
+              <th scope="col" data-i18n="plat.colNotes">실행 방식 및 참고</th>
+              <th scope="col" data-i18n="plat.colRelease">릴리즈</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
+            <tr data-os-row="windows-x64">
               <td class="platform-table__os">Windows x64</td>
-              <td class="platform-table__bin" data-label="인스톨러 바이너리">neoumm-installer-windows-x64.exe</td>
-              <td class="platform-table__notes" data-label="실행 방식 및 참고">따로 설정할 것 없이 바로 실행해요. 32비트 게임은 UnityDoorstop x86 winhttp.dll을 써요.</td>
-              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">받기</a></td>
+              <td class="platform-table__bin" data-i18n-label="plat.colBin" data-label="인스톨러 바이너리">neoumm-installer-windows-x64.exe</td>
+              <td class="platform-table__notes" data-i18n-label="plat.colNotes" data-label="실행 방식 및 참고" data-i18n="plat.winNotes">따로 설정할 것 없이 바로 실행해요. IL2CPP 게임은 .NET 6 런타임을 자동 설치하고, 32비트 Mono 게임은 UnityDoorstop x86 winhttp.dll을 써요.</td>
+              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener" data-i18n="plat.get">받기</a></td>
             </tr>
-            <tr>
+            <tr data-os-row="linux-x64">
               <td class="platform-table__os">Linux x64</td>
-              <td class="platform-table__bin" data-label="인스톨러 바이너리">neoumm-installer-linux-x64</td>
-              <td class="platform-table__notes" data-label="실행 방식 및 참고">Steam 게임 속성 실행 옵션에 <span class="mono">./run.sh %command%</span>를 넣으면 돼요.</td>
-              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">받기</a></td>
+              <td class="platform-table__bin" data-i18n-label="plat.colBin" data-label="인스톨러 바이너리">neoumm-installer-linux-x64</td>
+              <td class="platform-table__notes" data-i18n-label="plat.colNotes" data-label="실행 방식 및 참고"><span data-i18n="plat.runShPrefix">Steam 게임 속성 실행 옵션에 </span><button type="button" class="copy-chip" data-copy="./run.sh %command%">./run.sh %command% <span class="copy-chip__state" data-i18n="copy.idle" aria-live="polite">복사</span></button><span data-i18n="plat.runShSuffix">를 넣으면 돼요.</span></td>
+              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener" data-i18n="plat.get">받기</a></td>
             </tr>
-            <tr>
+            <tr data-os-row="macos-arm64">
               <td class="platform-table__os">macOS Apple Silicon</td>
-              <td class="platform-table__bin" data-label="인스톨러 바이너리">neoumm-installer-macos-arm64</td>
-              <td class="platform-table__notes" data-label="실행 방식 및 참고">arm64 네이티브로 실행해요. Harmony의 InternalCall 패치만 arm64에서 빠져요.</td>
-              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">받기</a></td>
+              <td class="platform-table__bin" data-i18n-label="plat.colBin" data-label="인스톨러 바이너리">neoumm-installer-macos-arm64</td>
+              <td class="platform-table__notes" data-i18n-label="plat.colNotes" data-label="실행 방식 및 참고"><span data-i18n="plat.armPrefix">arm64 네이티브로 실행해요. Steam 게임 속성 실행 옵션에 </span><button type="button" class="copy-chip" data-copy="./run.sh %command%">./run.sh %command% <span class="copy-chip__state" data-i18n="copy.idle" aria-live="polite">복사</span></button><span data-i18n="plat.armSuffix">를 넣으면 돼요. Harmony InternalCall 패치도 지원해요.</span></td>
+              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener" data-i18n="plat.get">받기</a></td>
             </tr>
-            <tr>
+            <tr data-os-row="macos-x64">
               <td class="platform-table__os">macOS Intel</td>
-              <td class="platform-table__bin" data-label="인스톨러 바이너리">neoumm-installer-macos-x64</td>
-              <td class="platform-table__notes" data-label="실행 방식 및 참고">Steam 게임 속성 실행 옵션에 <span class="mono">./run.sh %command%</span>를 넣으면 돼요.</td>
-              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">받기</a></td>
+              <td class="platform-table__bin" data-i18n-label="plat.colBin" data-label="인스톨러 바이너리">neoumm-installer-macos-x64</td>
+              <td class="platform-table__notes" data-i18n-label="plat.colNotes" data-label="실행 방식 및 참고"><span data-i18n="plat.runShPrefix">Steam 게임 속성 실행 옵션에 </span><button type="button" class="copy-chip" data-copy="./run.sh %command%">./run.sh %command% <span class="copy-chip__state" data-i18n="copy.idle" aria-live="polite">복사</span></button><span data-i18n="plat.runShSuffix">를 넣으면 돼요.</span></td>
+              <td><a class="platform-table__dl" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener" data-i18n="plat.get">받기</a></td>
             </tr>
           </tbody>
         </table>
 
-        <dl class="facts-strip">
+        <dl class="facts-strip" data-stagger>
           <div class="facts-strip__item">
-            <dt>공식 지원 게임</dt>
-            <dd>A Dance of Fire and Ice, Rhythm Doctor, Dancing Line을 Steam 라이브러리에서 자동으로 찾아요.</dd>
+            <dt data-i18n="facts.1Title">공식 지원 게임</dt>
+            <dd data-i18n="facts.1Body">A Dance of Fire and Ice, Rhythm Doctor, Dancing Line을 Steam 라이브러리에서 자동으로 찾아요.</dd>
           </div>
           <div class="facts-strip__item">
-            <dt>CLI 도구 함께 제공</dt>
-            <dd>터미널이나 자동화 작업에 쓸 수 있는 <span class="mono">neoumm</span> 바이너리(detect, migrate, install, profile, revert)를 같이 배포해요.</dd>
+            <dt data-i18n="facts.2Title">CLI 도구 함께 제공</dt>
+            <dd><span data-i18n="facts.2Before">터미널이나 자동화 작업에 쓸 수 있는 </span><span class="mono">neoumm</span><span data-i18n="facts.2After"> 바이너리(detect, migrate, install, profile, revert)를 같이 배포해요.</span></dd>
           </div>
           <div class="facts-strip__item">
-            <dt>언어와 자체 업데이트</dt>
-            <dd>한국어, English, 简体中文을 지원하고, 시작할 때 GitHub Releases에서 SHA-256 검증 뒤 안전하게 업데이트해요.</dd>
+            <dt data-i18n="facts.3Title">언어와 자체 업데이트</dt>
+            <dd data-i18n="facts.3Body">한국어, English, 简体中文을 지원하고, 시작할 때 GitHub Releases에서 SHA-256 검증 뒤 안전하게 업데이트해요.</dd>
           </div>
         </dl>
       </div>
     </section>
 
     <section class="download-band" id="download" aria-labelledby="download-heading">
-      <div class="container">
+      <div class="container" data-reveal>
         <div class="download-band__top">
           <div class="download-band__copy">
-            <h2 class="section-head__title" id="download-heading">쓰던 게임 폴더에서 바로 옮겨 보세요</h2>
-            <p class="lead download-band__lead">GitHub Releases에서 인스톨러를 받아 실행하고 게임을 고르면 쓰던 모드를 그대로 이어서 쓸 수 있어요.</p>
+            <h2 class="section-head__title" id="download-heading" data-i18n="dl.title">쓰던 게임 폴더에서 바로 옮겨 보세요</h2>
+            <p class="lead download-band__lead" data-i18n="dl.lead">GitHub Releases에서 인스톨러를 받아 실행하고 게임을 고르면 쓰던 모드를 그대로 이어서 쓸 수 있어요.</p>
             <div class="download-band__cta">
-              <a class="btn btn--primary" href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">
+              <a class="btn btn--primary" data-magnetic href="https://github.com/modlist-org/NeoUMM/releases/latest" rel="noopener">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                   <polyline points="7 10 12 15 17 10"/>
                   <line x1="12" x2="12" y1="15" y2="3"/>
                 </svg>
-                GitHub Releases에서 받기
+                <span data-i18n="dl.ctaRelease">GitHub Releases에서 받기</span>
               </a>
-              <a class="btn" href="https://github.com/modlist-org/NeoUMM" rel="noopener">소스 코드 보기</a>
+              <a class="btn" data-magnetic href="https://github.com/modlist-org/NeoUMM" rel="noopener" data-i18n="dl.ctaSource">소스 코드 보기</a>
             </div>
           </div>
 
-          <ol class="quickstart" aria-label="설치 및 전환 순서">
+          <ol class="quickstart" data-stagger data-i18n-aria="dl.stepsAria" aria-label="설치 및 전환 순서">
             <li class="quickstart__item">
               <div>
-                <span class="quickstart__title">게임 폴더 선택</span>
-                <span class="quickstart__desc">Steam 라이브러리의 Unity 게임을 자동으로 찾아요. 다른 위치의 게임은 경로를 직접 열면 돼요.</span>
+                <span class="quickstart__title" data-i18n="dl.step1Title">게임 폴더 선택</span>
+                <span class="quickstart__desc" data-i18n="dl.step1Desc">Steam 라이브러리의 Unity 게임을 자동으로 찾아요. 다른 위치의 게임은 경로를 직접 열면 돼요.</span>
               </div>
             </li>
             <li class="quickstart__item">
               <div>
-                <span class="quickstart__title">바뀔 내역 확인 후 동의</span>
-                <span class="quickstart__desc">기존 로더 정리 내역과 보존할 설정을 확인하고 한 번에 NeoUMM으로 옮겨요.</span>
+                <span class="quickstart__title" data-i18n="dl.step2Title">바뀔 내역 확인 후 동의</span>
+                <span class="quickstart__desc" data-i18n="dl.step2Desc">기존 로더 정리 내역과 보존할 설정을 확인하고 한 번에 NeoUMM으로 옮겨요.</span>
               </div>
             </li>
             <li class="quickstart__item">
               <div>
-                <span class="quickstart__title">실행 후 Ctrl + F10으로 관리</span>
-                <span class="quickstart__desc">인스톨러에서 바로 실행하거나 바닐라로 실행할 수 있고, 게임 안에서도 모드를 관리해요.</span>
+                <span class="quickstart__title" data-i18n="dl.step3Title">실행 후 Ctrl + F10으로 관리</span>
+                <span class="quickstart__desc" data-i18n="dl.step3Desc">인스톨러에서 바로 실행하거나 바닐라로 실행할 수 있고, 게임 안에서도 모드를 관리해요.</span>
               </div>
             </li>
           </ol>
         </div>
 
-        <figure class="download-band__figure">
-          <div class="download-band__slot" data-slot="wizard" data-kind="product" data-alt="NeoUMM 인스톨러 게임 고르기 화면">
-            <img src="./assets/screen-wizard.webp" width="1920" height="1200" alt="A Dance of Fire and Ice 공식 지원 게임과 다른 Steam Unity 게임을 자동으로 찾아 보여 주는 NeoUMM 인스톨러 시작 화면" loading="lazy">
+        <figure class="download-band__figure" data-scroll-stage>
+          <div class="download-band__slot" data-tilt data-slot="wizard" data-kind="product" data-alt="NeoUMM 인스톨러 게임 고르기 화면">
+            <img src="./assets/screen-wizard.webp" data-i18n-shot="wizard" width="1920" height="1200" data-i18n-alt="dl.wizardAlt" alt="A Dance of Fire and Ice 공식 지원 게임과 다른 Steam Unity 게임을 자동으로 찾아 보여 주는 NeoUMM 인스톨러 시작 화면" loading="lazy">
           </div>
           <figcaption class="download-band__caption">
-            <span>인스톨러를 열면 Steam 라이브러리의 공식 지원 게임과 다른 Mono Unity 게임을 바로 찾아 보여 줘요.</span>
-            <span class="hero__caption-meta">게임 고르기 화면</span>
+            <span data-i18n="dl.wizardCaption">인스톨러를 열면 Steam 라이브러리의 공식 지원 게임과 다른 Mono·IL2CPP Unity 게임을 바로 찾아 보여 줘요.</span>
+            <div class="hero__caption-end">
+              <span class="hero__caption-meta" data-i18n="dl.wizardMeta">게임 고르기 화면</span>
+              <button type="button" class="zoom-btn" data-magnetic data-zoom data-i18n-zoom-shot="wizard" data-zoom-src="./assets/screen-wizard.webp" data-i18n-zoom-alt="dl.wizardAlt" data-zoom-alt="A Dance of Fire and Ice 공식 지원 게임과 다른 Steam Unity 게임을 자동으로 찾아 보여 주는 NeoUMM 인스톨러 시작 화면" data-i18n-zoom-caption="dl.wizardCaption" data-zoom-caption="인스톨러를 열면 Steam 라이브러리의 공식 지원 게임과 다른 Mono·IL2CPP Unity 게임을 바로 찾아 보여 줘요.">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 3 21 3 21 9"/>
+                  <polyline points="9 21 3 21 3 15"/>
+                  <line x1="21" x2="14" y1="3" y2="10"/>
+                  <line x1="3" x2="10" y1="21" y2="14"/>
+                </svg>
+                <span data-i18n="zoom.btn">크게 보기</span>
+              </button>
+            </div>
           </figcaption>
         </figure>
       </div>
@@ -503,23 +658,36 @@
   <footer class="mast-footer">
     <div class="container">
       <div class="mast-footer__top">
-        <a class="brand brand--mast" href="#top" aria-label="NeoUMM 맨 위로">
+        <a class="brand brand--mast" href="#top" data-i18n-aria="footer.topAria" aria-label="NeoUMM 맨 위로">
           <span class="brand__neo">Neo</span><span class="brand__umm">UMM</span>
         </a>
         <ul class="mast-footer__nav">
           <li><a href="https://modlist.org" rel="noopener">modlist.org</a></li>
-          <li><a href="https://github.com/modlist-org/NeoUMM" rel="noopener">GitHub 저장소</a></li>
-          <li><a href="https://github.com/modlist-org/NeoUMM/releases" rel="noopener">릴리즈 목록</a></li>
-          <li><a href="https://github.com/modlist-org/NeoUMM/blob/master/installer/README.md" rel="noopener">인스톨러 및 CLI 문서</a></li>
+          <li><a href="https://github.com/modlist-org/NeoUMM" rel="noopener" data-i18n="footer.repo">GitHub 저장소</a></li>
+          <li><a href="https://github.com/modlist-org/NeoUMM/releases" rel="noopener" data-i18n="footer.releases">릴리즈 목록</a></li>
+          <li><a href="https://github.com/modlist-org/NeoUMM/blob/master/installer/README.md" rel="noopener" data-i18n="footer.docs">인스톨러 및 CLI 문서</a></li>
         </ul>
       </div>
-      <p class="mast-footer__colophon"><a class="inline-link" href="https://modlist.org" rel="noopener">modlist.org</a>에서 만든 NeoUMM은 모드 및 플러그인 링크 예외가 포함된 <a class="inline-link" href="https://github.com/modlist-org/NeoUMM/blob/master/LICENSE" rel="noopener">GNU AGPL v3 라이선스</a>로 배포돼요. Unity Mod Manager(MIT)를 바탕으로 만들었고, Pretendard(OFL 1.1)와 Lucide(ISC) 아이콘을 사용해요.</p>
+      <p class="mast-footer__colophon"><a class="inline-link" href="https://modlist.org" rel="noopener">modlist.org</a><span data-i18n="footer.colophonMid">에서 만든 NeoUMM은 모드 및 플러그인 링크 예외가 포함된 </span><a class="inline-link" href="https://github.com/modlist-org/NeoUMM/blob/master/LICENSE" rel="noopener" data-i18n="footer.colophonLicense">GNU AGPL v3 라이선스</a><span data-i18n="footer.colophonEnd">로 배포돼요. Unity Mod Manager(MIT)를 바탕으로 만들었고, Pretendard(OFL 1.1)와 Lucide(ISC) 아이콘을 사용해요.</span></p>
     </div>
   </footer>
+
+  <dialog class="lightbox" data-lightbox data-i18n-aria="lightbox.aria" aria-label="화면 크게 보기">
+    <div class="lightbox__surface">
+      <div class="lightbox__bar">
+        <p class="lightbox__caption" data-lightbox-caption></p>
+        <button type="button" class="lightbox__close" data-lightbox-close data-i18n="lightbox.close">닫기</button>
+      </div>
+      <div class="lightbox__media">
+        <img class="lightbox__img" data-lightbox-img src="./assets/screen-mods.webp" width="1920" height="1200" alt="NeoUMM 인스톨러의 모드 화면" loading="lazy">
+      </div>
+    </div>
+  </dialog>
 
   <script>document.documentElement.classList.add('js');
   window.hallmarkSlots = (m) => { for (const [k, v] of Object.entries(m)) { const s = document.querySelector(`[data-slot="${k}"]`); if (!s) continue; const im = new Image(); im.src = typeof v === 'string' ? v : v.src; im.alt = (typeof v === 'object' && v.alt) || s.dataset.alt || ''; s.querySelectorAll(':scope > img').forEach((o) => o.remove()); s.prepend(im); } };
   document.querySelectorAll('[data-slot] img').forEach((i) => { if (i.complete && !i.naturalWidth) i.remove(); else i.addEventListener('error', () => i.remove(), { once: true }); });</script>
+  <script src="./i18n.js" defer></script>
   <script src="./main.js" defer></script>
 </body>
 </html>
