@@ -13,7 +13,7 @@
 		<PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
 		<!-- What MelonLoader 0.7.3 ships (with Mono.Cecil 0.10.4); mods built against HarmonyX bind to these. -->
 		<PackageReference Include="MonoMod.Utils" Version="22.7.31.1" />
-		<ProjectReference Include="..\Harmony\Harmony.csproj" SetConfiguration="Configuration=ReleaseFat" SetTargetFramework="TargetFramework=net35" Private="false" />
+		<ProjectReference Include="..\Harmony\Harmony.csproj" AdditionalProperties="Configuration=ReleaseFat" SetTargetFramework="TargetFramework=net35" Private="false" />
 	</ItemGroup>
 
 </Project>

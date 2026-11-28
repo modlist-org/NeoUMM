@@ -289,10 +289,10 @@ fn file_version(dll: &[u8]) -> Option<String> {
     Some(v).filter(|v| !v.is_empty())
 }
 
-/// Whether a game's NeoUMM is an older version than `boot` installs: what the installer updates on its own. An
-/// unknown or newer one is left alone.
-pub fn runtime_outdated(installed: Option<&str>, boot: &BootstrapPlan) -> bool {
-    installed.is_some_and(|v| crate::version::is_newer(&boot.version, v))
+/// Whether an installed NeoUMM should be updated on its own: older than `boot`, or the same version with different
+/// files (`!current`, such as a rebuilt DLL or missing IL2CPP config/runtime). A newer or absent one is left alone.
+pub fn runtime_outdated(installed: Option<&str>, boot: &BootstrapPlan, current: bool) -> bool {
+    !current && installed.is_some_and(|v| crate::version::compare(&boot.version, v) != std::cmp::Ordering::Less)
 }
 
 /// Copies this program into the game folder (`NeoUMM/bin/neoumm`), unless that copy is this build already. The
@@ -333,8 +333,9 @@ mod tests {
         assert_eq!(file_version(&dll).as_deref(), Some("0.33.3"));
         assert_eq!(file_version(b"no version here"), None);
         let boot = BootstrapPlan { version: "26.0.0".into(), files: Vec::new(), launch_option: None, dotnet: None };
-        assert!(runtime_outdated(Some("0.33.3"), &boot));
-        assert!(!runtime_outdated(Some("26.0.0"), &boot) && !runtime_outdated(Some("27.0.0"), &boot) && !runtime_outdated(None, &boot));
+        assert!(runtime_outdated(Some("0.33.3"), &boot, false));
+        assert!(runtime_outdated(Some("26.0.0"), &boot, false));
+        assert!(!runtime_outdated(Some("26.0.0"), &boot, true) && !runtime_outdated(Some("27.0.0"), &boot, false) && !runtime_outdated(None, &boot, false));
 
         // Mono vs IL2CPP runtime_version: IL2CPP ignores a stale Mono DLL and reads only UnityModManager/il2cpp/*.
         let t = tempfile::tempdir().unwrap();

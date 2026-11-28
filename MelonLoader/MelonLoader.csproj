@@ -26,7 +26,7 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <ProjectReference Include="..\Harmony\Harmony\Harmony.csproj" SetConfiguration="Configuration=ReleaseFat" SetTargetFramework="TargetFramework=net35" Private="false" />
+    <ProjectReference Include="..\Harmony\Harmony\Harmony.csproj" AdditionalProperties="Configuration=ReleaseFat" SetTargetFramework="TargetFramework=net35" Private="false" />
     <Reference Include="UnityEngine">
       <HintPath>..\lib\UnityEngine.dll</HintPath>
       <Private>false</Private>

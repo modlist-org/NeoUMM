@@ -529,6 +529,115 @@ namespace Il2CppRuntime.Tests
             }
         }
 
+        [Fact]
+        public void ExportModLogCombinesTargetModLogsAndFilteredGameLog()
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), "neoumm-log-export-test-" + Guid.NewGuid().ToString("N"));
+            var ummDir = Path.Combine(tempRoot, "UnityModManager");
+            var il2cppDir = Path.Combine(ummDir, "il2cpp");
+            var outDir = Path.Combine(ummDir, "Logs");
+            Directory.CreateDirectory(il2cppDir);
+
+            try
+            {
+                var ummBuildDir = TestPaths.Get("UmmNet6Dir");
+                foreach (var dll in Directory.GetFiles(ummBuildDir, "*.dll"))
+                {
+                    var fileName = Path.GetFileName(dll);
+                    if (fileName.StartsWith("UnityEngine", StringComparison.OrdinalIgnoreCase)
+                        || fileName.Equals("Il2Cppmscorlib.dll", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    File.Copy(dll, Path.Combine(il2cppDir, fileName), overwrite: true);
+                }
+
+                var managerLog = Path.Combine(ummDir, "Log.txt");
+                File.WriteAllLines(managerLog, new[]
+                {
+                    "[Manager] Initialize.",
+                    "[Manager] Reading file 'Mods/Alpha/Info.json'.",
+                    "[Alpha] Version '1.0.0'. Loading.",
+                    "[Alpha] [Exception] NullReferenceException - boom",
+                    "  at Alpha.Main.Run () [0x00000]",
+                    "[Beta] Version '2.0.0'. Loading.",
+                    "[Beta] Something unrelated.",
+                    "[Manager] Reading file 'Mods/Beta/Info.json'.",
+                    "[id1:Alpha] Melon-tagged line.",
+                    "[AlphaPlus] Not Alpha."
+                });
+
+                var playerLog = Path.Combine(tempRoot, "Player.log");
+                File.WriteAllLines(playerLog, new[]
+                {
+                    "Mono path[0] = 'Game_Data/Managed'",
+                    "[Alpha] Printed to stdout",
+                    "[Beta] [Exception] TargetInvocationException - boom",
+                    "System.Reflection.TargetInvocationException: boom",
+                    "  at Beta.Main.Load () [0x00000]",
+                    "   --- End of inner exception stack trace ---",
+                    "Go to Menu",
+                    "NullReferenceException: Game error",
+                    "  at Game.Loop ()"
+                });
+
+                var alc = new StrippedUnityAlc(il2cppDir, TestPaths.Get("RefLibsDir"), null, null);
+                try
+                {
+                    var ummAsm = alc.LoadFromAssemblyPath(Path.Combine(il2cppDir, "UnityModManager.dll"));
+                    var loggerType = ummAsm.GetType("UnityModManagerNet.UnityModManager+Logger", throwOnError: true);
+                    var exportMethod = loggerType.GetMethod("ExportModLog", BindingFlags.NonPublic | BindingFlags.Static);
+                    Assert.NotNull(exportMethod);
+
+                    // Keep Player.log open with ReadWrite share to mirror Unity holding Player.log open.
+                    using var holdPlayerLog = new FileStream(playerLog, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+                    var exportedPath = (string)exportMethod.Invoke(null, new object[]
+                    {
+                        "Alpha/Mod",
+                        "Alpha",
+                        "1.0.0",
+                        "UnityModManager",
+                        "Enabled=True, Active=True, ErrorOnLoading=False",
+                        new[] { "Alpha" },
+                        new[] { "Alpha", "Beta", "AlphaPlus" },
+                        new[] { "[UMM] Alpha (Alpha) v1.0.0 (Active)", "[UMM] Beta (Beta) v2.0.0 (Active)" },
+                        playerLog,
+                        "TestGame",
+                        "1.2.3",
+                        "2022.3.10f1",
+                        managerLog,
+                        outDir
+                    });
+
+                    Assert.True(File.Exists(exportedPath));
+                    Assert.StartsWith("Alpha_Mod_", Path.GetFileName(exportedPath));
+
+                    var text = File.ReadAllText(exportedPath);
+                    Assert.Contains("Mod: Alpha (Alpha/Mod) v1.0.0 [UnityModManager]", text);
+                    Assert.Contains("Game: TestGame 1.2.3 (Unity 2022.3.10f1", text);
+                    Assert.Contains("[Manager] Reading file 'Mods/Alpha/Info.json'.", text);
+                    Assert.Contains("[Alpha] Version '1.0.0'. Loading.", text);
+                    Assert.Contains("  at Alpha.Main.Run () [0x00000]", text);
+                    Assert.Contains("[id1:Alpha] Melon-tagged line.", text);
+                    Assert.Contains("Mono path[0] = 'Game_Data/Managed'", text);
+                    Assert.Contains("NullReferenceException: Game error", text);
+                    Assert.Contains("[Alpha] Printed to stdout", text);
+
+                    Assert.DoesNotContain("[Beta] Something unrelated.", text);
+                    Assert.DoesNotContain("at Beta.Main.Load", text);
+                    Assert.DoesNotContain("TargetInvocationException: boom", text);
+                    Assert.DoesNotContain("[AlphaPlus] Not Alpha.", text);
+                    Assert.DoesNotContain("[Manager] Reading file 'Mods/Beta/Info.json'.", text);
+                }
+                finally
+                {
+                    alc.Unload();
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        }
+
         sealed class StrippedUnityAlc : AssemblyLoadContext
         {
             readonly string _il2cppDir;

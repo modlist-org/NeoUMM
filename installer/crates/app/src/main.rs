@@ -425,9 +425,9 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.wizard = None;
                 }
                 let queued = x.pending > 0 && !x.running;
-                // A NeoUMM older than this installer's is updated on its own (a newer or unknown one is left alone),
-                // whether or not a migration waits.
-                let outdated = (neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &x.boot) && !s.runtime_tried.contains(&x.game.root))
+                // A NeoUMM older than this installer's, or the same version with different files (hash/config/runtime),
+                // is updated on its own; a newer or unknown one is left alone.
+                let outdated = (neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &x.boot, x.setup.neoumm_current) && !s.runtime_tried.contains(&x.game.root))
                     .then(|| (x.runtime.clone().unwrap_or_default(), x.boot.version.clone()));
                 // Which installed mods have branches to choose from (the providers' lists, cached).
                 if !x.st.mods.is_empty() {
@@ -644,6 +644,7 @@ fn switch(k: &Kit, on: bool, label: impl Into<String>, shown: bool, f: impl Fn(&
     let label = label.into();
     let (track, hover) = if on { (theme::switch_on(), theme::switch_on_hover()) } else { (theme::line_strong(), theme::switch_hover()) };
     let knob = el().size(14.0, 14.0).radius(7.0).absolute(if on { 17.0 } else { 3.0 }, 3.0).fill(theme::text_strong());
+    let track_el = el().size(34.0, 20.0).radius(10.0).fill(track).hover(hover).focus_ring(2.0, 2.0, k.c.border_focus).child(knob);
     let mut r = row()
         .role("switch")
         .checked(on)
@@ -653,7 +654,7 @@ fn switch(k: &Kit, on: bool, label: impl Into<String>, shown: bool, f: impl Fn(&
         .center_y()
         .cursor(rune::Cursor::Pointer)
         .on_press(f)
-        .child(el().size(34.0, 20.0).radius(10.0).fill(track).hover(hover).child(knob));
+        .child(track_el);
     if shown {
         r = r.child(text(label).font(k.ty.ui).color(theme::text()).a11y_hidden());
     }
@@ -754,7 +755,9 @@ fn footer(s: &App, k: &Kit) -> El {
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    page(s, kit(cx.system_dark()))
+    let k = kit(cx.system_dark());
+    cx.focus_ring(2.0, 2.0, k.c.border_focus);
+    page(s, k)
 }
 
 fn page(s: &App, k: &Kit) -> El {
@@ -848,14 +851,15 @@ fn shell(s: &App, k: &Kit) -> El {
         Screen::Profiles => profiles_screen(s, k),
         Screen::Settings => settings_screen(s, k),
     };
-    let mut out = col().key("shell").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(10.0).child(head).child(el().w_full().h(1.0).fill(theme::line()).mt(-10.0)).child(
-        col().key(format!("screen-{}", sel.unwrap_or(0))).w_full().pr(10.0).gap(10.0).child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)),
+    // Scroll containers inset by 6 pt so 2+2 pt outer focus rings aren't clipped at the viewport edge even at fractional DPI scales.
+    let mut out = col().key("shell").w_full().h_full().px(12.0).pt(4.0).pb(14.0).gap(10.0).child(head.px(6.0)).child(el().w_full().px(6.0).mt(-10.0).child(el().w_full().h(1.0).fill(theme::line()))).child(
+        col().key(format!("screen-{}", sel.unwrap_or(0))).w_full().mt(-6.0).pl(6.0).pr(16.0).py(6.0).gap(10.0).child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)),
     );
     // Explore's pages stay under the list, outside its scroll.
     if s.screen == Screen::Explore && (s.remote_page > 1 || s.remote_more) {
-        out = out.child(pager(s, k));
+        out = out.child(pager(s, k).px(6.0));
     }
-    out.child(footer(s, k))
+    out.child(footer(s, k).px(6.0))
 }
 
 fn mods_screen(s: &App, k: &Kit) -> El {
@@ -884,6 +888,16 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                             s.install_files(vec![p]);
                         }
                     });
+                })
+                .build(k),
+        )
+        .child(
+            Button::new(t!("refresh"))
+                .icon(&icons::RELOAD)
+                .on_press(|s: &mut App| {
+                    if let Some(g) = s.game() {
+                        s.rescan(g);
+                    }
                 })
                 .build(k),
         )
@@ -1351,12 +1365,12 @@ fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
         Wizard::Preview => wizard_preview(s, k),
         Wizard::Done => wizard_done(s, k),
     };
-    col().key("wizard").w_full().h_full().px(18.0).pt(4.0).pb(14.0).gap(12.0)
-        .child(row().h(40.0).center_y().child(title(k)).child(muted(k, if at.is_some() { t!("wizard.setup") } else { t!("wizard.step_game") }).pl(8.0)))
-        .child(el().w_full().h(1.0).fill(theme::line()).mt(-12.0))
-        .child(progress)
-        .child(status_bar(s, k))
-        .child(col().key(format!("wizard-{at:?}")).w_full().gap(12.0).child(body).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)))
+    col().key("wizard").w_full().h_full().px(12.0).pt(4.0).pb(14.0).gap(12.0)
+        .child(row().px(6.0).h(40.0).center_y().child(title(k)).child(muted(k, if at.is_some() { t!("wizard.setup") } else { t!("wizard.step_game") }).pl(8.0)))
+        .child(el().w_full().px(6.0).mt(-12.0).child(el().w_full().h(1.0).fill(theme::line())))
+        .child(progress.px(6.0))
+        .child(status_bar(s, k).px(6.0))
+        .child(col().key(format!("wizard-{at:?}")).w_full().mt(-6.0).pl(6.0).pr(16.0).py(6.0).gap(12.0).child(body).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)))
 }
 
 fn runtime_label(r: neoumm_core::game::Runtime) -> &'static str {

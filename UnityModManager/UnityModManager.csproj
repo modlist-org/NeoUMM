@@ -50,7 +50,7 @@
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net35'">
     <!-- NeoUMM's Harmony fork, merged with MonoMod like the upstream "fat" build. -->
-    <ProjectReference Include="..\Harmony\Harmony\Harmony.csproj" SetConfiguration="Configuration=ReleaseFat" SetTargetFramework="TargetFramework=net35" />
+    <ProjectReference Include="..\Harmony\Harmony\Harmony.csproj" AdditionalProperties="Configuration=ReleaseFat" SetTargetFramework="TargetFramework=net35" />
     <!-- Runs HarmonyX IL manipulators; brings the MonoMod.Utils and Mono.Cecil that HarmonyX mods compile against. -->
     <ProjectReference Include="..\Harmony\ILManipulators\ILManipulators.csproj" />
     <!-- MelonLoader API: loaded only when there are MelonLoader mods and MelonLoader itself is not installed. -->

@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
+		<!-- NeoUMM only ships the ILRepacked fat build; solution builds that omit Harmony.csproj fall back to Debug/Release. -->
+		<Configuration Condition="'$(Configuration)' == 'Debug' Or '$(Configuration)' == 'Release'">ReleaseFat</Configuration>
 		<TargetFrameworks>net35</TargetFrameworks>
 		<GeneratePackageOnBuild>false</GeneratePackageOnBuild>
 		<Product>Harmony</Product>

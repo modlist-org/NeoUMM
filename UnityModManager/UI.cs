@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.Events;
 #if IL2CPP
@@ -154,6 +156,7 @@ namespace UnityModManagerNet
             private void Update()
             {
                 Installer.Poll();
+                PollLogExport();
                 if (Opened)
                 {
                     Cursor.lockState = CursorLockMode.None;
@@ -220,6 +223,7 @@ namespace UnityModManagerNet
 
             private GUI.WindowFunction mWindowDelegate;
             private GUI.WindowFunction mLanguageListDelegate;
+            private GUI.WindowFunction mLogModListDelegate;
 #if IL2CPP
             private bool mGuiDisabled;
 #endif
@@ -309,6 +313,8 @@ namespace UnityModManagerNet
                     mWindowRect.y = (int)mWindowRect.y;
                     if (mLanguageListOpen)
                         DrawLanguageList();
+                    if (mLogModListOpen)
+                        DrawLogModList();
                     GUI.backgroundColor = backgroundColor;
                     GUI.color = color;
                 }
@@ -523,62 +529,8 @@ namespace UnityModManagerNet
                         break;
 
                     case "Logs":
-                        {
-                            var scrollToBottom = false;
-                            if (Event.current.type == EventType.Repaint)
-                            {
-                                scrollToBottom = mScrollPositionMax == mScrollPosition[tabId];
-                            }
-
-                            GUILayout.Space(Scale(14));
-                            mScrollPosition[tabId] = GUILayout.BeginScrollView(mScrollPosition[tabId]);
-
-                            GUILayout.BeginVertical(panel);
-
-                            // Other threads log meanwhile, so Layout takes a copy and the passes after it draw that same copy.
-                            if (Event.current.type == EventType.Layout || mLogLines == null)
-                                mLogLines = Logger.HistoryTail();
-                            foreach (var line in mLogLines)
-                            {
-                                GUILayout.Label(line, line.Contains("[Error]") || line.Contains("[Exception]") ? logError : logLine);
-                            }
-
-                            GUILayout.EndVertical();
-
-                            var verticalHeight = 0f;
-                            if (Event.current.type == EventType.Repaint)
-                            {
-                                Rect r = GUILayoutUtility.GetLastRect();
-                                verticalHeight = r.height + r.y * 2;
-                            }
-
-                            GUILayout.EndScrollView();
-
-                            if (Event.current.type == EventType.Repaint)
-                            {
-                                Rect r = GUILayoutUtility.GetLastRect();
-                                mScrollPositionMax = new Vector2(0, verticalHeight - r.height);
-
-                                if (scrollToBottom)
-                                {
-                                    mScrollPosition[tabId] = mScrollPositionMax;
-                                }
-                            }
-
-                            buttons += delegate
-                            {
-                                if (IconButton(Icon.Delete, T("clear"), button, GUILayout.ExpandWidth(false)))
-                                {
-                                    Logger.Clear();
-                                }
-                                if (IconButton(Icon.External, T("logs.open_detailed"), button, GUILayout.ExpandWidth(false)))
-                                {
-                                    OpenUnityFileLog();
-                                }
-                            };
-
-                            break;
-                        }
+                        DrawLogs(tabId, ref buttons);
+                        break;
 
                     case "Settings":
                         DrawSettings(tabId);
@@ -763,6 +715,290 @@ namespace UnityModManagerNet
                 if (mod.Problem != null)
                     IconLabel(Icon.Error, T("mods.failed"), inlineDanger, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
+            }
+
+            private bool mLogModListOpen;
+            private int mLogExportIndex;
+            private Rect mLogModButton, mLogModList;
+            private Vector2 mLogModListScroll;
+            private readonly int mLogModListId = GetNextWindowId();
+
+            private static int LogModCount => modEntries.Count + externalMods.Count;
+
+            private static string LogModLabel(int index)
+            {
+                if (index < modEntries.Count)
+                {
+                    var m = modEntries[index];
+                    return string.IsNullOrEmpty(m.Info.DisplayName) ? m.Info.Id : m.Info.DisplayName;
+                }
+                var ext = externalMods[index - modEntries.Count];
+                return $"{ext.Name} ({ext.Loader})";
+            }
+
+#if IL2CPP
+            [HideFromIl2Cpp]
+#endif
+            private void DrawLogs(int tabId, ref Action buttons)
+            {
+                GUILayout.Space(Scale(8));
+                GUILayout.Label(T("logs.mod_export"), h2);
+                GUILayout.BeginHorizontal();
+                var count = LogModCount;
+                if (count == 0)
+                {
+                    GUILayout.Label(T("logs.no_mods"), inlineMuted, GUILayout.ExpandWidth(false));
+                }
+                else
+                {
+                    if (mLogExportIndex >= count)
+                        mLogExportIndex = 0;
+                    if (DropdownButton(LogModLabel(mLogExportIndex), button, GUILayout.ExpandWidth(false)))
+                        mLogModListOpen = !mLogModListOpen;
+                    if (Event.current.type == EventType.Repaint)
+                    {
+                        var r = GUILayoutUtility.GetLastRect();
+                        var p = GUIUtility.GUIToScreenPoint(r.position);
+                        mLogModButton = new Rect(p.x, p.y, r.width, r.height);
+                    }
+                    if (IconButton(Icon.Logs, T("mods.export_log"), primary, GUILayout.ExpandWidth(false)))
+                    {
+                        mLogModListOpen = false;
+                        if (mLogExportIndex < modEntries.Count)
+                            ExportModLog(modEntries[mLogExportIndex]);
+                        else
+                            ExportModLog(externalMods[mLogExportIndex - modEntries.Count]);
+                    }
+                    if (mExportNotice != null && Time.realtimeSinceStartup < mExportNoticeUntil)
+                    {
+                        GUILayout.Space(Scale(8));
+                        IconLabel(mExportError ? Icon.Error : Icon.Apply, mExportNotice, mExportError ? inlineDanger : inlineAccent, GUILayout.ExpandWidth(false));
+                    }
+                }
+                GUILayout.EndHorizontal();
+
+                GUILayout.Space(Scale(8));
+                GUILayout.Label(T("logs.global"), h2);
+
+                var scrollToBottom = false;
+                if (Event.current.type == EventType.Repaint)
+                {
+                    scrollToBottom = mScrollPositionMax == mScrollPosition[tabId];
+                }
+
+                mScrollPosition[tabId] = GUILayout.BeginScrollView(mScrollPosition[tabId]);
+
+                GUILayout.BeginVertical(panel);
+
+                // Other threads log meanwhile, so Layout takes a copy and the passes after it draw that same copy.
+                if (Event.current.type == EventType.Layout || mLogLines == null)
+                    mLogLines = Logger.HistoryTail();
+                foreach (var line in mLogLines)
+                {
+                    GUILayout.Label(line, line.Contains("[Error]") || line.Contains("[Exception]") ? logError : logLine);
+                }
+
+                GUILayout.EndVertical();
+
+                var verticalHeight = 0f;
+                if (Event.current.type == EventType.Repaint)
+                {
+                    Rect r = GUILayoutUtility.GetLastRect();
+                    verticalHeight = r.height + r.y * 2;
+                }
+
+                GUILayout.EndScrollView();
+
+                if (Event.current.type == EventType.Repaint)
+                {
+                    Rect r = GUILayoutUtility.GetLastRect();
+                    mScrollPositionMax = new Vector2(0, verticalHeight - r.height);
+
+                    if (scrollToBottom)
+                    {
+                        mScrollPosition[tabId] = mScrollPositionMax;
+                    }
+                }
+
+                buttons += delegate
+                {
+                    if (IconButton(Icon.Delete, T("clear"), button, GUILayout.ExpandWidth(false)))
+                    {
+                        Logger.Clear();
+                    }
+                    if (IconButton(Icon.External, T("logs.open_detailed"), button, GUILayout.ExpandWidth(false)))
+                    {
+                        OpenUnityFileLog();
+                    }
+                };
+            }
+
+            private void DrawLogModList()
+            {
+                var mouse = Event.current.mousePosition;
+                var count = LogModCount;
+                if (count == 0 || tabs[tabId] != "Logs" || Event.current.type == EventType.MouseDown && !mLogModButton.Contains(mouse) && !mLogModList.Contains(mouse))
+                {
+                    mLogModListOpen = false;
+                    return;
+                }
+                var b = mLogModButton;
+                mLogModListDelegate ??= WrapWindow(id =>
+                {
+                    var total = LogModCount;
+                    var scroll = total > 8;
+                    if (scroll)
+                        mLogModListScroll = GUILayout.BeginScrollView(mLogModListScroll, GUILayout.Height(Scale(260)));
+                    for (var i = 0; i < total; i++)
+                    {
+                        if (GUILayout.Toggle(i == mLogExportIndex, LogModLabel(i), option) && i != mLogExportIndex)
+                        {
+                            mLogExportIndex = i;
+                            mLogModListOpen = false;
+                        }
+                    }
+                    if (scroll)
+                        GUILayout.EndScrollView();
+                });
+                mLogModList = GUILayout.Window(mLogModListId, new Rect(b.x, b.yMax + Scale(4), 0, 0), mLogModListDelegate, "", dropdownList, GUILayout.MinWidth(Mathf.Max(b.width, Scale(220))));
+                GUI.BringWindowToFront(mLogModListId);
+            }
+
+            private readonly object mExportLock = new object();
+            private string mPendingExportPath;
+            private string mPendingExportError;
+            private string mExportNotice;
+            private bool mExportError;
+            private float mExportNoticeUntil;
+
+            private void PollLogExport()
+            {
+                string path, error;
+                lock (mExportLock)
+                {
+                    path = mPendingExportPath;
+                    error = mPendingExportError;
+                    mPendingExportPath = null;
+                    mPendingExportError = null;
+                }
+                if (path != null)
+                {
+                    var shown = path;
+                    var root = GameRootDir;
+                    if (!string.IsNullOrEmpty(root) && path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                        shown = path.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    mExportNotice = T("mods.log_exported", "path", shown);
+                    mExportError = false;
+                    mExportNoticeUntil = Time.realtimeSinceStartup + 6f;
+                    OpenExportFolder(path);
+                }
+                else if (error != null)
+                {
+                    mExportNotice = T("mods.log_export_failed", "error", error);
+                    mExportError = true;
+                    mExportNoticeUntil = Time.realtimeSinceStartup + 6f;
+                }
+            }
+
+            private static void OpenExportFolder(string filePath)
+            {
+                var dir = Path.GetDirectoryName(filePath);
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                    return;
+                try
+                {
+                    if (Path.DirectorySeparatorChar == '\\')
+                    {
+                        using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + filePath + "\"") { UseShellExecute = false })) { }
+                        return;
+                    }
+                    if (IsMacPlatform())
+                    {
+                        using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("open", "-R \"" + filePath.Replace("\"", "\\\"") + "\"") { UseShellExecute = false })) { }
+                        return;
+                    }
+                    using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("xdg-open", "\"" + dir.Replace("\"", "\\\"") + "\"") { UseShellExecute = false })) { }
+                }
+                catch
+                {
+                    try { Application.OpenURL(new Uri(dir).AbsoluteUri); } catch { }
+                }
+            }
+
+#if IL2CPP
+            [HideFromIl2Cpp]
+#endif
+            private void ExportModLog(ModEntry mod)
+            {
+                var displayName = string.IsNullOrEmpty(mod.Info.DisplayName) ? mod.Info.Id : mod.Info.DisplayName;
+                var targets = new List<string>();
+                if (!string.IsNullOrEmpty(mod.Info.Id)) targets.Add(mod.Info.Id);
+                if (!string.IsNullOrEmpty(mod.Info.DisplayName)) targets.Add(mod.Info.DisplayName);
+                var status = $"Enabled={mod.Enabled}, Active={mod.Active}, ErrorOnLoading={mod.ErrorOnLoading}";
+                StartModLogExport(mod.Info.Id, displayName, mod.Info.Version, "UnityModManager", status, targets);
+            }
+
+#if IL2CPP
+            [HideFromIl2Cpp]
+#endif
+            private void ExportModLog(ExternalMod mod)
+            {
+                var targets = new List<string>();
+                if (!string.IsNullOrEmpty(mod.Name)) targets.Add(mod.Name);
+                if (mod.Loader == "BepInEx" && !string.IsNullOrEmpty(mod.Detail)) targets.Add(mod.Detail);
+                var status = mod.Problem == null ? "Loaded" : $"Failed ({mod.Problem})";
+                StartModLogExport(mod.Name, mod.Name, mod.Version, mod.Loader, status, targets);
+            }
+
+#if IL2CPP
+            [HideFromIl2Cpp]
+#endif
+            private void StartModLogExport(string modId, string displayName, string modVersion, string loader, string status, List<string> targetTags)
+            {
+                var otherTags = new List<string>();
+                var summary = new List<string>(modEntries.Count + externalMods.Count);
+                for (var i = 0; i < modEntries.Count; i++)
+                {
+                    var m = modEntries[i];
+                    if (!string.IsNullOrEmpty(m.Info.Id)) otherTags.Add(m.Info.Id);
+                    if (!string.IsNullOrEmpty(m.Info.DisplayName)) otherTags.Add(m.Info.DisplayName);
+                    var mName = string.IsNullOrEmpty(m.Info.DisplayName) ? m.Info.Id : m.Info.DisplayName;
+                    var state = m.ErrorOnLoading ? "Failed" : m.Active ? "Active" : m.Enabled ? "NotLoaded" : "Disabled";
+                    summary.Add($"[UMM] {mName} ({m.Info.Id}) v{m.Info.Version} ({state})");
+                }
+                for (var i = 0; i < externalMods.Count; i++)
+                {
+                    var e = externalMods[i];
+                    if (!string.IsNullOrEmpty(e.Name)) otherTags.Add(e.Name);
+                    if (e.Loader == "BepInEx" && !string.IsNullOrEmpty(e.Detail)) otherTags.Add(e.Detail);
+                    summary.Add($"[{e.Loader}] {e.Name} v{e.Version}" + (e.Problem != null ? " (Failed)" : ""));
+                }
+
+                Logger.CaptureEnvironment(out var unityLogPath, out var gameName, out var gameVer, out var unityVer);
+                var installedSummary = summary.ToArray();
+
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        var outPath = Logger.ExportModLog(modId, displayName, modVersion, loader, status, targetTags, otherTags, installedSummary, unityLogPath, gameName, gameVer, unityVer);
+                        Logger.Log($"Exported log for '{displayName}' to '{outPath}'.");
+                        lock (mExportLock)
+                        {
+                            mPendingExportPath = outPath;
+                            mPendingExportError = null;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.LogException("ExportModLog", ex);
+                        lock (mExportLock)
+                        {
+                            mPendingExportPath = null;
+                            mPendingExportError = ex.Message;
+                        }
+                    }
+                });
             }
 
             // A row's text, kept until what it is built from changes: the language and, for a UMM mod, its
