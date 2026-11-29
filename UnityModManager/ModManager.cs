@@ -270,6 +270,15 @@ namespace UnityModManagerNet
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool LoadUiNoInlining()
         {
+            try
+            {
+                Il2CppCompat.Apply();
+            }
+            catch (Exception e)
+            {
+                // A game whose IMGUI differs from what the replacements expect still gets the UI it can draw.
+                Logger.Log($"Could not restore stripped IMGUI members ({e.GetType().Name}: {e.Message}).", "[Manager] [Warning] ");
+            }
             if (!UI.Load())
                 return false;
             UI.Instance?.FirstLaunch();

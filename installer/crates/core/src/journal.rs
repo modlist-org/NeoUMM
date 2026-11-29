@@ -382,6 +382,7 @@ fn revert_dir(root: &Path, dir: &Path) -> Result<Transaction> {
     if tx.kind == "migrate" {
         // Runtime artifacts created by NeoUMM.Il2Cpp.Bootstrap (remove before MkDir revert so UnityModManager/ can clean up without conflicts).
         let _ = fs::remove_dir_all(join(root, "NeoUMM/interop"));
+        let _ = fs::remove_dir_all(join(root, "NeoUMM/unity-libs"));
         let _ = fs::remove_file(join(root, "UnityModManager/Bootstrap.log"));
     }
     let conflicts = dir.join("conflicts");

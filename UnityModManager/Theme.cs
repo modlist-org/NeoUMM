@@ -196,7 +196,8 @@ namespace UnityModManagerNet
                 tooltipBox.border = Slice(r6);
                 tooltipBox.padding = Pad(10, 10, 6, 6);
                 tooltipBox.alignment = TextAnchor.MiddleLeft;
-                dropdownList = new GUIStyle(tooltipBox) { padding = Pad(4, 4, 4, 4) };
+                dropdownList = CopyStyle(tooltipBox);
+                dropdownList.padding = Pad(4, 4, 4, 4);
 
                 var mark = Scale(16);
                 Text(question, 11, cText2, true);
@@ -254,7 +255,7 @@ namespace UnityModManagerNet
                 link.alignment = TextAnchor.MiddleCenter;
                 link.padding = Pad(8, 8, 0, 0);
 
-                chip = new GUIStyle(s.button);
+                chip = CopyStyle(s.button);
                 Text(chip, small, cText);
                 foreach (var on in new[] { chip.onNormal, chip.onHover, chip.onActive, chip.onFocused })
                     Look(on, controlHover, cAccent);
@@ -262,9 +263,9 @@ namespace UnityModManagerNet
                 chip.padding = Pad(10, 10, 0, 0);
                 chip.margin = Pad(4, 0, 3, 3);
 
-                primary = new GUIStyle(button);
+                primary = CopyStyle(button);
                 Button(primary, body, accent, accentHover, accent, cOnAccent, accent, accentHover, cOnAccent);
-                chipPrimary = new GUIStyle(chip);
+                chipPrimary = CopyStyle(chip);
                 Button(chipPrimary, small, accent, accentHover, accent, cOnAccent, accent, accentHover, cOnAccent);
 
                 // The installer's segmented control: one track, the picked segment dark on it.
@@ -273,7 +274,7 @@ namespace UnityModManagerNet
                 segments = new GUIStyle { border = Slice(r6), padding = RectOffset(inset), margin = Pad(4, 8, 3, 3), stretchWidth = false };
                 fit = new GUIStyle { stretchWidth = false };
                 Background(segments, control);
-                segment = new GUIStyle(chip);
+                segment = CopyStyle(chip);
                 Text(segment, small, cText2);
                 Background(segment, null);
                 segment.hover.textColor = cText;
@@ -284,7 +285,10 @@ namespace UnityModManagerNet
                 segment.padding = Pad(12, 12, 0, 0);
                 segment.margin = new RectOffset();
                 // A page number: a segment without a track, as tall as a chip.
-                page = new GUIStyle(segment) { fixedHeight = Scale(line), padding = Pad(9, 9, 0, 0), margin = Pad(1, 1, 3, 3) };
+                page = CopyStyle(segment);
+                page.fixedHeight = Scale(line);
+                page.padding = Pad(9, 9, 0, 0);
+                page.margin = Pad(1, 1, 3, 3);
 
                 // Tags after a mod's name: where it comes from, and what is wrong with it.
                 int tagHeight = Scale(22), r4 = Scale(4);
@@ -303,7 +307,7 @@ namespace UnityModManagerNet
                 badge = tag(cText2, cControl, cControl);
                 tagDanger = tag(cDanger, Color32.Lerp(cWindow, cDanger, 0.15f), Color32.Lerp(cWindow, cDanger, 0.5f));
 
-                option = new GUIStyle(s.button);
+                option = CopyStyle(s.button);
                 Background(option, null);
                 option.hover.background = controlHover;
                 option.active.background = controlPressed;
@@ -314,12 +318,12 @@ namespace UnityModManagerNet
                 option.alignment = TextAnchor.MiddleLeft;
                 option.margin = Pad(0, 0, 1, 1);
 
-                search = new GUIStyle(s.textField);
+                search = CopyStyle(s.textField);
                 search.fixedHeight = Scale(line);
                 search.margin = Pad(0, 6, 3, 3);
                 search.padding = Pad(10, 10, 0, 0);
                 search.alignment = TextAnchor.MiddleLeft;
-                placeholder = new GUIStyle(search);
+                placeholder = CopyStyle(search);
                 Background(placeholder, null);
                 Text(placeholder, body, cText3);
                 // Matches what typing puts in the field.
@@ -339,7 +343,7 @@ namespace UnityModManagerNet
 
                 // Margin, not padding: a styled group takes max(padding, child margin), which would undo the switch's centring margin.
                 row = new GUIStyle { margin = Pad(0, 0, 9, 9) };
-                panel = new GUIStyle(s.box);
+                panel = CopyStyle(s.box);
                 panel.alignment = TextAnchor.UpperLeft;
                 panel.padding = Pad(14, 14, 12, 12);
                 panel.margin = Pad(0, 0, 0, 10);
@@ -347,7 +351,7 @@ namespace UnityModManagerNet
                 logLine = Label(small, cText2);
                 logLine.margin = new RectOffset();
                 logLine.padding = Pad(0, 0, 1, 1);
-                logError = new GUIStyle(logLine);
+                logError = CopyStyle(logLine);
                 Text(logError, small, cDanger);
 
                 section = Label(15, cTextStrong, true);
@@ -358,10 +362,20 @@ namespace UnityModManagerNet
                 settingLabel.alignment = TextAnchor.MiddleLeft;
                 settingLabel.wordWrap = false;
                 settingLabel.margin = Pad(0, 12, 3, 3);
-                valueLabel = new GUIStyle(settingLabel) { fixedWidth = 0 };
+                valueLabel = CopyStyle(settingLabel);
+                valueLabel.fixedWidth = 0;
                 sliderRow = new GUIStyle { fixedWidth = Scale(240), fixedHeight = Scale(line), margin = Pad(0, 12, 3, 3) };
                 Text(valueLabel, small, cText3);
             }
+
+#if IL2CPP
+            // IL2CPP games may strip these constructors.
+            static GUIStyle CopyStyle(GUIStyle other) => Il2CppCompat.CopyStyle(other);
+            static Font LoadFont(string path) => Il2CppCompat.LoadFont(path);
+#else
+            static GUIStyle CopyStyle(GUIStyle other) => new GUIStyle(other);
+            static Font LoadFont(string path) => new Font(path);
+#endif
 
             // Unity versions without this read new Font(path) as an OS font name and render nothing.
             static bool? canLoadFontFilesCache;
@@ -416,8 +430,8 @@ namespace UnityModManagerNet
                     try
                     {
                         // A font loaded from a file has no default size, so every style sets one.
-                        regularFont = new Font(regular);
-                        strongFont = new Font(strong);
+                        regularFont = LoadFont(regular);
+                        strongFont = LoadFont(strong);
                         strongStyle = FontStyle.Normal;
                         return;
                     }
@@ -471,7 +485,7 @@ namespace UnityModManagerNet
 
             GUIStyle Label(int size, Color32 color, bool strong = false)
             {
-                var s = new GUIStyle(mSkin.label);
+                var s = CopyStyle(mSkin.label);
                 Text(s, size, color, strong);
                 return s;
             }

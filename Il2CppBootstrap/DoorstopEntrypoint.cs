@@ -42,6 +42,18 @@ namespace Doorstop
                 var unityVersion = UnityVersionDetector.Detect(layout);
                 _log.Info($"Detected Unity version {unityVersion.RawString} (parsed={unityVersion.SystemVersion}, source={unityVersion.Source}).");
 
+                try
+                {
+                    var tpaAdded = AssemblyResolver.EnsureTrustedPlatformAssemblies(new[] { layout.Il2CppDir });
+                    if (tpaAdded > 0)
+                        _log.Info($"Added {tpaAdded} assemblies to TRUSTED_PLATFORM_ASSEMBLIES for Mono.Cecil resolution.");
+                }
+                catch (Exception ex)
+                {
+                    // Best effort: without it Harmony detours fail, but interop/runtime startup can still proceed.
+                    _log.Warn($"Could not extend TRUSTED_PLATFORM_ASSEMBLIES; Harmony patches may fail: {ex.Message}");
+                }
+
                 InteropGenerator.EnsureGenerated(layout, unityVersion, _log);
 
                 _resolver = new AssemblyResolver(layout.Il2CppDir, layout.InteropDir, _log, layout.GameAssemblyPath);

@@ -521,10 +521,12 @@ fn bepinex6_il2cpp_migrates_and_reverts_including_interop_cleanup() {
     // Simulate runtime interop cache and bootstrap log created by NeoUMM.Il2Cpp.Bootstrap on launch.
     assert!(UNITY.log_paths(&g).contains(&t.path().join("UnityModManager/Bootstrap.log")));
     put(t.path(), "NeoUMM/interop/Assembly-CSharp.dll", "generated interop");
+    put(t.path(), "NeoUMM/unity-libs/2021.3.16/UnityEngine.CoreModule.dll", "downloaded unity libs");
     put(t.path(), "UnityModManager/Bootstrap.log", "bootstrap log");
     let reverted = journal::revert(t.path(), &id).unwrap();
     assert!(reverted.iter().all(|r| r.conflicts.is_empty()), "{:?}", reverted[0].conflicts);
     assert!(!t.path().join("NeoUMM/interop").exists(), "interop cache must be cleaned on uninstall/revert");
+    assert!(!t.path().join("NeoUMM/unity-libs").exists(), "unity libs must be cleaned on uninstall/revert");
     assert!(!t.path().join("UnityModManager/Bootstrap.log").exists(), "bootstrap log must be cleaned on uninstall/revert");
     assert!(!t.path().join("NeoUMM/dotnet").exists(), "dotnet dir must be cleaned on uninstall/revert");
     assert_eq!(snapshot(t.path()), before);

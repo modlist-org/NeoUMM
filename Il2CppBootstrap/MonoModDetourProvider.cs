@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
@@ -22,6 +23,11 @@ namespace NeoUMM.Il2Cpp.Bootstrap
 
         private static readonly Lazy<CreateDetourFn> BridgeCreate = new(LoadBridge, isThreadSafe: true);
 
+        // Il2CppInterop's injection hooks (Hook<T>.ApplyHook) drop the IDetour and keep only the trampoline delegate. MonoMod.Core
+        // frees a trampoline's memory from its allocation's finalizer, so after a GC the next detour reused the slot and e.g.
+        // GenericMethod::GetMethod's original ran MetadataCache::GetTypeInfoFromTypeDefinitionIndex - crashing the game.
+        private static readonly HashSet<MonoModDetour> LiveDetours = new();
+
         public Il2CppIDetour Create<TDelegate>(IntPtr original, TDelegate target) where TDelegate : Delegate
         {
             if (original == IntPtr.Zero)
@@ -29,7 +35,19 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             if (target == null)
                 throw new ArgumentNullException(nameof(target));
 
-            return new MonoModDetour(original, target);
+            var detour = new MonoModDetour(original, target);
+            lock (LiveDetours)
+                LiveDetours.Add(detour);
+            return detour;
+        }
+
+        internal static int LiveDetourCount
+        {
+            get
+            {
+                lock (LiveDetours)
+                    return LiveDetours.Count;
+            }
         }
 
         private static CreateDetourFn LoadBridge()
@@ -131,6 +149,8 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                     return;
                 _disposed = true;
                 _handle.Dispose();
+                lock (LiveDetours)
+                    LiveDetours.Remove(this);
             }
         }
     }

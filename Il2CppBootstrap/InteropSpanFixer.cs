@@ -1,0 +1,699 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using Il2CppInterop.Runtime.Runtime;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+
+namespace NeoUMM.Il2Cpp.Bootstrap
+{
+    /// <summary>
+    /// Il2CppInterop rebuilds engine methods a game stripped from Unity's managed libraries. Unity 6 bindings pass
+    /// strings and arrays to the engine by pinning spans, but Il2CppSystem spans are reference wrappers without
+    /// GetPinnableReference, so those bodies fail to compile (MissingMethodException) - e.g. AssetBundle.LoadFromFile,
+    /// GUI.SetNextControlName, ScreenCapture.CaptureScreenshot. This points them at System spans over the same memory:
+    /// the managed string's chars, or the IL2CPP array's elements.
+    /// </summary>
+    internal static class InteropSpanFixer
+    {
+        private const string ReadOnlySpanName = "Il2CppSystem.ReadOnlySpan`1";
+        private const string SpanName = "Il2CppSystem.Span`1";
+
+        /// <summary>Rewrites the Unity interop assemblies in <paramref name="dir"/>; returns (fixed, skipped, zeroed-locals) method counts.</summary>
+        public static (int Fixed, int Skipped, int ZeroedLocals) FixDirectory(string dir)
+        {
+            int fixedCount = 0, skipped = 0, zeroed = 0;
+            using var resolver = new InMemoryResolver(dir);
+            foreach (var path in Directory.GetFiles(dir, "UnityEngine*.dll"))
+            {
+                using var module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(path)), new ReaderParameters { AssemblyResolver = resolver });
+                var (f, s, z) = FixModule(module);
+                skipped += s;
+                if (f == 0 && z == 0)
+                    continue;
+                module.Write(path);
+                fixedCount += f;
+                zeroed += z;
+            }
+            return (fixedCount, skipped, zeroed);
+        }
+
+        internal static (int Fixed, int Skipped, int ZeroedLocals) FixModule(ModuleDefinition module)
+        {
+            int fixedCount = 0, skipped = 0, zeroed = 0;
+            Refs? refs = null;
+            foreach (var type in module.GetTypes())
+            {
+                foreach (var method in type.Methods)
+                {
+                    if (!method.HasBody)
+                        continue;
+                    // Il2CppInterop's unstripper drops `.locals init`, so e.g. the BlittableArrayWrapper a getter hands the
+                    // engine holds stack garbage that the engine reads as an output buffer (Mesh.bindposes memcpy'd to it).
+                    if (method.Body.HasVariables && !method.Body.InitLocals)
+                    {
+                        method.Body.InitLocals = true;
+                        zeroed++;
+                    }
+                    bool changed = FixArrayUnmarshal(method, ref refs, module);
+                    if (FixManagedObjectsPassedToIl2Cpp(method, ref refs, module))
+                        changed = true;
+                    if (FixThrownIl2CppObjects(method, ref refs, module))
+                        changed = true;
+                    if (UsesIl2CppSpans(method))
+                    {
+                        refs ??= new Refs(module);
+                        if (TryFix(method, refs))
+                            changed = true;
+                        else
+                            skipped++;
+                    }
+                    if (changed)
+                        fixedCount++;
+                }
+            }
+            return (fixedCount, skipped, zeroed);
+        }
+
+        // Unity 6 returns arrays through BlittableArrayWrapper.Unmarshal<T>; as generated that invokes the IL2CPP generic
+        // (value-type instantiations the game never compiled) on a managed struct pointer and constructs the abstract
+        // Il2CppArrayBase<T>, which crashes the game (e.g. Mesh.bindposes, ImageConversion.EncodeToPNG, Screen.resolutions).
+        private static bool FixArrayUnmarshal(MethodDefinition method, ref Refs? refs, ModuleDefinition module)
+        {
+            bool changed = false;
+            foreach (var ins in method.Body.Instructions)
+            {
+                if (ins.OpCode != OpCodes.Call || ins.Operand is not GenericInstanceMethod m || m.Name != "Unmarshal"
+                    || m.DeclaringType.FullName != "UnityEngine.Bindings.BlittableArrayWrapper" || m.GenericArguments.Count != 1
+                    || m.Parameters.Count != 1 || !IsByRefIl2CppArray(m.Parameters[0].ParameterType))
+                    continue;
+                var element = m.GenericArguments[0];
+                bool valueType;
+                try
+                {
+                    valueType = element.IsValueType || element.Resolve()?.IsValueType == true;
+                }
+                catch (Exception)
+                {
+                    valueType = false;
+                }
+                if (!valueType)
+                    continue;
+                refs ??= new Refs(module);
+                ins.Operand = refs.Helper(nameof(InteropSpans.UnmarshalBlittable), m.DeclaringType, element);
+                changed = true;
+            }
+            return changed;
+        }
+
+        // The unstripper keeps `ldstr` and `box T` as they are, so a managed string or boxed value reaches a parameter typed
+        // Il2CppSystem.Object and is read as an IL2CPP object - e.g. AudioSource.minVolume's Debug.LogError("...") or
+        // Vector2Int[5]'s String.Format("{0}", (object)index) crash the game. Convert those values to IL2CPP objects.
+        private static bool FixManagedObjectsPassedToIl2Cpp(MethodDefinition method, ref Refs? refs, ModuleDefinition module)
+        {
+            var code = method.Body.Instructions;
+            HashSet<Instruction>? targets = null;
+            var boxes = new List<(Instruction Box, TypeReference Slot)>();
+            var strings = new List<(Instruction Producer, TypeReference Slot)>();
+            for (int i = 0; i < code.Count; i++)
+            {
+                foreach (var (depth, slot) in Il2CppObjectSlots(method, code[i]))
+                {
+                    targets ??= BranchTargets(method.Body);
+                    var producer = FindProducer(method, code, i, depth, targets);
+                    if (producer == null || boxes.Any(b => b.Box == producer) || strings.Any(s => s.Producer == producer))
+                        continue;
+                    if (producer.OpCode == OpCodes.Box && producer.Operand is TypeReference boxed && !boxed.IsGenericParameter && IsPlainValueType(boxed))
+                        boxes.Add((producer, slot));
+                    else if (ProducesString(method, producer))
+                        strings.Add((producer, slot));
+                }
+            }
+            if (boxes.Count == 0 && strings.Count == 0)
+                return false;
+            refs ??= new Refs(module);
+            foreach (var (box, slot) in boxes)
+            {
+                box.OpCode = OpCodes.Call;
+                box.Operand = refs.Helper(nameof(InteropSpans.BoxToIl2Cpp), (TypeReference)box.Operand, module.ImportReference(slot));
+            }
+            var il = method.Body.GetILProcessor();
+            foreach (var (producer, slot) in strings)
+                il.InsertAfter(producer, Instruction.Create(OpCodes.Call, refs.Helper(nameof(InteropSpans.StringToIl2Cpp), module.ImportReference(slot))));
+            return true;
+        }
+
+        // Unstripped bodies throw Il2CppSystem exceptions, which .NET wraps in a RuntimeWrappedException that hides the
+        // message ("An object that does not derive from System.Exception..."); throw them as Il2CppException like calls do.
+        private static bool FixThrownIl2CppObjects(MethodDefinition method, ref Refs? refs, ModuleDefinition module)
+        {
+            var code = method.Body.Instructions;
+            if (!code.Any(i => i.OpCode == OpCodes.Throw))
+                return false;
+            var targets = BranchTargets(method.Body);
+            var throws = new List<Instruction>();
+            for (int i = 0; i < code.Count; i++)
+            {
+                if (code[i].OpCode != OpCodes.Throw || FindProducer(method, code, i, 0, targets) is not { } producer)
+                    continue;
+                TypeReference? thrown = producer.Operand switch
+                {
+                    MethodReference m when producer.OpCode == OpCodes.Newobj => m.DeclaringType,
+                    MethodReference m when producer.OpCode == OpCodes.Call || producer.OpCode == OpCodes.Callvirt => m.ReturnType,
+                    _ => LocalLoaded(method, producer)?.VariableType,
+                };
+                if (thrown != null && IsIl2CppObjectType(thrown))
+                    throws.Add(code[i]);
+            }
+            if (throws.Count == 0)
+                return false;
+            var il = method.Body.GetILProcessor();
+            var convert = module.ImportReference(typeof(InteropSpans).GetMethod(nameof(InteropSpans.Il2CppThrowable)));
+            foreach (var ins in throws)
+            {
+                // Rewrite in place so branches to the throw also convert.
+                ins.OpCode = OpCodes.Call;
+                ins.Operand = convert;
+                il.InsertAfter(ins, Instruction.Create(OpCodes.Throw));
+            }
+            return true;
+        }
+
+        private static bool IsPlainValueType(TypeReference type)
+        {
+            if (type is GenericInstanceType || type.IsArray || type.IsByReference || type.IsPointer)
+                return false;
+            try
+            {
+                return type.IsValueType || type.IsPrimitive || type.Resolve()?.IsValueType == true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // Slots (stack depth from the top, expected type) of `ins` that take an IL2CPP reference type.
+        private static IEnumerable<(int Depth, TypeReference Type)> Il2CppObjectSlots(MethodDefinition method, Instruction ins)
+        {
+            switch (ins.Operand)
+            {
+                case MethodReference m when ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt || ins.OpCode == OpCodes.Newobj:
+                    for (int k = 0; k < m.Parameters.Count; k++)
+                    {
+                        if (IsIl2CppObjectType(m.Parameters[k].ParameterType))
+                            yield return (m.Parameters.Count - 1 - k, m.Parameters[k].ParameterType);
+                    }
+                    if (m.HasThis && ins.OpCode != OpCodes.Newobj && IsIl2CppObjectType(m.DeclaringType))
+                        yield return (m.Parameters.Count, m.DeclaringType);
+                    break;
+                case FieldReference f when ins.OpCode == OpCodes.Stfld || ins.OpCode == OpCodes.Stsfld:
+                    if (IsIl2CppObjectType(f.FieldType))
+                        yield return (0, f.FieldType);
+                    break;
+                default:
+                    if (ins.OpCode == OpCodes.Ret && IsIl2CppObjectType(method.ReturnType))
+                        yield return (0, method.ReturnType);
+                    else if (LocalStored(method, ins) is { } local && IsIl2CppObjectType(local.VariableType))
+                        yield return (0, local.VariableType);
+                    break;
+            }
+        }
+
+        private static readonly Dictionary<string, bool> Il2CppObjectTypes = new();
+
+        // Il2CppInterop's wrapper classes (Il2CppSystem.Object and everything deriving from it), never System types.
+        private static bool IsIl2CppObjectType(TypeReference type)
+        {
+            if (type.IsValueType || type.IsGenericParameter || type.IsArray || type.IsByReference || type.IsPointer || type is GenericInstanceType
+                || type.MetadataType == MetadataType.String || type.MetadataType == MetadataType.Object)
+                return false;
+            static bool InIl2CppCorlib(TypeReference t) => t.Scope switch
+            {
+                AssemblyNameReference a => a.Name == "Il2Cppmscorlib",
+                ModuleDefinition m => m.Assembly?.Name.Name == "Il2Cppmscorlib",
+                _ => false,
+            };
+            if (InIl2CppCorlib(type))
+                return true;
+            lock (Il2CppObjectTypes)
+            {
+                if (Il2CppObjectTypes.TryGetValue(type.FullName, out var known))
+                    return known;
+            }
+            bool result = false;
+            try
+            {
+                // Stops at Il2CppSystem.Object / Il2CppObjectBase without resolving Il2CppInterop.Runtime itself.
+                for (var t = type; t != null && !result; t = t.Resolve()?.BaseType)
+                    result = InIl2CppCorlib(t) || t.FullName == "Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase";
+            }
+            catch (Exception)
+            {
+            }
+            lock (Il2CppObjectTypes)
+                Il2CppObjectTypes[type.FullName] = result;
+            return result;
+        }
+
+        private static HashSet<Instruction> BranchTargets(MethodBody body)
+        {
+            var targets = new HashSet<Instruction>();
+            foreach (var ins in body.Instructions)
+            {
+                if (ins.Operand is Instruction target)
+                    targets.Add(target);
+                else if (ins.Operand is Instruction[] cases)
+                    targets.UnionWith(cases);
+            }
+            foreach (var h in body.ExceptionHandlers)
+            {
+                foreach (var boundary in new[] { h.TryStart, h.TryEnd, h.HandlerStart, h.HandlerEnd, h.FilterStart })
+                {
+                    if (boundary != null)
+                        targets.Add(boundary);
+                }
+            }
+            return targets;
+        }
+
+        // The single instruction that pushed the value `depth` slots below the top of the stack before code[index], found
+        // by walking back through straight-line code; null if control flow merges in between or it can't be told.
+        private static Instruction? FindProducer(MethodDefinition method, IList<Instruction> code, int index, int depth, HashSet<Instruction> targets)
+        {
+            if (targets.Contains(code[index]))
+                return null;
+            int need = depth;
+            for (int j = index - 1; j >= 0; j--)
+            {
+                var x = code[j];
+                var flow = x.OpCode.FlowControl;
+                if (flow == FlowControl.Branch || flow == FlowControl.Return || flow == FlowControl.Throw || x.OpCode == OpCodes.Jmp)
+                    return null;
+                if (!StackEffect(method, x, out int pop, out int push))
+                    return null;
+                if (need < push)
+                    return push == 1 ? x : null;
+                need += pop - push;
+                if (targets.Contains(x))
+                    return null;
+            }
+            return null;
+        }
+
+        private static bool StackEffect(MethodDefinition method, Instruction x, out int pop, out int push)
+        {
+            pop = push = 0;
+            if (x.OpCode == OpCodes.Calli)
+                return false;
+            if (x.Operand is MethodReference m && (x.OpCode == OpCodes.Call || x.OpCode == OpCodes.Callvirt || x.OpCode == OpCodes.Newobj))
+            {
+                pop = m.Parameters.Count + (m.HasThis && x.OpCode != OpCodes.Newobj ? 1 : 0);
+                push = x.OpCode == OpCodes.Newobj || m.ReturnType.MetadataType != MetadataType.Void ? 1 : 0;
+                return true;
+            }
+            if (x.OpCode == OpCodes.Ret)
+            {
+                pop = method.ReturnType.MetadataType == MetadataType.Void ? 0 : 1;
+                return true;
+            }
+            switch (x.OpCode.StackBehaviourPop)
+            {
+                case StackBehaviour.Pop0: break;
+                case StackBehaviour.Pop1: case StackBehaviour.Popi: case StackBehaviour.Popref: pop = 1; break;
+                case StackBehaviour.Pop1_pop1: case StackBehaviour.Popi_pop1: case StackBehaviour.Popi_popi: case StackBehaviour.Popi_popi8:
+                case StackBehaviour.Popi_popr4: case StackBehaviour.Popi_popr8: case StackBehaviour.Popref_pop1: case StackBehaviour.Popref_popi: pop = 2; break;
+                case StackBehaviour.Popi_popi_popi: case StackBehaviour.Popref_popi_popi: case StackBehaviour.Popref_popi_popi8: case StackBehaviour.Popref_popi_popr4:
+                case StackBehaviour.Popref_popi_popr8: case StackBehaviour.Popref_popi_popref: pop = 3; break;
+                default: return false;
+            }
+            switch (x.OpCode.StackBehaviourPush)
+            {
+                case StackBehaviour.Push0: break;
+                case StackBehaviour.Push1: case StackBehaviour.Pushi: case StackBehaviour.Pushi8: case StackBehaviour.Pushr4: case StackBehaviour.Pushr8: case StackBehaviour.Pushref: push = 1; break;
+                case StackBehaviour.Push1_push1: push = 2; break;
+                default: return false;
+            }
+            return true;
+        }
+
+        private static bool ProducesString(MethodDefinition method, Instruction x)
+        {
+            if (x.OpCode == OpCodes.Ldstr)
+                return true;
+            TypeReference? type = x.Operand switch
+            {
+                MethodReference m when x.OpCode == OpCodes.Call || x.OpCode == OpCodes.Callvirt => m.ReturnType,
+                FieldReference f when x.OpCode == OpCodes.Ldfld || x.OpCode == OpCodes.Ldsfld => f.FieldType,
+                _ => LocalLoaded(method, x)?.VariableType ?? ArgumentLoaded(method, x)?.ParameterType,
+            };
+            return type?.MetadataType == MetadataType.String;
+        }
+
+        private static VariableDefinition? LocalLoaded(MethodDefinition method, Instruction x) => x.OpCode.Code switch
+        {
+            Code.Ldloc_0 => method.Body.Variables[0],
+            Code.Ldloc_1 => method.Body.Variables[1],
+            Code.Ldloc_2 => method.Body.Variables[2],
+            Code.Ldloc_3 => method.Body.Variables[3],
+            Code.Ldloc or Code.Ldloc_S => x.Operand as VariableDefinition,
+            _ => null,
+        };
+
+        private static VariableDefinition? LocalStored(MethodDefinition method, Instruction x) => x.OpCode.Code switch
+        {
+            Code.Stloc_0 => method.Body.Variables[0],
+            Code.Stloc_1 => method.Body.Variables[1],
+            Code.Stloc_2 => method.Body.Variables[2],
+            Code.Stloc_3 => method.Body.Variables[3],
+            Code.Stloc or Code.Stloc_S => x.Operand as VariableDefinition,
+            _ => null,
+        };
+
+        private static ParameterDefinition? ArgumentLoaded(MethodDefinition method, Instruction x)
+        {
+            int index = x.OpCode.Code switch
+            {
+                Code.Ldarg_0 => 0,
+                Code.Ldarg_1 => 1,
+                Code.Ldarg_2 => 2,
+                Code.Ldarg_3 => 3,
+                Code.Ldarg or Code.Ldarg_S => x.Operand is ParameterDefinition p ? p.Sequence : -1,
+                _ => -1,
+            };
+            if (index < 0)
+                return null;
+            if (method.HasThis)
+                index--;
+            return index >= 0 && index < method.Parameters.Count ? method.Parameters[index] : null;
+        }
+
+        private static bool IsByRefIl2CppArray(TypeReference type) =>
+            type is ByReferenceType byRef && byRef.ElementType is GenericInstanceType git
+            && git.ElementType.FullName == typeof(Il2CppArrayBase<>).FullName;
+
+        private static bool IsSpan(TypeReference? type, out GenericInstanceType instance)
+        {
+            instance = null!;
+            if (type is not GenericInstanceType git || git.GenericArguments.Count != 1)
+                return false;
+            var name = git.ElementType.FullName;
+            if (name != ReadOnlySpanName && name != SpanName)
+                return false;
+            instance = git;
+            return true;
+        }
+
+        private static bool IsAsSpanOfString(MethodReference m) =>
+            m.Name == "AsSpan" && m.DeclaringType.FullName == "Il2CppSystem.MemoryExtensions"
+            && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.MetadataType == MetadataType.String;
+
+        private static bool UsesIl2CppSpans(MethodDefinition method)
+        {
+            if (method.Body.Variables.Any(v => IsSpan(v.VariableType, out _)))
+                return true;
+            foreach (var ins in method.Body.Instructions)
+            {
+                if (ins.Operand is MethodReference m && (IsSpan(m.DeclaringType, out _) || IsAsSpanOfString(m)))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool TryFix(MethodDefinition method, Refs refs)
+        {
+            // Spans in the signature would change the method's identity; leave those alone.
+            if (IsSpan(method.ReturnType, out _) || method.Parameters.Any(p => IsSpan(p.ParameterType, out _)))
+                return false;
+
+            var replacements = new List<(Instruction Ins, OpCode OpCode, MethodReference Target)>();
+            var typeReplacements = new List<(Instruction Ins, TypeReference Type)>();
+            foreach (var ins in method.Body.Instructions)
+            {
+                // Il2CppInterop instantiates generic methods (e.g. Unmarshal.UnmarshalUnityObject<AssetBundle>) through the
+                // IL2CPP class of each argument; for a class the game stripped entirely that crashes the process, where
+                // the body as generated only throws.
+                if (ins.Operand is GenericInstanceMethod generic && generic.GenericArguments.Any(a => !refs.HasNativeClass(a)))
+                    return false;
+                if (ins.Operand is not MethodReference m)
+                {
+                    if (ins.Operand is TypeReference t && IsSpan(t, out var spanType))
+                    {
+                        if (ins.OpCode != OpCodes.Initobj)
+                            return false;
+                        typeReplacements.Add((ins, refs.SystemSpan(spanType.ElementType.FullName == ReadOnlySpanName, spanType.GenericArguments[0])));
+                    }
+                    continue;
+                }
+                if (IsAsSpanOfString(m))
+                {
+                    replacements.Add((ins, OpCodes.Call, refs.AsSpanOfString));
+                    continue;
+                }
+                if (!IsSpan(m.DeclaringType, out var span))
+                {
+                    // Another method taking or returning an Il2CppSystem span can't be handed a System one.
+                    if (IsSpan(m.ReturnType, out _) || m.Parameters.Any(p => IsSpan(p.ParameterType, out _)))
+                        return false;
+                    continue;
+                }
+                bool readOnly = span.ElementType.FullName == ReadOnlySpanName;
+                var element = span.GenericArguments[0];
+                switch (m.Name)
+                {
+                    case "GetPinnableReference" when m.Parameters.Count == 0 && ins.OpCode == OpCodes.Call:
+                        replacements.Add((ins, OpCodes.Call, refs.GetPinnableReference(readOnly, element)));
+                        break;
+                    case "get_Length" when m.Parameters.Count == 0 && ins.OpCode == OpCodes.Call:
+                        replacements.Add((ins, OpCodes.Call, refs.GetLength(readOnly, element)));
+                        break;
+                    case ".ctor" when m.Parameters.Count == 1 && IsIl2CppArray(m.Parameters[0].ParameterType):
+                        // `call .ctor` initialises a local through its address; `newobj` leaves a new span on the stack.
+                        if (ins.OpCode == OpCodes.Call)
+                            replacements.Add((ins, OpCodes.Call, refs.Helper(readOnly ? nameof(InteropSpans.InitReadOnlySpan) : nameof(InteropSpans.InitSpan), element)));
+                        else if (ins.OpCode == OpCodes.Newobj)
+                            replacements.Add((ins, OpCodes.Call, refs.Helper(readOnly ? nameof(InteropSpans.NewReadOnlySpan) : nameof(InteropSpans.NewSpan), element)));
+                        else
+                            return false;
+                        break;
+                    default:
+                        return false;
+                }
+            }
+
+            foreach (var (ins, opCode, target) in replacements)
+            {
+                ins.OpCode = opCode;
+                ins.Operand = target;
+            }
+            foreach (var (ins, type) in typeReplacements)
+                ins.Operand = type;
+            foreach (var variable in method.Body.Variables)
+            {
+                if (IsSpan(variable.VariableType, out var span))
+                    variable.VariableType = refs.SystemSpan(span.ElementType.FullName == ReadOnlySpanName, span.GenericArguments[0]);
+            }
+            return true;
+        }
+
+        // Reads referenced assemblies into memory: Windows won't let a module be rewritten while a resolver holds it open.
+        private sealed class InMemoryResolver : DefaultAssemblyResolver
+        {
+            private readonly string _dir;
+            private readonly Dictionary<string, AssemblyDefinition> _cache = new();
+
+            public InMemoryResolver(string dir)
+            {
+                _dir = dir;
+                AddSearchDirectory(dir);
+            }
+
+            public override AssemblyDefinition Resolve(AssemblyNameReference name)
+            {
+                if (_cache.TryGetValue(name.Name, out var cached))
+                    return cached;
+                var path = Path.Combine(_dir, name.Name + ".dll");
+                if (!File.Exists(path))
+                    return base.Resolve(name);
+                var assembly = AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(path)), new ReaderParameters { AssemblyResolver = this });
+                _cache[name.Name] = assembly;
+                return assembly;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                foreach (var assembly in _cache.Values)
+                    assembly.Dispose();
+                _cache.Clear();
+                base.Dispose(disposing);
+            }
+        }
+
+        private static bool IsIl2CppArray(TypeReference type) =>
+            type is GenericInstanceType git && git.ElementType.FullName == typeof(Il2CppArrayBase<>).FullName;
+
+        private sealed class Refs
+        {
+            private readonly ModuleDefinition _module;
+            private readonly TypeReference _span, _readOnlySpan, _in;
+
+            public readonly MethodReference AsSpanOfString;
+
+            public Refs(ModuleDefinition module)
+            {
+                _module = module;
+                _span = module.ImportReference(typeof(Span<>));
+                _readOnlySpan = module.ImportReference(typeof(ReadOnlySpan<>));
+                _in = module.ImportReference(typeof(InAttribute));
+                AsSpanOfString = module.ImportReference(typeof(MemoryExtensions).GetMethod(nameof(MemoryExtensions.AsSpan), new[] { typeof(string) }));
+            }
+
+            private readonly Dictionary<string, bool> _nativeClasses = new();
+
+            // Interop types the game has set their IL2CPP class pointer in their static constructor; fully unstripped ones don't.
+            public bool HasNativeClass(TypeReference type)
+            {
+                if (type.IsGenericParameter)
+                    return true;
+                if (_nativeClasses.TryGetValue(type.FullName, out var known))
+                    return known;
+                bool result = true;
+                try
+                {
+                    var definition = type.Resolve();
+                    if (definition != null && definition.Module.Assembly.Name.Name.StartsWith("UnityEngine", StringComparison.Ordinal))
+                    {
+                        result = definition.Methods.Any(m => m.IsConstructor && m.IsStatic && m.HasBody && m.Body.Instructions.Any(i =>
+                            i.Operand is MethodReference called && called.DeclaringType.Name == "IL2CPP"
+                            && (called.Name == "GetIl2CppClass" || called.Name == "GetIl2CppNestedType")));
+                    }
+                }
+                catch (Exception)
+                {
+                }
+                _nativeClasses[type.FullName] = result;
+                return result;
+            }
+
+            public GenericInstanceType SystemSpan(bool readOnly, TypeReference element)
+            {
+                var span = new GenericInstanceType(readOnly ? _readOnlySpan : _span);
+                span.GenericArguments.Add(element);
+                return span;
+            }
+
+            // ReadOnlySpan<T>: ref readonly T GetPinnableReference(); Span<T>: ref T GetPinnableReference().
+            public MethodReference GetPinnableReference(bool readOnly, TypeReference element)
+            {
+                TypeReference ret = new ByReferenceType((readOnly ? _readOnlySpan : _span).GenericParameters[0]);
+                if (readOnly)
+                    ret = new RequiredModifierType(_in, ret);
+                return new MethodReference("GetPinnableReference", ret, SystemSpan(readOnly, element)) { HasThis = true };
+            }
+
+            public MethodReference GetLength(bool readOnly, TypeReference element) =>
+                new MethodReference("get_Length", _module.TypeSystem.Int32, SystemSpan(readOnly, element)) { HasThis = true };
+
+            public MethodReference Helper(string name, params TypeReference[] genericArguments)
+            {
+                var method = new GenericInstanceMethod(_module.ImportReference(typeof(InteropSpans).GetMethod(name)));
+                foreach (var argument in genericArguments)
+                    method.GenericArguments.Add(argument);
+                return method;
+            }
+        }
+    }
+
+    /// <summary>Spans over IL2CPP arrays, for interop bodies rewritten by <see cref="InteropSpanFixer"/>.</summary>
+    public static unsafe class InteropSpans
+    {
+        // Il2CppArray: object header (klass, monitor), bounds, max_length, then the elements.
+        private static readonly int DataOffset = 4 * IntPtr.Size;
+
+        public static Span<T> NewSpan<T>(Il2CppArrayBase<T>? array) =>
+            array == null ? default : new Span<T>((void*)(array.Pointer + DataOffset), array.Length);
+
+        public static ReadOnlySpan<T> NewReadOnlySpan<T>(Il2CppArrayBase<T>? array) => NewSpan(array);
+
+        public static void InitSpan<T>(ref Span<T> span, Il2CppArrayBase<T>? array) => span = NewSpan(array);
+
+        public static void InitReadOnlySpan<T>(ref ReadOnlySpan<T> span, Il2CppArrayBase<T>? array) => span = NewSpan(array);
+
+        // UnityEngine.Bindings.BlittableArrayWrapper's layout.
+        private struct ArrayWrapper
+        {
+            public void* Data;
+            public int Size;
+            public int UpdateFlags;
+        }
+
+        private static IntPtr _freeNativeOwnedMemory;
+
+        /// <summary>Managed port of Unity 6 BlittableArrayWrapper.Unmarshal; <typeparamref name="TWrapper"/> is the interop BlittableArrayWrapper.</summary>
+        public static void UnmarshalBlittable<TWrapper, T>(ref TWrapper wrapper, ref Il2CppArrayBase<T>? array)
+            where TWrapper : struct
+            where T : unmanaged
+        {
+            ref var w = ref Unsafe.As<TWrapper, ArrayWrapper>(ref wrapper);
+            switch (w.UpdateFlags)
+            {
+                case 1: // SizeChanged
+                case 2: // DataIsNativePointer
+                    array = Copy<T>(w.Data, w.Size);
+                    break;
+                case 3: // DataIsNativeOwnedMemory: data points at { void* data }, freed by the engine allocator.
+                    array = Copy<T>(*(void**)w.Data, w.Size);
+                    if (_freeNativeOwnedMemory == IntPtr.Zero)
+                        _freeNativeOwnedMemory = IL2CPP.il2cpp_resolve_icall("UnityEngine.Bindings.BindingsAllocator::FreeNativeOwnedMemory");
+                    // shortcut: leaks the buffer if the engine doesn't expose the icall, rather than risk a wrong free.
+                    if (_freeNativeOwnedMemory != IntPtr.Zero)
+                        ((delegate* unmanaged<void*, void>)_freeNativeOwnedMemory)(w.Data);
+                    break;
+                case 4: // DataIsEmpty
+                    array = new Il2CppStructArray<T>(0);
+                    break;
+                case 5: // DataIsNull
+                    array = null;
+                    break;
+            }
+        }
+
+        /// <summary>An IL2CPP exception object as the managed exception interop calls raise for it.</summary>
+        public static Exception Il2CppThrowable(Il2CppObjectBase? exception) =>
+            exception == null ? new NullReferenceException() : new Il2CppInterop.Runtime.Il2CppException(exception.Pointer);
+
+        /// <summary>A managed string as the IL2CPP object an interop parameter of type <typeparamref name="TObj"/> expects.</summary>
+        public static TObj? StringToIl2Cpp<TObj>(string? value) where TObj : Il2CppObjectBase =>
+            value == null ? null : Il2CppObjectPool.Get<TObj>(IL2CPP.ManagedStringToIl2Cpp(value));
+
+        /// <summary>Boxes <paramref name="value"/> in the IL2CPP domain, for an interop parameter of type <typeparamref name="TObj"/>.</summary>
+        public static TObj BoxToIl2Cpp<T, TObj>(T value) where T : struct where TObj : Il2CppObjectBase
+        {
+            var klass = Il2CppClassPointerStore<T>.NativeClassPtr;
+            if (klass == IntPtr.Zero)
+                throw new NotSupportedException($"{typeof(T)} has no IL2CPP class to box it with.");
+            return Il2CppObjectPool.Get<TObj>(IL2CPP.il2cpp_value_box(klass, (IntPtr)Unsafe.AsPointer(ref value)));
+        }
+
+        private static Il2CppStructArray<T> Copy<T>(void* data, int size) where T : unmanaged
+        {
+            var array = new Il2CppStructArray<T>(size);
+            new ReadOnlySpan<T>(data, size).CopyTo(array.AsSpan());
+            return array;
+        }
+    }
+}
+
+namespace System.Runtime.CompilerServices
+{
+    // Il2CppInterop.ReferenceLibs' UnityEngine.CoreModule-nstrip also defines this, which hides the corlib one from `unmanaged`.
+    internal sealed class IsUnmanagedAttribute : Attribute
+    {
+    }
+}

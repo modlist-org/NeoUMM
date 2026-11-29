@@ -60,7 +60,7 @@ namespace UnityModManagerNet
                 }
                 try
                 {
-                    iconFont = new Font(path);
+                    iconFont = LoadFont(path);
                     iconStyle = new GUIStyle { font = iconFont, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Overflow, wordWrap = false };
                 }
                 catch (System.Exception e)
@@ -83,7 +83,7 @@ namespace UnityModManagerNet
                 iconRoom ??= new Dictionary<GUIStyle, GUIStyle>();
                 if (!iconRoom.TryGetValue(style, out var room))
                 {
-                    room = new GUIStyle(style);
+                    room = CopyStyle(style);
                     var p = style.padding;
                     room.padding = RectOffset(p.left + IconSize(style) + IconGap, p.right, p.top, p.bottom);
                     iconRoom[style] = room;
@@ -123,7 +123,7 @@ namespace UnityModManagerNet
                 chevronRoom ??= new Dictionary<GUIStyle, GUIStyle>();
                 if (!chevronRoom.TryGetValue(style, out var room))
                 {
-                    room = new GUIStyle(style);
+                    room = CopyStyle(style);
                     var p = style.padding;
                     room.padding = RectOffset(p.left, p.right + IconSize(style) + IconGap, p.top, p.bottom);
                     chevronRoom[style] = room;

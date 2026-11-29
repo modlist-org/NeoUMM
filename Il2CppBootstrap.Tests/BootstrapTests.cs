@@ -293,6 +293,365 @@ namespace Il2CppBootstrap.Tests
         }
 
         [Fact]
+        public void BuildTrustedPlatformAssemblies_AddsMissingDllsAndKeepsExisting()
+        {
+            var runtimeDir = CreateDir("tpa", "dotnet");
+            var corlib = CreateFile("tpa", "dotnet", "System.Private.CoreLib.dll");
+            CreateFile("tpa", "dotnet", "System.Runtime.dll");
+            CreateFile("tpa", "dotnet", "readme.txt");
+            var il2cppDir = CreateDir("tpa", "il2cpp");
+            var harmony = CreateFile("tpa", "il2cpp", "0Harmony.dll");
+            CreateFile("tpa", "il2cpp", "System.Runtime.dll");
+            var existingRuntime = Path.Combine(_tempRoot, "elsewhere", "System.Runtime.dll");
+
+            // Doorstop: TPA unset.
+            var fromNull = AssemblyResolver.BuildTrustedPlatformAssemblies(null, new[] { runtimeDir, null, Path.Combine(_tempRoot, "missing"), il2cppDir }, out var addedFromNull)
+                .Split(Path.PathSeparator);
+            Assert.Equal(3, addedFromNull);
+            Assert.Contains(corlib, fromNull);
+            Assert.Contains(harmony, fromNull);
+            Assert.Single(fromNull, p => Path.GetFileName(p) == "System.Runtime.dll");
+            Assert.DoesNotContain(fromNull, p => p.EndsWith(".txt"));
+
+            // Existing entries win over directory scans.
+            var merged = AssemblyResolver.BuildTrustedPlatformAssemblies(existingRuntime, new[] { runtimeDir }, out var addedMerged)
+                .Split(Path.PathSeparator);
+            Assert.Equal(1, addedMerged);
+            Assert.Equal(new[] { existingRuntime, corlib }, merged);
+
+            AssemblyResolver.BuildTrustedPlatformAssemblies("", Array.Empty<string?>(), out var addedNone);
+            Assert.Equal(0, addedNone);
+        }
+
+        [Fact]
+        public void UnityBaseLibs_ExtractsFlatDllsOnlyAndLivesNextToInterop()
+        {
+            var ms = new MemoryStream();
+            using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (var name in new[] { "UnityEngine.CoreModule.dll", "../../escape.dll", "sub/UnityEngine.IMGUIModule.dll", "readme.txt" })
+                {
+                    using var w = new StreamWriter(zip.CreateEntry(name).Open());
+                    w.Write(name);
+                }
+            }
+
+            var dir = Path.Combine(_tempRoot, "libs", "6000.0.68");
+            Assert.False(UnityBaseLibs.IsPresent(dir));
+            UnityBaseLibs.ExtractTo(ms.ToArray(), dir);
+
+            Assert.True(UnityBaseLibs.IsPresent(dir));
+            Assert.Equal(new[] { "UnityEngine.CoreModule.dll", "UnityEngine.IMGUIModule.dll", "escape.dll" },
+                Directory.GetFiles(dir).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal));
+            Assert.False(File.Exists(Path.Combine(_tempRoot, "escape.dll")));
+
+            Assert.Equal("6000.0.68", UnityBaseLibs.VersionString(new Version(6000, 0, 68)));
+            Assert.Equal("2021.3.0", UnityBaseLibs.VersionString(new Version(2021, 3)));
+            var layout = new GameLayout(_tempRoot, "", "", "", null, Path.Combine(_tempRoot, "NeoUMM", "interop"), "");
+            Assert.Equal(Path.Combine(_tempRoot, "NeoUMM", "unity-libs", "6000.0.68"), UnityBaseLibs.GetDirectory(layout, new Version(6000, 0, 68)));
+        }
+
+        [Fact]
+        public void UnityBaseLibs_RemembersVersionsTheSourceDoesNotHave()
+        {
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            using var http = new System.Net.HttpListener();
+            http.Prefixes.Add($"http://127.0.0.1:{port}/");
+            http.Start();
+            int requests = 0;
+            var server = System.Threading.Tasks.Task.Run(() =>
+            {
+                while (http.IsListening)
+                {
+                    try
+                    {
+                        var ctx = http.GetContext();
+                        System.Threading.Interlocked.Increment(ref requests);
+                        ctx.Response.StatusCode = ctx.Request.Url!.AbsolutePath.Contains("missing") ? 404 : 500;
+                        ctx.Response.Close();
+                    }
+                    catch (Exception)
+                    {
+                        return;
+                    }
+                }
+            });
+
+            using var log = new BootstrapLog(null);
+            var missing = Path.Combine(_tempRoot, "libs", "1.2.3");
+            Assert.False(UnityBaseLibs.TryDownload(missing, $"http://127.0.0.1:{port}/missing.zip", log, TimeSpan.FromSeconds(10)));
+            Assert.True(File.Exists(UnityBaseLibs.UnavailableMarker(missing)));
+            Assert.False(UnityBaseLibs.TryDownload(missing, $"http://127.0.0.1:{port}/missing.zip", log, TimeSpan.FromSeconds(10)));
+            Assert.Equal(1, requests);
+
+            // Other failures are transient: no marker, asked again next time.
+            var broken = Path.Combine(_tempRoot, "libs", "4.5.6");
+            Assert.False(UnityBaseLibs.TryDownload(broken, $"http://127.0.0.1:{port}/broken.zip", log, TimeSpan.FromSeconds(10)));
+            Assert.False(File.Exists(UnityBaseLibs.UnavailableMarker(broken)));
+            Assert.False(UnityBaseLibs.TryDownload(broken, $"http://127.0.0.1:{port}/broken.zip", log, TimeSpan.FromSeconds(10)));
+            Assert.Equal(3, requests);
+            Assert.False(Directory.Exists(missing) || Directory.Exists(broken));
+            http.Stop();
+        }
+
+        [Fact]
+        public void UnstripTranslatorPatch_AllocatesValueTypeArraysAsStructArrays()
+        {
+            // Patching itself needs the .NET 6 game runtime (legacy MonoMod); the transpiler is checked against the real IL.
+            var target = typeof(Il2CppInterop.Generator.Utils.UnstripTranslator).GetMethod(nameof(Il2CppInterop.Generator.Utils.UnstripTranslator.TranslateMethod))!;
+            var original = PatchProcessor.GetOriginalInstructions(target);
+            var il = UnstripTranslatorPatch.Transpiler(original).ToList();
+            Assert.True(UnstripTranslatorPatch.Matched);
+            Assert.Equal(original.Count + 2, il.Count);
+            var helper = typeof(UnstripTranslatorPatch).GetMethod(nameof(UnstripTranslatorPatch.StructArrayType))!;
+            int call = il.FindIndex(c => c.Calls(helper));
+            Assert.True(call > 2);
+            Assert.True(il[call - 2].IsLdarg() && il[call - 1].IsLdloc());
+            // The value-type branch now stores an array type and joins the newobj emission instead of returning false.
+            Assert.True(il[call + 1].IsStloc());
+            Assert.True(il[call + 2].Branches(out var join) && join != null);
+            Assert.DoesNotContain(il.Skip(call).Take(3), c => c.opcode == OpCodes.Leave || c.opcode == OpCodes.Leave_S);
+
+            var pass80 = typeof(Il2CppInterop.Generator.Passes.Pass80UnstripMethods).GetMethod(nameof(Il2CppInterop.Generator.Passes.Pass80UnstripMethods.DoPass))!;
+            var pass80Original = PatchProcessor.GetOriginalInstructions(pass80);
+            var pass80Il = UnstripTranslatorPatch.CtorTranspiler(pass80Original).ToList();
+            Assert.True(UnstripTranslatorPatch.CtorsMatched);
+            var skip = typeof(UnstripTranslatorPatch).GetMethod(nameof(UnstripTranslatorPatch.SkipConstructor))!;
+            int skipCall = pass80Il.FindIndex(c => c.Calls(skip));
+            Assert.True(pass80Il[skipCall - 2].IsLdloc() && pass80Il[skipCall - 1].IsLdloc() && pass80Il[skipCall + 1].Branches(out _));
+            Assert.DoesNotContain(pass80Il, c => c.opcode == OpCodes.Callvirt && c.operand is MethodInfo m && m.Name == "get_IsConstructor");
+
+            var structArray = UnstripTranslatorPatch.StructArrayType(
+                new Il2CppInterop.Generator.Utils.RuntimeAssemblyReferences(new AsmResolver.DotNet.ModuleDefinition("Probe"), null!),
+                new AsmResolver.DotNet.ModuleDefinition("Probe2").CorLibTypeFactory.Int32);
+            Assert.Equal("Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray`1<System.Int32>", structArray.FullName);
+        }
+
+        [Fact]
+        public void InteropSpanFixer_PinsStringsAndArraysThroughSystemSpans()
+        {
+            using var module = Mono.Cecil.ModuleDefinition.CreateModule("SpanProbe", Mono.Cecil.ModuleKind.Dll);
+            var il2cppCorlib = new Mono.Cecil.AssemblyNameReference("Il2Cppmscorlib", new Version(0, 0, 0, 0));
+            module.AssemblyReferences.Add(il2cppCorlib);
+            Mono.Cecil.GenericInstanceType Il2CppSpan(string name, Mono.Cecil.TypeReference element)
+            {
+                var open = new Mono.Cecil.TypeReference("Il2CppSystem", name, module, il2cppCorlib);
+                open.GenericParameters.Add(new Mono.Cecil.GenericParameter("T", open));
+                var span = new Mono.Cecil.GenericInstanceType(open);
+                span.GenericArguments.Add(element);
+                return span;
+            }
+            var type = new Mono.Cecil.TypeDefinition("Probe", "Spans", Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Abstract | Mono.Cecil.TypeAttributes.Sealed, module.TypeSystem.Object);
+            module.Types.Add(type);
+
+            // As Il2CppInterop unstrips `fixed (char* p = s.AsSpan())`: returns p[0] * 1000 + length.
+            var chars = Il2CppSpan("ReadOnlySpan`1", module.TypeSystem.Char);
+            var inAttr = new Mono.Cecil.TypeReference("Il2CppSystem.Runtime.InteropServices", "InAttribute", module, il2cppCorlib);
+            var asSpan = new Mono.Cecil.MethodReference("AsSpan", chars, new Mono.Cecil.TypeReference("Il2CppSystem", "MemoryExtensions", module, il2cppCorlib));
+            asSpan.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.TypeSystem.String));
+            var pin = new Mono.Cecil.MethodReference("GetPinnableReference",
+                new Mono.Cecil.RequiredModifierType(inAttr, new Mono.Cecil.ByReferenceType(chars.ElementType.GenericParameters[0])), chars) { HasThis = true };
+            var length = new Mono.Cecil.MethodReference("get_Length", module.TypeSystem.Int32, chars) { HasThis = true };
+            var str = new Mono.Cecil.MethodDefinition("First", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Int32);
+            str.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.TypeSystem.String));
+            str.Body.Variables.Add(new Mono.Cecil.Cil.VariableDefinition(chars));
+            str.Body.Variables.Add(new Mono.Cecil.Cil.VariableDefinition(new Mono.Cecil.PinnedType(new Mono.Cecil.ByReferenceType(module.TypeSystem.Char))));
+            var il = str.Body.GetILProcessor();
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, asSpan);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Stloc_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloca_S, str.Body.Variables[0]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, pin);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Stloc_1);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloc_1);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Conv_U);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldind_U2);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldc_I4, 1000);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Mul);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloca_S, str.Body.Variables[0]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, length);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Add);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+            type.Methods.Add(str);
+
+            // `new Span<int>(il2cppArray).Length`, initialised through the local's address.
+            var ints = Il2CppSpan("Span`1", module.TypeSystem.Int32);
+            var arrayParam = new Mono.Cecil.GenericInstanceType(module.ImportReference(typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppArrayBase<>)));
+            arrayParam.GenericArguments.Add(ints.ElementType.GenericParameters[0]);
+            var ctor = new Mono.Cecil.MethodReference(".ctor", module.TypeSystem.Void, ints) { HasThis = true };
+            ctor.Parameters.Add(new Mono.Cecil.ParameterDefinition(arrayParam));
+            var intsLength = new Mono.Cecil.MethodReference("get_Length", module.TypeSystem.Int32, ints) { HasThis = true };
+            var arr = new Mono.Cecil.MethodDefinition("Count", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Int32);
+            arr.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.ImportReference(typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppArrayBase<int>))));
+            arr.Body.Variables.Add(new Mono.Cecil.Cil.VariableDefinition(ints));
+            il = arr.Body.GetILProcessor();
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloca_S, arr.Body.Variables[0]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, ctor);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloca_S, arr.Body.Variables[0]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, intsLength);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+            type.Methods.Add(arr);
+
+            // A span member the fixer doesn't know: the method is left as generated.
+            var unknown = new Mono.Cecil.MethodDefinition("Unknown", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Void);
+            unknown.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.TypeSystem.String));
+            unknown.Body.Variables.Add(new Mono.Cecil.Cil.VariableDefinition(chars));
+            il = unknown.Body.GetILProcessor();
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, asSpan);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Stloc_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloca_S, unknown.Body.Variables[0]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, new Mono.Cecil.MethodReference("ToArray", module.TypeSystem.Object, chars) { HasThis = true });
+            il.Emit(Mono.Cecil.Cil.OpCodes.Pop);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+            type.Methods.Add(unknown);
+
+            Assert.Equal((2, 1, 3), InteropSpanFixer.FixModule(module));
+            Assert.True(str.Body.InitLocals && arr.Body.InitLocals && unknown.Body.InitLocals);
+            Assert.Equal("Il2CppSystem.ReadOnlySpan`1<System.Char>", unknown.Body.Variables[0].VariableType.FullName);
+
+            var image = new MemoryStream();
+            module.Write(image);
+            image.Position = 0;
+            var probe = new AssemblyLoadContext("span-probe", isCollectible: true).LoadFromStream(image).GetType("Probe.Spans")!;
+            Assert.Equal('h' * 1000 + 2, probe.GetMethod("First")!.Invoke(null, new object[] { "hi" }));
+            Assert.Equal(0, probe.GetMethod("Count")!.Invoke(null, new object?[] { null }));
+        }
+
+        [Fact]
+        public void InteropSpanFixer_UnmarshalsReturnedArraysInManagedCode()
+        {
+            using var module = Mono.Cecil.ModuleDefinition.CreateModule("ArrayProbe", Mono.Cecil.ModuleKind.Dll);
+            var valueType = module.ImportReference(typeof(ValueType));
+            var wrapper = new Mono.Cecil.TypeDefinition("UnityEngine.Bindings", "BlittableArrayWrapper",
+                Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Sealed | Mono.Cecil.TypeAttributes.SequentialLayout, valueType);
+            wrapper.Fields.Add(new Mono.Cecil.FieldDefinition("data", Mono.Cecil.FieldAttributes.Public, module.TypeSystem.IntPtr));
+            wrapper.Fields.Add(new Mono.Cecil.FieldDefinition("size", Mono.Cecil.FieldAttributes.Public, module.TypeSystem.Int32));
+            var flags = new Mono.Cecil.FieldDefinition("updateFlags", Mono.Cecil.FieldAttributes.Public, module.TypeSystem.Int32);
+            wrapper.Fields.Add(flags);
+            module.Types.Add(wrapper);
+
+            // As generated: an IL2CPP invoke that crashes in-game; here it throws so a missed rewrite fails the test.
+            var unmarshal = new Mono.Cecil.MethodDefinition("Unmarshal", Mono.Cecil.MethodAttributes.Public, module.TypeSystem.Void);
+            var t = new Mono.Cecil.GenericParameter("T", unmarshal);
+            unmarshal.GenericParameters.Add(t);
+            var arrayOfT = new Mono.Cecil.GenericInstanceType(module.ImportReference(typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppArrayBase<>)));
+            arrayOfT.GenericArguments.Add(t);
+            unmarshal.Parameters.Add(new Mono.Cecil.ParameterDefinition(new Mono.Cecil.ByReferenceType(arrayOfT)));
+            var il = unmarshal.Body.GetILProcessor();
+            il.Emit(Mono.Cecil.Cil.OpCodes.Newobj, module.ImportReference(typeof(InvalidOperationException).GetConstructor(Type.EmptyTypes)));
+            il.Emit(Mono.Cecil.Cil.OpCodes.Throw);
+            wrapper.Methods.Add(unmarshal);
+
+            var type = new Mono.Cecil.TypeDefinition("Probe", "Arrays", Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Abstract | Mono.Cecil.TypeAttributes.Sealed, module.TypeSystem.Object);
+            module.Types.Add(type);
+            var get = new Mono.Cecil.MethodDefinition("Get", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Object);
+            get.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.TypeSystem.Int32));
+            get.Body.Variables.Add(new Mono.Cecil.Cil.VariableDefinition(wrapper));
+            get.Body.Variables.Add(new Mono.Cecil.Cil.VariableDefinition(module.ImportReference(typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<int>))));
+            var call = new Mono.Cecil.GenericInstanceMethod(unmarshal);
+            call.GenericArguments.Add(module.TypeSystem.Int32);
+            il = get.Body.GetILProcessor();
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloca_S, get.Body.Variables[0]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Stfld, flags);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloca_S, get.Body.Variables[0]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloca_S, get.Body.Variables[1]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, call);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloc_1);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+            type.Methods.Add(get);
+
+            Assert.False(get.Body.InitLocals);
+            Assert.Equal((1, 0, 1), InteropSpanFixer.FixModule(module));
+            Assert.True(get.Body.InitLocals);
+            Assert.Equal(nameof(InteropSpans.UnmarshalBlittable), ((Mono.Cecil.MethodReference)get.Body.Instructions[5].Operand).Name);
+
+            var image = new MemoryStream();
+            module.Write(image);
+            image.Position = 0;
+            var probe = new AssemblyLoadContext("array-probe", isCollectible: true).LoadFromStream(image).GetType("Probe.Arrays")!;
+            // NoUpdateNeeded keeps the caller's array; DataIsNull clears it. Copying cases need a live IL2CPP domain.
+            Assert.Null(probe.GetMethod("Get")!.Invoke(null, new object[] { 0 }));
+            Assert.Null(probe.GetMethod("Get")!.Invoke(null, new object[] { 5 }));
+        }
+
+        [Fact]
+        public void InteropSpanFixer_ConvertsManagedStringsAndBoxesPassedAsIl2CppObjects()
+        {
+            using var module = Mono.Cecil.ModuleDefinition.CreateModule("BoxProbe", Mono.Cecil.ModuleKind.Dll);
+            var il2cppCorlib = new Mono.Cecil.AssemblyNameReference("Il2Cppmscorlib", new Version(0, 0, 0, 0));
+            module.AssemblyReferences.Add(il2cppCorlib);
+            var il2cppObject = new Mono.Cecil.TypeReference("Il2CppSystem", "Object", module, il2cppCorlib);
+            var il2cppException = new Mono.Cecil.TypeReference("Il2CppSystem", "Exception", module, il2cppCorlib);
+            var debug = new Mono.Cecil.TypeReference("UnityEngine", "Debug", module, il2cppCorlib);
+            var log = new Mono.Cecil.MethodReference("Log", module.TypeSystem.Void, debug);
+            log.Parameters.Add(new Mono.Cecil.ParameterDefinition(il2cppObject));
+            var logString = new Mono.Cecil.MethodReference("LogString", module.TypeSystem.Void, debug);
+            logString.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.TypeSystem.String));
+            var exceptionCtor = new Mono.Cecil.MethodReference(".ctor", module.TypeSystem.Void, il2cppException) { HasThis = true };
+            exceptionCtor.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.TypeSystem.String));
+            var type = new Mono.Cecil.TypeDefinition("Probe", "Boxes", Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Abstract | Mono.Cecil.TypeAttributes.Sealed, module.TypeSystem.Object);
+            module.Types.Add(type);
+            Mono.Cecil.MethodDefinition Method(string name, Mono.Cecil.TypeReference parameter, Action<Mono.Cecil.Cil.ILProcessor> body)
+            {
+                var method = new Mono.Cecil.MethodDefinition(name, Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Void);
+                method.Parameters.Add(new Mono.Cecil.ParameterDefinition(parameter));
+                body(method.Body.GetILProcessor());
+                type.Methods.Add(method);
+                return method;
+            }
+            var literal = Method("Literal", module.TypeSystem.Int32, il => { il.Emit(Mono.Cecil.Cil.OpCodes.Ldstr, "x"); il.Emit(Mono.Cecil.Cil.OpCodes.Call, log); il.Emit(Mono.Cecil.Cil.OpCodes.Ret); });
+            var boxed = Method("Boxed", module.TypeSystem.Int32, il => { il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0); il.Emit(Mono.Cecil.Cil.OpCodes.Box, module.TypeSystem.Int32); il.Emit(Mono.Cecil.Cil.OpCodes.Call, log); il.Emit(Mono.Cecil.Cil.OpCodes.Ret); });
+            var argument = Method("Argument", module.TypeSystem.String, il => { il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0); il.Emit(Mono.Cecil.Cil.OpCodes.Call, log); il.Emit(Mono.Cecil.Cil.OpCodes.Ret); });
+            var thrown = Method("Thrown", module.TypeSystem.Int32, il => { il.Emit(Mono.Cecil.Cil.OpCodes.Ldstr, "m"); il.Emit(Mono.Cecil.Cil.OpCodes.Newobj, exceptionCtor); il.Emit(Mono.Cecil.Cil.OpCodes.Throw); });
+            // Left alone: a string parameter, and a value whose producer depends on the branch taken.
+            var typed = Method("Typed", module.TypeSystem.Int32, il => { il.Emit(Mono.Cecil.Cil.OpCodes.Ldstr, "x"); il.Emit(Mono.Cecil.Cil.OpCodes.Call, logString); il.Emit(Mono.Cecil.Cil.OpCodes.Ret); });
+            var merged = Method("Merged", module.TypeSystem.Int32, il =>
+            {
+                var other = il.Create(Mono.Cecil.Cil.OpCodes.Ldstr, "b");
+                var call = il.Create(Mono.Cecil.Cil.OpCodes.Call, log);
+                il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+                il.Emit(Mono.Cecil.Cil.OpCodes.Brtrue, other);
+                il.Emit(Mono.Cecil.Cil.OpCodes.Ldstr, "a");
+                il.Emit(Mono.Cecil.Cil.OpCodes.Br, call);
+                il.Append(other);
+                il.Append(call);
+                il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+            });
+
+            Assert.Equal((4, 0, 0), InteropSpanFixer.FixModule(module));
+            string Called(Mono.Cecil.MethodDefinition m, int index) => ((Mono.Cecil.MethodReference)m.Body.Instructions[index].Operand).Name;
+            Assert.Equal(nameof(InteropSpans.StringToIl2Cpp), Called(literal, 1));
+            Assert.Equal("Log", Called(literal, 2));
+            var box = (Mono.Cecil.GenericInstanceMethod)boxed.Body.Instructions[1].Operand;
+            Assert.Equal(nameof(InteropSpans.BoxToIl2Cpp), box.Name);
+            Assert.Equal(new[] { "System.Int32", "Il2CppSystem.Object" }, box.GenericArguments.Select(a => a.FullName));
+            Assert.Equal(nameof(InteropSpans.StringToIl2Cpp), Called(argument, 1));
+            Assert.Equal(nameof(InteropSpans.Il2CppThrowable), Called(thrown, 2));
+            Assert.Equal(Mono.Cecil.Cil.OpCodes.Throw, thrown.Body.Instructions[3].OpCode);
+            Assert.Equal(3, typed.Body.Instructions.Count);
+            Assert.Equal(7, merged.Body.Instructions.Count);
+        }
+
+        [Fact]
+        public void EnsureTrustedPlatformAssemblies_PublishesToAppContextForCecil()
+        {
+            var dll = CreateFile("tpa-ensure", $"NeoUMM.TpaProbe.{Guid.NewGuid():N}.dll");
+
+            Assert.Equal(1, AssemblyResolver.EnsureTrustedPlatformAssemblies(new[] { Path.GetDirectoryName(dll) }));
+            // Cecil reads AppDomain.CurrentDomain.GetData("TRUSTED_PLATFORM_ASSEMBLIES").
+            var tpa = (string)AppDomain.CurrentDomain.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!;
+            Assert.Contains(dll, tpa.Split(Path.PathSeparator));
+            Assert.Contains(typeof(object).Assembly.Location, tpa.Split(Path.PathSeparator));
+            Assert.Equal(0, AssemblyResolver.EnsureTrustedPlatformAssemblies(new[] { Path.GetDirectoryName(dll) }));
+        }
+
+        [Fact]
         public void UnpreloadDoorstop_StripsDoorstopAndPreservesOtherPreloads()
         {
             const string envVar = "LD_PRELOAD";
@@ -459,6 +818,77 @@ namespace Il2CppBootstrap.Tests
             var x = a * 2 - a;
             var y = b * 2 - b;
             return x + y;
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int NativeTargetSub(int a, int b)
+        {
+            var x = a * 2 - a;
+            var y = b * 2 - b;
+            return x - y;
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int NativeTargetMul(int a, int b)
+        {
+            var x = a * 2 - a;
+            var y = b * 2 - b;
+            return x * y;
+        }
+
+        // Il2CppInterop's Hook<T>.ApplyHook does this: it keeps the trampoline delegate and drops the IDetour.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference ApplyAndDrop(MonoModDetourProvider provider, IntPtr target, NativeAddDelegate hook, out NativeAddDelegate original)
+        {
+            var detour = provider.Create(target, hook);
+            original = detour.GenerateTrampoline<NativeAddDelegate>();
+            detour.Apply();
+            return new WeakReference(detour);
+        }
+
+        [Fact]
+        public unsafe void MonoModDetourProvider_KeepsTrampolineOfDroppedDetourAcrossGc()
+        {
+            delegate* unmanaged[Cdecl]<int, int, int> sub = &NativeTargetSub;
+            delegate* unmanaged[Cdecl]<int, int, int> mul = &NativeTargetMul;
+            // Compile both first so the detours patch their code rather than a precode stub.
+            Assert.Equal(1, sub(3, 2));
+            Assert.Equal(6, mul(3, 2));
+            var provider = new MonoModDetourProvider();
+
+            NativeAddDelegate? subOriginal = null;
+            NativeAddDelegate subHook = (a, b) => 1000 + subOriginal!(a, b);
+            var dropped = ApplyAndDrop(provider, (IntPtr)sub, subHook, out var subTrampoline);
+            subOriginal = subTrampoline;
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            // A later detour must not be handed the dropped one's trampoline memory.
+            NativeAddDelegate? mulOriginal = null;
+            NativeAddDelegate mulHook = (a, b) => 2000 + mulOriginal!(a, b);
+            using (var mulDetour = provider.Create((IntPtr)mul, mulHook))
+            {
+                mulOriginal = mulDetour.GenerateTrampoline<NativeAddDelegate>();
+                mulDetour.Apply();
+                try
+                {
+                    Assert.True(dropped.IsAlive);
+                    Assert.Equal(1001, sub(3, 2));
+                    Assert.Equal(2006, mul(3, 2));
+                }
+                finally
+                {
+                    (dropped.Target as IDisposable)?.Dispose();
+                }
+            }
+            Assert.Equal(1, sub(3, 2));
+            Assert.Equal(6, mul(3, 2));
+            GC.KeepAlive(subHook);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

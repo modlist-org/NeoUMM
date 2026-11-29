@@ -15,14 +15,21 @@ namespace NeoUMM.Il2Cpp.Bootstrap
     {
         public static void EnsureGenerated(GameLayout layout, DetectedUnityVersion unityVersion, BootstrapLog log)
         {
-            var hash = InteropCache.ComputeHash(
+            var unityLibsDir = UnityBaseLibs.GetDirectory(layout, unityVersion.SystemVersion);
+            string Hash(bool unstripped) => InteropCache.ComputeHash(
                 layout.GameAssemblyPath,
                 layout.GlobalMetadataPath,
-                unityVersion.RawString);
+                unityVersion.RawString,
+                InteropCache.GeneratorStamp + (unstripped ? "|unstripped" : ""));
+
+            // Missing libs are retried every launch so a stripped cache built offline gets replaced once online.
+            var haveLibs = UnityBaseLibs.IsPresent(unityLibsDir)
+                || UnityBaseLibs.TryDownload(unityLibsDir, unityVersion.SystemVersion, log, TimeSpan.FromSeconds(30));
+            var hash = Hash(haveLibs);
 
             if (InteropCache.IsCacheValid(layout.InteropDir, hash))
             {
-                log.Info($"Interop cache hit ({hash[..12]}) at '{layout.InteropDir}'.");
+                log.Info($"Interop cache hit ({hash[..12]}{(haveLibs ? ", unstripped" : ", stripped")}) at '{layout.InteropDir}'.");
                 return;
             }
 
@@ -65,13 +72,36 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                     Source = assemblies,
                     OutputDir = stagingDir,
                     GameAssemblyPath = layout.GameAssemblyPath,
+                    UnityBaseLibsDir = haveLibs ? unityLibsDir : null,
                     Parallel = true,
                 };
+
+                if (haveLibs)
+                {
+                    try
+                    {
+                        UnstripTranslatorPatch.Apply(log.Warn);
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Warn($"Could not extend the unstripper ({ex.GetBaseException().Message}); unstripped methods allocating value-type arrays will throw.");
+                    }
+                }
 
                 using var generator = Il2CppInteropGenerator.Create(genOptions)
                     .AddLogger(log)
                     .AddInteropAssemblyGenerator();
                 generator.Run();
+
+                try
+                {
+                    var (fixedSpans, skippedSpans, zeroedLocals) = InteropSpanFixer.FixDirectory(stagingDir);
+                    log.Info($"Rewrote {fixedSpans} unstripped engine methods to pass strings/arrays through System spans ({skippedSpans} left as generated); zero-initialised locals in {zeroedLocals}.");
+                }
+                catch (Exception ex)
+                {
+                    log.Warn($"Could not rewrite span-based engine methods ({ex.GetBaseException().Message}); some unstripped Unity APIs taking strings or arrays will throw MissingMethodException.");
+                }
 
                 InteropCache.CommitStagingDirectory(stagingDir, layout.InteropDir, hash);
                 log.Info($"Interop generation complete in {sw.ElapsedMilliseconds} ms -> '{layout.InteropDir}'.");

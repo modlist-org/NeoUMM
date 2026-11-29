@@ -46,6 +46,55 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             }
         }
 
+        private const string TpaKey = "TRUSTED_PLATFORM_ASSEMBLIES";
+
+        /// <summary>
+        /// Doorstop starts CoreCLR with only APP_PATHS, so TRUSTED_PLATFORM_ASSEMBLIES is unset. Mono.Cecil's
+        /// netstandard resolver only looks there for framework assemblies, so HarmonyX's DelegateTypeFactory
+        /// (used by every Il2CppInterop detour) fails to resolve System.Private.CoreLib. Must run before any
+        /// Cecil resolve: Cecil caches the TPA map once per process.
+        /// </summary>
+        internal static int EnsureTrustedPlatformAssemblies(IEnumerable<string?> extraDirs)
+        {
+            var existing = AppContext.GetData(TpaKey) as string;
+            var dirs = new List<string?> { Path.GetDirectoryName(typeof(object).Assembly.Location) };
+            dirs.AddRange(extraDirs);
+            var updated = BuildTrustedPlatformAssemblies(existing, dirs, out var added);
+            if (added > 0)
+                AppDomain.CurrentDomain.SetData(TpaKey, updated);
+            return added;
+        }
+
+        /// <summary>Appends *.dll from <paramref name="dirs"/> whose simple names are not already listed; existing entries win.</summary>
+        internal static string BuildTrustedPlatformAssemblies(string? existing, IEnumerable<string?> dirs, out int added)
+        {
+            added = 0;
+            var entries = new List<string>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in (existing ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                entries.Add(path);
+                names.Add(Path.GetFileNameWithoutExtension(path));
+            }
+
+            foreach (var dir in dirs)
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                    continue;
+
+                foreach (var file in Directory.EnumerateFiles(dir, "*.dll", SearchOption.TopDirectoryOnly))
+                {
+                    if (names.Add(Path.GetFileNameWithoutExtension(file)))
+                    {
+                        entries.Add(file);
+                        added++;
+                    }
+                }
+            }
+
+            return string.Join(Path.PathSeparator, entries);
+        }
+
         internal static bool IsGameAssemblyLibraryName(string? libraryName)
         {
             if (string.IsNullOrWhiteSpace(libraryName))

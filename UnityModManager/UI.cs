@@ -25,7 +25,20 @@ namespace UnityModManagerNet
             public UI(IntPtr ptr) : base(ptr) { }
 
             internal static GUI.WindowFunction WrapWindow(Action<int> fn)
-                => DelegateSupport.ConvertDelegate<GUI.WindowFunction>(fn);
+                => DelegateSupport.ConvertDelegate<GUI.WindowFunction>(new Action<int>(id =>
+                {
+                    if (Instance != null && Instance.mGuiDisabled)
+                        return;
+                    // Windows are drawn from native code, outside OnGUI's guard.
+                    try
+                    {
+                        fn(id);
+                    }
+                    catch (Exception e) when (Il2CppCompat.IsStripped(e))
+                    {
+                        Instance?.DisableGui(e);
+                    }
+                }));
 #else
             internal static GUI.WindowFunction WrapWindow(Action<int> fn)
                 => new GUI.WindowFunction(fn);
@@ -233,6 +246,31 @@ namespace UnityModManagerNet
 #if IL2CPP
                 if (mGuiDisabled)
                     return;
+                try
+                {
+                    DrawGUI();
+                }
+                catch (Exception e) when (Il2CppCompat.IsStripped(e))
+                {
+                    DisableGui(e);
+                }
+            }
+
+            // IMGUI members the game stripped and Il2CppInterop could not restore fail where they are used, so the window
+            // is switched off at the first one instead of throwing every frame.
+            [HideFromIl2Cpp]
+            private void DisableGui(Exception e)
+            {
+                if (mGuiDisabled)
+                    return;
+                mGuiDisabled = true;
+                Logger.Log($"In-game UI disabled: this game stripped IMGUI members NeoUMM could not restore ({e.GetType().Name}: {e.Message}). Mods will continue running.\n{e.StackTrace}", "[Manager] [Warning] ");
+                // An open window would keep its input-blocking overlay over a game with nothing drawn on it.
+                ToggleWindow(false);
+            }
+
+            private void DrawGUI()
+            {
 #endif
                 if (!mInit)
                 {
@@ -245,8 +283,7 @@ namespace UnityModManagerNet
                     }
                     catch (Exception e)
                     {
-                        mGuiDisabled = true;
-                        Logger.Log($"In-game UI disabled because IMGUI/TextRendering is incomplete or stripped in this game ({e.GetType().Name}: {e.Message}).", "[Manager] [Warning] ");
+                        DisableGui(e);
                         return;
                     }
 #else
@@ -1290,6 +1327,10 @@ namespace UnityModManagerNet
             {
                 if (open == mOpened)
                     return;
+#if IL2CPP
+                if (open && mGuiDisabled)
+                    return;
+#endif
 
                 if (open)
                     mFirstLaunched = true;

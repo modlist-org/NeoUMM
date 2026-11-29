@@ -8,7 +8,7 @@ namespace NeoUMM.Il2Cpp.Bootstrap
     internal static class InteropCache
     {
         public const string HashFileName = ".hash";
-        public const string GeneratorStamp = "neoumm-interop-v1|cpp2il=2022.1.0-development.1452|interop=1.5.3";
+        public const string GeneratorStamp = "neoumm-interop-v9|cpp2il=2022.1.0-development.1452|interop=1.5.3";
         private const int HeaderSampleBytes = 64 * 1024;
 
         /// <summary>
