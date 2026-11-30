@@ -523,6 +523,136 @@ namespace Il2CppBootstrap.Tests
         }
 
         [Fact]
+        public void InteropSpanFixer_GivesSpanTakingMethodsSystemSpanOverloadsForArrayCallers()
+        {
+            using var module = Mono.Cecil.ModuleDefinition.CreateModule("TwinProbe", Mono.Cecil.ModuleKind.Dll);
+            var il2cppCorlib = new Mono.Cecil.AssemblyNameReference("Il2Cppmscorlib", new Version(0, 0, 0, 0));
+            module.AssemblyReferences.Add(il2cppCorlib);
+            Mono.Cecil.TypeReference Open(string name)
+            {
+                var open = new Mono.Cecil.TypeReference("Il2CppSystem", name, module, il2cppCorlib);
+                open.GenericParameters.Add(new Mono.Cecil.GenericParameter("T", open));
+                return open;
+            }
+            Mono.Cecil.GenericInstanceType Of(Mono.Cecil.TypeReference open, Mono.Cecil.TypeReference element)
+            {
+                var span = new Mono.Cecil.GenericInstanceType(open);
+                span.GenericArguments.Add(element);
+                return span;
+            }
+            var openSpan = Open("Span`1");
+            var openReadOnly = Open("ReadOnlySpan`1");
+            var ints = Of(openReadOnly, module.TypeSystem.Int32);
+            var type = new Mono.Cecil.TypeDefinition("Probe", "Clip", Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Abstract | Mono.Cecil.TypeAttributes.Sealed, module.TypeSystem.Object);
+            module.Types.Add(type);
+
+            // As AudioClip.SetData(clip, ReadOnlySpan<float>, offset): pins its span parameter, returns its length.
+            var inAttr = new Mono.Cecil.TypeReference("Il2CppSystem.Runtime.InteropServices", "InAttribute", module, il2cppCorlib);
+            var pin = new Mono.Cecil.MethodReference("GetPinnableReference",
+                new Mono.Cecil.RequiredModifierType(inAttr, new Mono.Cecil.ByReferenceType(openReadOnly.GenericParameters[0])), ints) { HasThis = true };
+            var length = new Mono.Cecil.MethodReference("get_Length", module.TypeSystem.Int32, ints) { HasThis = true };
+            var leaf = new Mono.Cecil.MethodDefinition("SetData", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Int32);
+            leaf.Parameters.Add(new Mono.Cecil.ParameterDefinition("data", Mono.Cecil.ParameterAttributes.None, ints));
+            leaf.Body.Variables.Add(new Mono.Cecil.Cil.VariableDefinition(ints));
+            var il = leaf.Body.GetILProcessor();
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Stloc_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldloca_S, leaf.Body.Variables[0]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, pin);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Pop);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldarga_S, leaf.Parameters[0]);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, length);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+            type.Methods.Add(leaf);
+
+            // As AudioClip.SetData(float[], offset): SetData(array.AsSpan()), through Span's implicit conversion.
+            var arrayOfT = new Mono.Cecil.GenericInstanceType(module.ImportReference(typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppArrayBase<>)));
+            var asSpanOpen = new Mono.Cecil.MethodReference("AsSpan", module.TypeSystem.Void, new Mono.Cecil.TypeReference("Il2CppSystem", "MemoryExtensions", module, il2cppCorlib));
+            var t = new Mono.Cecil.GenericParameter("T", asSpanOpen);
+            asSpanOpen.GenericParameters.Add(t);
+            asSpanOpen.ReturnType = Of(openSpan, t);
+            arrayOfT.GenericArguments.Add(t);
+            asSpanOpen.Parameters.Add(new Mono.Cecil.ParameterDefinition(arrayOfT));
+            var asSpan = new Mono.Cecil.GenericInstanceMethod(asSpanOpen);
+            asSpan.GenericArguments.Add(module.TypeSystem.Int32);
+            var intSpan = Of(openSpan, module.TypeSystem.Int32);
+            var toReadOnly = new Mono.Cecil.MethodReference("op_Implicit", Of(openReadOnly, openSpan.GenericParameters[0]), intSpan);
+            toReadOnly.Parameters.Add(new Mono.Cecil.ParameterDefinition(Of(openSpan, openSpan.GenericParameters[0])));
+            var caller = new Mono.Cecil.MethodDefinition("SetArray", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Int32);
+            caller.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.ImportReference(typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppArrayBase<int>))));
+            il = caller.Body.GetILProcessor();
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, asSpan);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, toReadOnly);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, leaf);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+            type.Methods.Add(caller);
+
+            // A wrapper of the game's own method passes the span to IL2CPP as an object: no overload.
+            var native = new Mono.Cecil.MethodDefinition("LoadImage", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Void);
+            native.Parameters.Add(new Mono.Cecil.ParameterDefinition("data", Mono.Cecil.ParameterAttributes.None, ints));
+            il = native.Body.GetILProcessor();
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Box, ints);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, module.ImportReference(typeof(Il2CppInterop.Runtime.IL2CPP).GetMethod("Il2CppObjectBaseToPtrNotNull")));
+            il.Emit(Mono.Cecil.Cil.OpCodes.Pop);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+            type.Methods.Add(native);
+
+            InteropSpanFixer.FixModule(module);
+            Assert.Single(type.Methods, m => m.Name == "LoadImage");
+            var twin = type.Methods.Single(m => m.Name == "SetData" && m != leaf);
+            Assert.Equal("System.ReadOnlySpan`1<System.Int32>", twin.Parameters[0].ParameterType.FullName);
+            Assert.Equal("Il2CppSystem.ReadOnlySpan`1<System.Int32>", leaf.Parameters[0].ParameterType.FullName);
+            Assert.Contains(caller.Body.Instructions, i => i.Operand == twin);
+            Assert.DoesNotContain(caller.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.DeclaringType.Namespace == "Il2CppSystem");
+
+            var image = new MemoryStream();
+            module.Write(image);
+            image.Position = 0;
+            var probe = new AssemblyLoadContext("twin-probe", isCollectible: true).LoadFromStream(image).GetType("Probe.Clip")!;
+            Assert.Equal(0, probe.GetMethod("SetArray")!.Invoke(null, new object?[] { null }));
+        }
+
+        [Fact]
+        public void InteropSpanFixer_RestoresStrippedRectOffsetConstructor()
+        {
+            using var module = Mono.Cecil.ModuleDefinition.CreateModule("RectOffsetProbe", Mono.Cecil.ModuleKind.Dll);
+            var type = new Mono.Cecil.TypeDefinition("UnityEngine", "RectOffset", Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class, module.TypeSystem.Object);
+            module.Types.Add(type);
+            var objectCtor = module.ImportReference(typeof(object).GetConstructor(Type.EmptyTypes));
+            var ctor = new Mono.Cecil.MethodDefinition(".ctor", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.HideBySig | Mono.Cecil.MethodAttributes.SpecialName | Mono.Cecil.MethodAttributes.RTSpecialName, module.TypeSystem.Void);
+            var il = ctor.Body.GetILProcessor();
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Call, objectCtor);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+            type.Methods.Add(ctor);
+            foreach (var name in new[] { "left", "right", "top", "bottom" })
+            {
+                var field = new Mono.Cecil.FieldDefinition(name, Mono.Cecil.FieldAttributes.Public, module.TypeSystem.Int32);
+                type.Fields.Add(field);
+                var setter = new Mono.Cecil.MethodDefinition("set_" + name, Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.SpecialName, module.TypeSystem.Void);
+                setter.Parameters.Add(new Mono.Cecil.ParameterDefinition(module.TypeSystem.Int32));
+                il = setter.Body.GetILProcessor();
+                il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+                il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_1);
+                il.Emit(Mono.Cecil.Cil.OpCodes.Stfld, field);
+                il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+                type.Methods.Add(setter);
+            }
+
+            Assert.Equal(1, InteropSpanFixer.RestoreConstructors(module));
+            Assert.Equal(0, InteropSpanFixer.RestoreConstructors(module));
+
+            var image = new MemoryStream();
+            module.Write(image);
+            image.Position = 0;
+            var probe = new AssemblyLoadContext("rectoffset-probe", isCollectible: true).LoadFromStream(image).GetType("UnityEngine.RectOffset")!;
+            var value = Activator.CreateInstance(probe, 1, 2, 3, 4)!;
+            Assert.Equal(new object[] { 1, 2, 3, 4 }, new[] { "left", "right", "top", "bottom" }.Select(n => probe.GetField(n)!.GetValue(value)).ToArray());
+        }
+
+        [Fact]
         public void InteropSpanFixer_UnmarshalsReturnedArraysInManagedCode()
         {
             using var module = Mono.Cecil.ModuleDefinition.CreateModule("ArrayProbe", Mono.Cecil.ModuleKind.Dll);

@@ -277,7 +277,11 @@ namespace MelonLoader
                 Assembly assembly;
                 try
                 {
+#if IL2CPP
+                    assembly = Assembly.LoadFrom(InteropNames.Prepare(path, MelonEnvironment.Il2CppAssembliesDirectory));
+#else
                     assembly = Assembly.LoadFrom(path);
+#endif
                 }
                 catch (Exception ex)
                 {
@@ -314,14 +318,18 @@ namespace MelonLoader
                 return typeof(Host).Assembly;
             if (name == "0Harmony")
                 return typeof(HarmonyLib.Harmony).Assembly;
+            // A mod's library named like an interop assembly, renamed by InteropNames: never the interop's file.
+            var managed = name.StartsWith(InteropNames.ManagedPrefix, StringComparison.Ordinal);
+            if (managed)
+                name = name.Substring(InteropNames.ManagedPrefix.Length);
             foreach (var dir in searchDirectories)
             {
                 var path = Path.Combine(dir, name + ".dll");
-                if (!File.Exists(path))
+                if (!File.Exists(path) || managed && dir == MelonEnvironment.Il2CppAssembliesDirectory)
                     continue;
                 try
                 {
-                    return alc.LoadFromAssemblyPath(Path.GetFullPath(path));
+                    return alc.LoadFromAssemblyPath(Path.GetFullPath(InteropNames.Prepare(path, MelonEnvironment.Il2CppAssembliesDirectory)));
                 }
                 catch (Exception ex)
                 {

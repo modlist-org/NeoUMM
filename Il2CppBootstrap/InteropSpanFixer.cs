@@ -34,6 +34,7 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             {
                 using var module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(path)), new ReaderParameters { AssemblyResolver = resolver });
                 var (f, s, z) = FixModule(module);
+                f += RestoreConstructors(module);
                 skipped += s;
                 if (f == 0 && z == 0)
                     continue;
@@ -44,10 +45,43 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             return (fixedCount, skipped, zeroed);
         }
 
+        /// <summary>
+        /// Il2CppInterop never restores constructors of types the game kept, and games strip ones mods call. Each is
+        /// rebuilt from the parameterless constructor and the property setters; returns how many were added.
+        /// </summary>
+        // shortcut: only RectOffset(left, right, top, bottom) (Overlayer needs it); add others as mods hit them.
+        internal static int RestoreConstructors(ModuleDefinition module)
+        {
+            var type = module.GetType("UnityEngine.RectOffset");
+            var setters = new[] { "set_left", "set_right", "set_top", "set_bottom" }
+                .Select(n => type?.Methods.FirstOrDefault(m => m.Name == n && !m.IsStatic && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.MetadataType == MetadataType.Int32)).ToArray();
+            var parameterless = type?.Methods.FirstOrDefault(m => m.IsConstructor && !m.IsStatic && m.Parameters.Count == 0);
+            if (type == null || parameterless == null || setters.Any(s => s == null)
+                || type.Methods.Any(m => m.IsConstructor && !m.IsStatic && m.Parameters.Count == 4 && m.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.Int32)))
+                return 0;
+            var ctor = new MethodDefinition(".ctor", MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName, module.TypeSystem.Void);
+            foreach (var name in new[] { "left", "right", "top", "bottom" })
+                ctor.Parameters.Add(new ParameterDefinition(name, ParameterAttributes.None, module.TypeSystem.Int32));
+            var il = ctor.Body.GetILProcessor();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Call, parameterless);
+            for (var i = 0; i < setters.Length; i++)
+            {
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldarg, ctor.Parameters[i]);
+                il.Emit(OpCodes.Call, setters[i]);
+            }
+            il.Emit(OpCodes.Ret);
+            type.Methods.Add(ctor);
+            return 1;
+        }
+
         internal static (int Fixed, int Skipped, int ZeroedLocals) FixModule(ModuleDefinition module)
         {
             int fixedCount = 0, skipped = 0, zeroed = 0;
             Refs? refs = null;
+            var twins = AddSystemSpanTwins(module, ref refs);
+            fixedCount += twins.Count;
             foreach (var type in module.GetTypes())
             {
                 foreach (var method in type.Methods)
@@ -69,7 +103,7 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                     if (UsesIl2CppSpans(method))
                     {
                         refs ??= new Refs(module);
-                        if (TryFix(method, refs))
+                        if (TryFix(method, refs, twins))
                             changed = true;
                         else
                             skipped++;
@@ -420,13 +454,128 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                 return true;
             foreach (var ins in method.Body.Instructions)
             {
-                if (ins.Operand is MethodReference m && (IsSpan(m.DeclaringType, out _) || IsAsSpanOfString(m)))
+                if (ins.Operand is MethodReference m && (IsSpan(m.DeclaringType, out _) || IsAsSpanOfString(m) || IsAsSpanOfIl2CppArray(m)
+                    || m.Parameters.Any(p => IsSpan(p.ParameterType, out _))))
                     return true;
             }
             return false;
         }
 
-        private static bool TryFix(MethodDefinition method, Refs refs)
+        /// <summary>
+        /// A method taking Il2CppSystem spans (AudioClip.SetData(clip, ReadOnlySpan&lt;float&gt;, offset)) can't be fixed in
+        /// place: that would change its identity. It gets an overload taking System spans instead, fixed like any other
+        /// body, and the module's callers that build their spans from IL2CPP arrays (AudioClip.SetData(float[], offset))
+        /// call that. Overloads whose bodies can't be fixed, or call one that can't, are dropped.
+        /// </summary>
+        private static Dictionary<MethodDefinition, MethodDefinition> AddSystemSpanTwins(ModuleDefinition module, ref Refs? refs)
+        {
+            var twins = new Dictionary<MethodDefinition, MethodDefinition>();
+            foreach (var type in module.GetTypes())
+            {
+                if (type.HasGenericParameters)
+                    continue;
+                foreach (var method in type.Methods)
+                {
+                    if (!method.HasBody || method.HasGenericParameters || method.IsConstructor || IsSpan(method.ReturnType, out _)
+                        || !method.Parameters.Any(p => IsSpan(p.ParameterType, out _)) || CallsIntoIl2Cpp(method))
+                        continue;
+                    refs ??= new Refs(module);
+                    var twin = CloneWithSystemSpans(method, refs);
+                    if (twin != null && !type.Methods.Any(m => m.Name == twin.Name && m.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(twin.Parameters.Select(p => p.ParameterType.FullName))))
+                        twins[method] = twin;
+                }
+            }
+            if (twins.Count == 0)
+                return twins;
+            bool dropped;
+            do
+            {
+                dropped = false;
+                foreach (var pair in twins.ToList())
+                    if (!TryFix(pair.Value, refs!, twins, apply: false))
+                    {
+                        twins.Remove(pair.Key);
+                        dropped = true;
+                    }
+            } while (dropped);
+            foreach (var pair in twins)
+            {
+                TryFix(pair.Value, refs!, twins);
+                pair.Key.DeclaringType.Methods.Add(pair.Value);
+            }
+            return twins;
+        }
+
+        // A generated wrapper of the game's own method hands its arguments, spans too, to IL2CPP as objects: it needs
+        // the Il2CppSystem span (LoadImage(tex, ReadOnlySpan<byte>, markNonReadable)).
+        private static bool CallsIntoIl2Cpp(MethodDefinition method) =>
+            method.Body.Instructions.Any(i => i.Operand is MethodReference m && m.DeclaringType.FullName == typeof(IL2CPP).FullName
+                || i.Operand is FieldReference f && f.Name.StartsWith("NativeMethodInfoPtr_", StringComparison.Ordinal));
+
+        private static MethodDefinition? CloneWithSystemSpans(MethodDefinition method, Refs refs)
+        {
+            var attributes = method.Attributes & ~(MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.Final | MethodAttributes.CheckAccessOnOverride);
+            var twin = new MethodDefinition(method.Name, attributes, method.ReturnType)
+            {
+                ImplAttributes = method.ImplAttributes,
+                HasThis = method.HasThis,
+                ExplicitThis = method.ExplicitThis,
+                CallingConvention = method.CallingConvention,
+            };
+            foreach (var p in method.Parameters)
+                twin.Parameters.Add(new ParameterDefinition(p.Name, p.Attributes, IsSpan(p.ParameterType, out var span)
+                    ? refs.SystemSpan(span.ElementType.FullName == ReadOnlySpanName, span.GenericArguments[0])
+                    : p.ParameterType));
+            var body = twin.Body;
+            body.InitLocals = method.Body.InitLocals;
+            body.MaxStackSize = method.Body.MaxStackSize;
+            foreach (var v in method.Body.Variables)
+                body.Variables.Add(new VariableDefinition(v.VariableType));
+            var map = new Dictionary<Instruction, Instruction>();
+            foreach (var ins in method.Body.Instructions)
+            {
+                var copy = Instruction.Create(OpCodes.Nop);
+                copy.OpCode = ins.OpCode;
+                copy.Operand = ins.Operand;
+                map[ins] = copy;
+                body.Instructions.Add(copy);
+            }
+            foreach (var copy in body.Instructions)
+            {
+                switch (copy.Operand)
+                {
+                    case Instruction target:
+                        copy.Operand = map[target];
+                        break;
+                    case Instruction[] targets:
+                        copy.Operand = targets.Select(t => map[t]).ToArray();
+                        break;
+                    case VariableDefinition v:
+                        copy.Operand = body.Variables[v.Index];
+                        break;
+                    case ParameterDefinition p:
+                        // `this` named explicitly needs the declaring type; generated bodies use ldarg.0.
+                        if (p.Index < 0)
+                            return null;
+                        copy.Operand = twin.Parameters[p.Index];
+                        break;
+                }
+            }
+            Instruction? Map(Instruction? i) => i == null ? null : map[i];
+            foreach (var h in method.Body.ExceptionHandlers)
+                body.ExceptionHandlers.Add(new ExceptionHandler(h.HandlerType)
+                {
+                    TryStart = Map(h.TryStart), TryEnd = Map(h.TryEnd), HandlerStart = Map(h.HandlerStart), HandlerEnd = Map(h.HandlerEnd),
+                    FilterStart = Map(h.FilterStart), CatchType = h.CatchType,
+                });
+            return twin;
+        }
+
+        private static bool IsAsSpanOfIl2CppArray(MethodReference m) =>
+            m is GenericInstanceMethod { GenericArguments.Count: 1 } && m.Name == "AsSpan" && m.DeclaringType.FullName == "Il2CppSystem.MemoryExtensions"
+            && m.Parameters.Count == 1 && IsIl2CppArray(m.Parameters[0].ParameterType);
+
+        private static bool TryFix(MethodDefinition method, Refs refs, IReadOnlyDictionary<MethodDefinition, MethodDefinition>? twins = null, bool apply = true)
         {
             // Spans in the signature would change the method's identity; leave those alone.
             if (IsSpan(method.ReturnType, out _) || method.Parameters.Any(p => IsSpan(p.ParameterType, out _)))
@@ -456,6 +605,21 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                     replacements.Add((ins, OpCodes.Call, refs.AsSpanOfString));
                     continue;
                 }
+                if (IsAsSpanOfIl2CppArray(m))
+                {
+                    replacements.Add((ins, OpCodes.Call, refs.Helper(nameof(InteropSpans.NewSpan), ((GenericInstanceMethod)m).GenericArguments[0])));
+                    continue;
+                }
+                if (twins != null && m is not GenericInstanceMethod && m.DeclaringType is not GenericInstanceType && m.Parameters.Any(p => IsSpan(p.ParameterType, out _)))
+                {
+                    MethodDefinition? called = m as MethodDefinition;
+                    try { called ??= m.Resolve(); } catch (Exception) { }
+                    if (called != null && twins.TryGetValue(called, out var twin))
+                    {
+                        replacements.Add((ins, ins.OpCode, twin));
+                        continue;
+                    }
+                }
                 if (!IsSpan(m.DeclaringType, out var span))
                 {
                     // Another method taking or returning an Il2CppSystem span can't be handed a System one.
@@ -473,6 +637,9 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                     case "get_Length" when m.Parameters.Count == 0 && ins.OpCode == OpCodes.Call:
                         replacements.Add((ins, OpCodes.Call, refs.GetLength(readOnly, element)));
                         break;
+                    case "op_Implicit" when !readOnly && m.Parameters.Count == 1 && IsSpan(m.Parameters[0].ParameterType, out _) && IsSpan(m.ReturnType, out _):
+                        replacements.Add((ins, OpCodes.Call, refs.Helper(nameof(InteropSpans.AsReadOnlySpan), element)));
+                        break;
                     case ".ctor" when m.Parameters.Count == 1 && IsIl2CppArray(m.Parameters[0].ParameterType):
                         // `call .ctor` initialises a local through its address; `newobj` leaves a new span on the stack.
                         if (ins.OpCode == OpCodes.Call)
@@ -487,6 +654,8 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                 }
             }
 
+            if (!apply)
+                return true;
             foreach (var (ins, opCode, target) in replacements)
             {
                 ins.OpCode = opCode;
@@ -620,6 +789,8 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             array == null ? default : new Span<T>((void*)(array.Pointer + DataOffset), array.Length);
 
         public static ReadOnlySpan<T> NewReadOnlySpan<T>(Il2CppArrayBase<T>? array) => NewSpan(array);
+
+        public static ReadOnlySpan<T> AsReadOnlySpan<T>(Span<T> span) => span;
 
         public static void InitSpan<T>(ref Span<T> span, Il2CppArrayBase<T>? array) => span = NewSpan(array);
 
