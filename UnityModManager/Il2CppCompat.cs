@@ -1373,7 +1373,7 @@ namespace UnityModManagerNet
 
         #region Constructors
 
-        static bool? styleCopyCtor, fontPathCtor;
+        static bool? styleCopyCtor, fontPathCtor, dynamicFontMethod, hasCharacterMethod;
 
         /// <summary><c>new GUIStyle(other)</c>.</summary>
         public static GUIStyle CopyStyle(GUIStyle other)
@@ -1413,12 +1413,54 @@ namespace UnityModManagerNet
             return LoadFontByBody(path);
         }
 
+        /// <summary><c>Font.CreateDynamicFontFromOSFont(names, size)</c>; returns null if the game stripped it.</summary>
+        public static Font CreateDynamicFont(string[] names, int size)
+        {
+            if (dynamicFontMethod == false)
+                return null;
+            try
+            {
+                var font = NewDynamicFont(names, size);
+                dynamicFontMethod = true;
+                return font;
+            }
+            catch (Exception e) when (IsStripped(e))
+            {
+                dynamicFontMethod = false;
+                return null;
+            }
+        }
+
+        /// <summary><c>font.HasCharacter(c)</c>; returns false if the game stripped it so callers fall back safely.</summary>
+        public static bool HasCharacter(Font font, char c)
+        {
+            if (hasCharacterMethod == false)
+                return false;
+            try
+            {
+                var has = FontHasCharacter(font, c);
+                hasCharacterMethod = true;
+                return has;
+            }
+            catch (Exception e) when (IsStripped(e))
+            {
+                hasCharacterMethod = false;
+                return false;
+            }
+        }
+
         // Separate methods: a missing constructor fails the JIT of its caller, which must be able to catch it.
         [MethodImpl(MethodImplOptions.NoInlining)]
         static GUIStyle NewStyle(GUIStyle other) => new GUIStyle(other);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         static Font NewFont(string path) => new Font(path);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static Font NewDynamicFont(string[] names, int size) => Font.CreateDynamicFontFromOSFont(new Il2CppStringArray(names), size);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static bool FontHasCharacter(Font font, char c) => font.HasCharacter(c);
 
         // The constructors' bodies: a fresh object bound to new native data.
         [MethodImpl(MethodImplOptions.NoInlining)]

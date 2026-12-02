@@ -32,7 +32,9 @@ namespace UnityEngine
 
         public bool dynamic => throw null;
 
+        public bool HasCharacter(char c) => throw null;
         public static Il2CppStringArray GetOSInstalledFontNames() => throw null;
         public static Font CreateDynamicFontFromOSFont(string fontname, int size) => throw null;
+        public static Font CreateDynamicFontFromOSFont(Il2CppStringArray fontnames, int size) => throw null;
     }
 }

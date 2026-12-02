@@ -30,7 +30,7 @@ namespace UnityModManagerNet
 
             const string BuiltInFont = "settings.font_builtin";
 
-            static Font regularFont, strongFont;
+            static Font regularFont, strongFont, fieldFont;
             static FontStyle strongStyle;
 
             // The manager draws with its own copy of the skin, so the game's and other mods' IMGUI keep Unity's.
@@ -113,9 +113,13 @@ namespace UnityModManagerNet
                 s.textField.alignment = TextAnchor.MiddleLeft;
                 s.textField.wordWrap = false;
                 // A text field types only the characters its font reports having (Font.HasCharacter), and a font loaded
-                // from a file reports none: fields take the built-in dynamic font, labels keep the loaded one.
-                if (regularFont != null && !regularFont.dynamic && mSkin.font != null)
-                    s.textField.font = s.textArea.font = mSkin.font;
+                // from a file reports none: fields take a dynamic OS font (or Unity's default), labels keep the loaded one.
+                if (regularFont != null && !regularFont.dynamic)
+                {
+                    var fallback = fieldFont != null ? fieldFont : mSkin.font;
+                    if (fallback != null)
+                        s.textField.font = s.textArea.font = fallback;
+                }
                 s.settings.cursorColor = cTextStrong;
                 s.settings.selectionColor = new Color(cAccent.r / 255f, cAccent.g / 255f, cAccent.b / 255f, 0.35f);
 
@@ -326,9 +330,6 @@ namespace UnityModManagerNet
                 placeholder = CopyStyle(search);
                 Background(placeholder, null);
                 Text(placeholder, body, cText3);
-                // Matches what typing puts in the field.
-                placeholder.font = s.textField.font;
-                placeholder.fontStyle = s.textField.fontStyle;
 
                 // The mod's on/off switch, drawn at its pixel size.
                 int switchW = Scale(34), switchH = Scale(20);
@@ -372,9 +373,13 @@ namespace UnityModManagerNet
             // IL2CPP games may strip these constructors.
             static GUIStyle CopyStyle(GUIStyle other) => Il2CppCompat.CopyStyle(other);
             static Font LoadFont(string path) => Il2CppCompat.LoadFont(path);
+            static Font CreateDynamicFont(string[] names, int size) => Il2CppCompat.CreateDynamicFont(names, size);
+            static bool HasCharacter(Font font, char c) => Il2CppCompat.HasCharacter(font, c);
 #else
             static GUIStyle CopyStyle(GUIStyle other) => new GUIStyle(other);
             static Font LoadFont(string path) => new Font(path);
+            static Font CreateDynamicFont(string[] names, int size) => Font.CreateDynamicFontFromOSFont(names, size);
+            static bool HasCharacter(Font font, char c) => font.HasCharacter(c);
 #endif
 
             // Unity versions without this read new Font(path) as an OS font name and render nothing.
@@ -406,6 +411,7 @@ namespace UnityModManagerNet
                 if (regularFont != null && key == loadedFont)
                     return;
                 loadedFont = key;
+                fieldFont = null;
                 if (name.Length > 0)
                 {
                     try
@@ -433,6 +439,8 @@ namespace UnityModManagerNet
                         regularFont = LoadFont(regular);
                         strongFont = LoadFont(strong);
                         strongStyle = FontStyle.Normal;
+                        if (regularFont != null && !regularFont.dynamic)
+                            fieldFont = LoadFieldFont(CurrentLanguage == "zh-CN");
                         return;
                     }
                     catch (Exception e)
@@ -443,6 +451,26 @@ namespace UnityModManagerNet
                 Logger.Error($"Can't load {files[0]} and {files[1]} next to UnityModManager.dll, using Unity's default font.");
                 regularFont = strongFont = mSkin.font;
                 strongStyle = FontStyle.Bold;
+            }
+
+            // Unity's built-in font (LegacyRuntime.ttf on Unity 2022.2+/6) lacks CJK glyphs, so text fields
+            // use a dynamic OS font with Hangul/Hanzi coverage when labels use a bundled file font.
+            private Font LoadFieldFont(bool zhCn)
+            {
+                var names = zhCn
+                    ? new[] { "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Segoe UI", "Helvetica Neue", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial" }
+                    : new[] { "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans CJK KR", "NanumGothic", "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", "Helvetica Neue", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial" };
+                try
+                {
+                    var font = CreateDynamicFont(names, Scale(globalFontSize));
+                    if (font != null && font.dynamic && HasCharacter(font, 'a'))
+                        return font;
+                }
+                catch (Exception e)
+                {
+                    Logger.Log($"Can't create dynamic OS font for text fields ({e.Message}), using Unity's default font.", "[Manager] [Warning] ");
+                }
+                return null;
             }
 
             static GUIStyleState[] States(GUIStyle s) => new[] { s.normal, s.hover, s.active, s.focused, s.onNormal, s.onHover, s.onActive, s.onFocused };
