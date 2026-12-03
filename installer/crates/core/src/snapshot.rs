@@ -151,7 +151,7 @@ pub fn gc(root: &Path) -> Result<()> {
         for e in &t.entries {
             if let Entry::Replace { path, backup, .. } = e
                 && path == state::FILE
-                && let Ok(st) = fsx::read_json::<State>(&journal::journal_dir(root).join(&t.id).join(backup))
+                && let Ok(st) = fsx::read_json::<State>(&join(&journal::journal_dir(root).join(&t.id), backup))
             {
                 take(&st);
             }

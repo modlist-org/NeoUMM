@@ -26,7 +26,7 @@ pub fn roots() -> Vec<PathBuf> {
     }
     let mut out: Vec<PathBuf> = Vec::new();
     for r in v {
-        if let Ok(c) = r.canonicalize()
+        if let Ok(c) = crate::fsx::canonicalize(&r)
             && !out.contains(&c)
         {
             out.push(c);
@@ -90,7 +90,7 @@ pub fn apps() -> Vec<AppInstall> {
     let mut out: Vec<AppInstall> = Vec::new();
     for root in roots() {
         let mut libs = vec![root.clone()];
-        if let Ok(t) = std::fs::read_to_string(root.join("steamapps/libraryfolders.vdf")) {
+        if let Ok(t) = std::fs::read_to_string(crate::fsx::join(&root, "steamapps/libraryfolders.vdf")) {
             libs.extend(values(&t, "path").into_iter().map(PathBuf::from));
         }
         for lib in libs {
@@ -100,7 +100,7 @@ pub fn apps() -> Vec<AppInstall> {
                 let Some(appid) = m.strip_prefix("appmanifest_").and_then(|r| r.strip_suffix(".acf")) else { continue };
                 let Ok(acf) = std::fs::read_to_string(lib.join("steamapps").join(&m)) else { continue };
                 let Some(dir) = values(&acf, "installdir").into_iter().next() else { continue };
-                let Ok(dir) = lib.join("steamapps/common").join(dir).canonicalize() else { continue };
+                let Ok(dir) = crate::fsx::canonicalize(&crate::fsx::join(&lib, "steamapps/common").join(dir)) else { continue };
                 if out.iter().any(|a| a.dir == dir) {
                     continue;
                 }
@@ -117,7 +117,7 @@ pub fn apps() -> Vec<AppInstall> {
 pub fn launch_option(appid: &str) -> Option<String> {
     for root in roots() {
         for user in std::fs::read_dir(root.join("userdata")).into_iter().flatten().flatten() {
-            if let Ok(t) = std::fs::read_to_string(user.path().join("config/localconfig.vdf"))
+            if let Ok(t) = std::fs::read_to_string(crate::fsx::join(&user.path(), "config/localconfig.vdf"))
                 && let Some(v) = app_launch_option(&t, appid)
             {
                 return Some(v);

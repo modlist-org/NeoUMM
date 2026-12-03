@@ -95,7 +95,7 @@ pub fn scan(root: &Path) -> Vec<FoundMod> {
             }
         }
     }
-    for rel in fsx::files_under(&root.join("BepInEx/plugins")) {
+    for rel in fsx::files_under(&fsx::join(root, "BepInEx/plugins")) {
         push_dll(&mut out, &format!("BepInEx/plugins/{rel}"), ModKind::Bepinex);
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.key.cmp(&b.key)));

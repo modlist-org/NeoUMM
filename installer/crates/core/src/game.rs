@@ -272,7 +272,8 @@ pub fn update_runtime_now(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate
         tx.rollback()?;
         return Err(e);
     }
-    Ok(crate::ops::Outcome::Done(tx.commit()?.id))
+    let rec = tx.commit()?;
+    Ok(if rec.entries.is_empty() { crate::ops::Outcome::Nothing } else { crate::ops::Outcome::Done(rec.id) })
 }
 
 /// The version of the NeoUMM runtime in a game folder: its DLL's `FileVersion` (a UTF-16 string in the version
@@ -426,5 +427,31 @@ mod tests {
         // Transaction rolled back: old run.sh restored and new bootstrap DLL removed.
         assert_eq!(std::fs::read(t.path().join("run.sh")).unwrap(), b"old run.sh");
         assert!(!t.path().join("UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll").exists());
+    }
+
+    #[test]
+    fn update_runtime_now_noop_returns_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let g = GameInstall {
+            module: "test".into(),
+            name: "Test".into(),
+            root: t.path().to_path_buf(),
+            store: "manual".into(),
+            appid: "0".into(),
+            platform: Platform::Linux,
+            version: "1.0.0".into(),
+            branch: None,
+            official: false,
+            runtime: Runtime::Mono,
+            processes: vec!["neoumm-test-no-such-process".into()],
+        };
+        let boot = BootstrapPlan {
+            version: "26.0.0".into(),
+            files: vec![("UnityModManager/UnityModManager.dll".into(), Cow::Borrowed(b"dll-bytes"), false)],
+            launch_option: None,
+            dotnet: None,
+        };
+        assert!(matches!(update_runtime_now(&g, &boot).unwrap(), crate::ops::Outcome::Done(_)));
+        assert!(matches!(update_runtime_now(&g, &boot).unwrap(), crate::ops::Outcome::Nothing));
     }
 }

@@ -71,6 +71,24 @@ pub fn join(root: &Path, rel: &str) -> PathBuf {
     p
 }
 
+/// Canonicalizes `p` and strips Windows verbatim `\\?\` prefixes (`\\?\C:\...` -> `C:\...`,
+/// `\\?\UNC\server\share\...` -> `\\server\share\...`) so subsequent joins work with `/` too.
+pub fn canonicalize(p: &Path) -> std::io::Result<PathBuf> {
+    let c = p.canonicalize()?;
+    if cfg!(windows) { Ok(strip_verbatim(c)) } else { Ok(c) }
+}
+
+fn strip_verbatim(p: PathBuf) -> PathBuf {
+    let Some(s) = p.to_str() else { return p };
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p
+    }
+}
+
 /// Every file under `dir`, as `/`-separated paths relative to it, sorted.
 pub fn files_under(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
@@ -181,5 +199,13 @@ mod tests {
         assert!(content.starts_with("{\"worker\":") && content.ends_with("}\n"));
         // No leftover temp files.
         assert_eq!(files_under(t.path()), vec!["settings.json"]);
+    }
+
+    #[test]
+    fn strip_verbatim_handles_drive_unc_and_normal_paths() {
+        assert_eq!(strip_verbatim(PathBuf::from(r"\\?\C:\Games\ADOFAI")), PathBuf::from(r"C:\Games\ADOFAI"));
+        assert_eq!(strip_verbatim(PathBuf::from(r"\\?\UNC\srv\share\game")), PathBuf::from(r"\\srv\share\game"));
+        assert_eq!(strip_verbatim(PathBuf::from(r"C:\Games\ADOFAI")), PathBuf::from(r"C:\Games\ADOFAI"));
+        assert_eq!(strip_verbatim(PathBuf::from("/home/user/Games/ADOFAI")), PathBuf::from("/home/user/Games/ADOFAI"));
     }
 }

@@ -183,7 +183,7 @@ impl Tx {
             }
             let backup = self.backup_name();
             self.log(Entry::Replace { path: rel.clone(), backup: backup.clone(), sha256 })?;
-            fs::rename(&path, self.dir.join(&backup)).with_context(|| format!("back up {rel}"))?;
+            fs::rename(&path, join(&self.dir, &backup)).with_context(|| format!("back up {rel}"))?;
         } else {
             self.ensure_parent(&rel)?;
             self.log(Entry::Create { path: rel.clone(), sha256 })?;
@@ -200,7 +200,7 @@ impl Tx {
         }
         let backup = self.backup_name();
         self.log(Entry::Remove { path: rel.clone(), backup: backup.clone() })?;
-        fs::rename(&path, self.dir.join(&backup)).with_context(|| format!("remove {rel}"))
+        fs::rename(&path, join(&self.dir, &backup)).with_context(|| format!("remove {rel}"))
     }
 
     /// Moves a file or folder. Refuses to move over something that exists.
@@ -242,7 +242,7 @@ impl Tx {
         // A revert skips entries whose backup isn't there, so logging them all first is safe.
         self.save()?;
         for (rel, backup) in todo {
-            fs::rename(join(&self.root, &rel), self.dir.join(&backup)).with_context(|| format!("remove {rel}"))?;
+            fs::rename(join(&self.root, &rel), join(&self.dir, &backup)).with_context(|| format!("remove {rel}"))?;
         }
         Ok(())
     }
@@ -397,7 +397,7 @@ fn revert_dir(root: &Path, dir: &Path) -> Result<Transaction> {
                 }
             }
             Entry::Replace { path, backup, sha256 } => {
-                let (p, b) = (join(root, path), dir.join(backup));
+                let (p, b) = (join(root, path), join(dir, backup));
                 if b.exists() || fs::symlink_metadata(&b).is_ok() {
                     if fs::symlink_metadata(&p).is_ok() {
                         if p.is_file() && crate::hash::sha256_file(&p)? == *sha256 {
@@ -413,7 +413,7 @@ fn revert_dir(root: &Path, dir: &Path) -> Result<Transaction> {
                 }
             }
             Entry::Remove { path, backup } => {
-                let (p, b) = (join(root, path), dir.join(backup));
+                let (p, b) = (join(root, path), join(dir, backup));
                 if b.exists() || fs::symlink_metadata(&b).is_ok() {
                     if fs::symlink_metadata(&p).is_ok() {
                         park(path, &p)?;

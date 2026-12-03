@@ -58,7 +58,7 @@ fn unity(root: &Path) -> Option<Unity> {
         let app = names.iter().find(|n| n.ends_with(".app") && root.join(n).join("Contents/Resources/Data/globalgamemanagers").is_file())?;
         return Some(Unity { platform: Platform::Mac, data: format!("{app}/Contents/Resources/Data"), exe: app.trim_end_matches(".app").into() });
     }
-    let mut stems: Vec<&str> = names.iter().filter_map(|n| n.strip_suffix("_Data")).filter(|s| root.join(format!("{s}_Data/globalgamemanagers")).is_file()).collect();
+    let mut stems: Vec<&str> = names.iter().filter_map(|n| n.strip_suffix("_Data")).filter(|s| join(root, &format!("{s}_Data/globalgamemanagers")).is_file()).collect();
     stems.sort();
     let found = |platform, s: &str, exe: String| Unity { platform, data: format!("{s}_Data"), exe };
     let linux = if cfg!(windows) {
@@ -231,7 +231,7 @@ impl GameModule for UnityGames {
     }
 
     fn open(&self, root: PathBuf) -> Result<GameInstall> {
-        let dir = root.canonicalize().ok();
+        let dir = fsx::canonicalize(&root).ok();
         let app = steam::apps().into_iter().find(|a| Some(&a.dir) == dir.as_ref());
         open_in(root, app)
     }
@@ -461,7 +461,7 @@ impl GameModule for UnityGames {
             bep_taken.push(folder.clone());
             folder
         };
-        let bep_plugins = r.join("BepInEx/plugins");
+        let bep_plugins = join(r, "BepInEx/plugins");
         let mut bep_loose: Vec<String> = Vec::new();
         for name in fs_names(&bep_plugins) {
             let p = bep_plugins.join(&name);
@@ -561,7 +561,7 @@ impl GameModule for UnityGames {
     }
 
     fn load_report(&self, g: &GameInstall) -> Option<LoadReport> {
-        parse_log(&std::fs::read_to_string(g.root.join("UnityModManager/Log.txt")).ok()?)
+        parse_log(&std::fs::read_to_string(join(&g.root, "UnityModManager/Log.txt")).ok()?)
     }
 
     fn launch(&self, g: &GameInstall, vanilla: bool) -> Result<()> {
