@@ -8,14 +8,24 @@ use std::fs;
 fn the_migration_explains_itself_in_korean() {
     let t = tempfile::tempdir().unwrap();
     let r = t.path();
-    for (rel, body) in [
+    #[cfg(target_os = "macos")]
+    let files = [
+        ("A Dance of Fire and Ice.app/Contents/Resources/Data/globalgamemanagers", "\0\x0b6000.3.25f1\0\x053.4.0\0"),
+        ("A Dance of Fire and Ice.app/Contents/Resources/Data/Managed/Assembly-CSharp.dll", "game"),
+        ("A Dance of Fire and Ice.app/Contents/Resources/Data/Managed/UnityModManager/UnityModManager.dll", "umm"),
+        ("winhttp.dll", "umm proxy"),
+        ("Mods/Beta.dll", "ml"),
+    ];
+    #[cfg(not(target_os = "macos"))]
+    let files = [
         ("A Dance of Fire and Ice.exe", "pe"),
         ("A Dance of Fire and Ice_Data/globalgamemanagers", "\0\x0b6000.3.25f1\0\x053.4.0\0"),
         ("A Dance of Fire and Ice_Data/Managed/Assembly-CSharp.dll", "game"),
         ("A Dance of Fire and Ice_Data/Managed/UnityModManager/UnityModManager.dll", "umm"),
         ("winhttp.dll", "umm proxy"),
         ("Mods/Beta.dll", "ml"),
-    ] {
+    ];
+    for (rel, body) in files {
         fs::create_dir_all(r.join(rel).parent().unwrap()).unwrap();
         fs::write(r.join(rel), body).unwrap();
     }

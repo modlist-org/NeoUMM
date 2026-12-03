@@ -120,7 +120,7 @@ pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extract
     let from_root = entries.iter().any(|(n, _)| first_dir(n).is_some_and(|f| f == "bepinex" || f == data || f.contains("__gamename__")));
     let structured = from_root || entries.iter().any(|(n, _)| first_dir(n).is_some_and(|f| ["mods", "plugins", "userlibs", "userdata"].contains(&f.as_str())));
     let mut files = Vec::new();
-    for (name, data) in entries {
+    for (name, bytes) in entries {
         let rel = if structured {
             let (first, rest) = name.split_once('/').unwrap_or(("", name.as_str()));
             let first = match first.to_ascii_lowercase().as_str() {
@@ -129,6 +129,7 @@ pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extract
                 "userlibs" => "UserLibs".to_string(),
                 "userdata" => "UserData".to_string(),
                 "bepinex" => "BepInEx".to_string(),
+                d if d == data => format!("{game_name}_Data"),
                 _ => replace_ascii_ci(first, "__gamename__", game_name),
             };
             match first.as_str() {
@@ -151,7 +152,7 @@ pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extract
         } else {
             format!("Mods/{name}")
         };
-        files.push((safe_rel(&rel)?, data));
+        files.push((safe_rel(&rel)?, bytes));
     }
     let bepinex = files.iter().any(|(n, _)| n.starts_with("BepInEx/plugins/"));
     Ok(Extracted { loader: if bepinex { "bepinex" } else { "melonloader" }.into(), files })
@@ -245,5 +246,14 @@ mod tests {
         assert_eq!(names(&e), ["BepInEx/config/MyMod.cfg", "BepInEx/plugins/MyMod.dll"]);
         bepinex_into_folder(&mut e.files, "MyMod", "G");
         assert_eq!(names(&e), ["BepInEx/config/MyMod.cfg", "Mods/MyMod/MyMod.dll"]);
+    }
+
+    #[test]
+    fn lowercase_game_data_dir_is_normalized_for_bepinex() {
+        let mut e = extract(&zip(&[("BepInEx/plugins/W.dll", ""), ("rhythm doctor_data/Plugins/w.so", "")]), "w.zip", "Rhythm Doctor").unwrap();
+        assert_eq!(e.loader, "bepinex");
+        assert_eq!(names(&e), ["BepInEx/plugins/W.dll", "Rhythm Doctor_Data/Plugins/w.so"]);
+        bepinex_into_folder(&mut e.files, "W", "Rhythm Doctor");
+        assert_eq!(names(&e), ["Mods/W/W.dll", "Rhythm Doctor_Data/Plugins/w.so"]);
     }
 }

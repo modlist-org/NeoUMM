@@ -454,14 +454,19 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 let queued = x.pending > 0 && !x.running;
                 // A NeoUMM older than this installer's, or the same version with different files (hash/config/runtime),
                 // is updated on its own; a newer or unknown one is left alone.
-                let outdated = (neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &x.boot, x.setup.neoumm_current) && !s.runtime_tried.contains(&x.game.root))
+                let outdated = (!foreign
+                    && s.wizard.is_none()
+                    && neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &x.boot, x.setup.neoumm_current)
+                    && !s.runtime_tried.contains(&x.game.root))
                     .then(|| (x.runtime.clone().unwrap_or_default(), x.boot.version.clone()));
-                // Which installed mods have branches to choose from (the providers' lists, cached).
-                if !x.st.mods.is_empty() {
-                    let (g, ps, gseq) = (x.game.clone(), s.providers(), s.game_seq);
-                    s.job(t!("job.checking_branches"), move || Msg::Branches(gseq, ops::branches(&g, &ps, &g.module).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
-                }
+                let has_mods = !x.st.mods.is_empty();
+                let game = x.game.clone();
                 s.scan = Some(*x);
+                // Which installed mods have branches to choose from (the providers' lists, cached).
+                if has_mods {
+                    let (ps, gseq) = (s.providers(), s.game_seq);
+                    s.job(t!("job.checking_branches"), move || Msg::Branches(gseq, ops::branches(&game, &ps, &game.module).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
+                }
                 // Changes queued while the game ran, and it isn't running now (it closed while the app was shut).
                 if queued && !s.running && !s.pending_tried {
                     s.pending_tried = true;
@@ -1460,6 +1465,9 @@ fn pick_game(s: &mut App, g: GameInstall) {
     (s.remote, s.updates, s.branches) = Default::default();
     s.save_settings();
     s.wizard = Some(Wizard::Preview);
+    s.scan = None;
+    s.pending_tried = false;
+    s.failed_dismissed.clear();
     (s.consent, s.migrated) = (false, None);
     s.rescan(g);
 }

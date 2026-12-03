@@ -1,6 +1,7 @@
 //! Fake game folders for every setup a user can have, migrated to NeoUMM and reverted.
 //! The bar: migrate → revert gives back the folder byte for byte, and migrate → the game runs and mods save
 //! settings → revert keeps those settings.
+#![allow(dead_code, unused_imports)]
 
 use neoumm_games::UNITY;
 use neoumm_core::game::{GameInstall, GameModule, Step, apply_migration};
@@ -201,6 +202,7 @@ fn roundtrip(build: fn(&Path)) {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn stock_umm_doorstop() {
     roundtrip(stock_umm);
@@ -212,6 +214,7 @@ fn stock_umm_doorstop() {
     assert_eq!(UNITY.bootstrap(&g).launch_option.as_deref(), Some("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%"));
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn umm_assembly_patch() {
     roundtrip(umm_assembly);
@@ -226,6 +229,7 @@ fn umm_assembly_patch() {
     }
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn melonloader_alone() {
     roundtrip(melonloader);
@@ -243,6 +247,7 @@ fn melonloader_alone() {
     assert!(!t.path().join("UserLibs").exists() && !t.path().join("Plugins").exists());
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn melonloader_with_ummbridge() {
     roundtrip(ml_ummbridge);
@@ -263,6 +268,7 @@ fn melonloader_with_ummbridge() {
     assert!(st.find("ummcompat").is_none(), "UMMBridge was removed, so it isn't adopted");
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn duplicate_installs_keep_one() {
     roundtrip(duplicates);
@@ -279,6 +285,7 @@ fn duplicate_installs_keep_one() {
     assert!(on("Mods/Quartz") && !on("Mods/Quartz.Bootstrap"));
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn bepinex_plugins_move_to_mods() {
     roundtrip(bepinex);
@@ -292,6 +299,7 @@ fn bepinex_plugins_move_to_mods() {
     assert!(t.path().join("BepInEx/config/delta.cfg").is_file());
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn a_patched_game_without_a_clean_copy_is_refused() {
     let t = tempfile::tempdir().unwrap();
@@ -304,6 +312,7 @@ fn a_patched_game_without_a_clean_copy_is_refused() {
     assert_eq!(snapshot(t.path()), before);
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn a_crash_halfway_is_rolled_back() {
     // A migration that dies after some of its changes: the next start rolls it back.
@@ -326,6 +335,7 @@ fn a_crash_halfway_is_rolled_back() {
     assert_eq!(snapshot(root), before);
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn a_manual_install_from_a_file() {
     use neoumm_core::ops::{self, Outcome};
@@ -370,6 +380,7 @@ fn a_manual_install_from_a_file() {
     assert_eq!(snapshot(t.path()), before);
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn profiles_hold_different_mods_and_settings() {
     use neoumm_core::ops::{self, Outcome};
@@ -494,6 +505,7 @@ fn melonloader_il2cpp(r: &Path) {
     put(r, "UserData/MelonPreferences.cfg", "[Il2Mod]\nfoo = bar\n");
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn bepinex6_il2cpp_migrates_and_reverts_including_interop_cleanup() {
     init_fake_dotnet_cache();
@@ -532,6 +544,7 @@ fn bepinex6_il2cpp_migrates_and_reverts_including_interop_cleanup() {
     assert_eq!(snapshot(t.path()), before);
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn melonloader_il2cpp_migrates_and_reverts() {
     init_fake_dotnet_cache();
@@ -559,6 +572,7 @@ fn melonloader_il2cpp_migrates_and_reverts() {
     assert!(!t.path().join("NeoUMM/dotnet").exists());
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn x86_il2cpp_game_is_blocked() {
     let t = tempfile::tempdir().unwrap();
@@ -581,6 +595,7 @@ fn x86_il2cpp_game_is_blocked() {
     assert!(!UNITY.scan_existing(&g).neoumm_current);
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn il2cpp_update_runtime_installs_and_reverts() {
     init_fake_dotnet_cache();

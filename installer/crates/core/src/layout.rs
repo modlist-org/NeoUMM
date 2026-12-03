@@ -210,7 +210,7 @@ pub fn is_enabled(root: &Path, key: &str) -> bool {
 
 /// Lowercase letters and digits only: how two installs of one mod are matched (`ADOFAI_yt_dlp` = `adofai-yt-dlp`).
 pub fn norm(name: &str) -> String {
-    let n: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase();
+    let n: String = name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
     // A loader-specific suffix doesn't make a different mod (`QuartzUmm`, `Quartz.Bootstrap`).
     for suffix in ["bootstrap", "umm", "ml", "melon"] {
         if let Some(s) = n.strip_suffix(suffix)
@@ -226,8 +226,9 @@ pub fn norm(name: &str) -> String {
 pub fn duplicates(mods: &[FoundMod]) -> Vec<Vec<String>> {
     let mut groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for m in mods.iter().filter(|m| m.kind != ModKind::Plugin) {
-        let names = [norm(&m.id), norm(&m.name)];
-        let k = names.iter().find(|n| groups.contains_key(*n)).cloned().unwrap_or_else(|| names[0].clone());
+        let names: Vec<String> = [norm(&m.id), norm(&m.name)].into_iter().filter(|n| !n.is_empty()).collect();
+        let Some(first) = names.first() else { continue };
+        let k = names.iter().find(|n| groups.contains_key(*n)).cloned().unwrap_or_else(|| first.clone());
         groups.entry(k).or_default().push(m.key.clone());
     }
     groups.into_values().filter(|g| g.len() > 1).collect()
@@ -312,5 +313,18 @@ mod tests {
         assert_eq!(melon_main(&d).as_deref(), Some("Foo.DLL"));
         let mods = scan(t.path());
         assert_eq!(mods[0].id, "Foo");
+    }
+
+    #[test]
+    fn non_ascii_mods_are_not_grouped_as_duplicates() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        fs::create_dir_all(r.join("Mods")).unwrap();
+        fs::write(r.join("Mods/한글패치.dll"), "x").unwrap();
+        fs::write(r.join("Mods/폰트모드.dll"), "x").unwrap();
+        fs::write(r.join("Mods/---.dll"), "x").unwrap();
+        fs::write(r.join("Mods/....dll"), "x").unwrap();
+        let mods = scan(r);
+        assert!(duplicates(&mods).is_empty(), "{:?}", duplicates(&mods));
     }
 }

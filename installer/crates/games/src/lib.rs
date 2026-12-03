@@ -793,15 +793,18 @@ mod tests {
         assert_eq!(at("Hollow Knight"), ("hollowknight".into(), "Hollow Knight".into(), false));
         assert!(UNITY.open(tempfile::tempdir().unwrap().path().to_path_buf()).is_err());
 
-        // Linux .x86_64 Unity build is detected with clean module/name and .x86_64 process name.
-        let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(t.path().join("Celeste3D_Data/Managed")).unwrap();
-        std::fs::write(t.path().join("Celeste3D_Data/globalgamemanagers"), b"").unwrap();
-        std::fs::write(t.path().join("Celeste3D_Data/Managed/Assembly-CSharp.dll"), b"").unwrap();
-        std::fs::write(t.path().join("Celeste3D.x86_64"), b"").unwrap();
-        let g = UNITY.open(t.path().to_path_buf()).unwrap();
-        assert_eq!((g.module.as_str(), g.name.as_str(), g.platform), ("celeste3d", "Celeste3D", Platform::Linux));
-        assert_eq!(g.processes, vec!["Celeste3D.x86_64"]);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            // Linux .x86_64 Unity build is detected with clean module/name and .x86_64 process name.
+            let t = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(t.path().join("Celeste3D_Data/Managed")).unwrap();
+            std::fs::write(t.path().join("Celeste3D_Data/globalgamemanagers"), b"").unwrap();
+            std::fs::write(t.path().join("Celeste3D_Data/Managed/Assembly-CSharp.dll"), b"").unwrap();
+            std::fs::write(t.path().join("Celeste3D.x86_64"), b"").unwrap();
+            let g = UNITY.open(t.path().to_path_buf()).unwrap();
+            assert_eq!((g.module.as_str(), g.name.as_str(), g.platform), ("celeste3d", "Celeste3D", Platform::Linux));
+            assert_eq!(g.processes, vec!["Celeste3D.x86_64"]);
+        }
     }
 
     #[test]

@@ -747,10 +747,22 @@ mod tests {
     #[test]
     fn pick_and_game_use_explicit_non_adofai_folder() {
         let t = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(t.path().join("Rhythm Doctor_Data/Managed")).unwrap();
-        std::fs::write(t.path().join("Rhythm Doctor_Data/globalgamemanagers"), b"").unwrap();
-        std::fs::write(t.path().join("Rhythm Doctor_Data/Managed/Assembly-CSharp.dll"), b"").unwrap();
-        std::fs::write(t.path().join("Rhythm Doctor.x86_64"), b"").unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            std::fs::create_dir_all(t.path().join("Rhythm Doctor.app/Contents/Resources/Data/Managed")).unwrap();
+            std::fs::write(t.path().join("Rhythm Doctor.app/Contents/Resources/Data/globalgamemanagers"), b"").unwrap();
+            std::fs::write(t.path().join("Rhythm Doctor.app/Contents/Resources/Data/Managed/Assembly-CSharp.dll"), b"").unwrap();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            std::fs::create_dir_all(t.path().join("Rhythm Doctor_Data/Managed")).unwrap();
+            std::fs::write(t.path().join("Rhythm Doctor_Data/globalgamemanagers"), b"").unwrap();
+            std::fs::write(t.path().join("Rhythm Doctor_Data/Managed/Assembly-CSharp.dll"), b"").unwrap();
+            #[cfg(windows)]
+            std::fs::write(t.path().join("Rhythm Doctor.exe"), b"").unwrap();
+            #[cfg(not(windows))]
+            std::fs::write(t.path().join("Rhythm Doctor.x86_64"), b"").unwrap();
+        }
         let cli = Cli { game: Some(t.path().to_path_buf()), json: false, cli: false, cmd: Cmd::Detect };
         let s: settings::Settings = serde_json::from_str(r#"{"schema":1}"#).unwrap();
         assert_eq!(pick(&cli, &s), "rhythm-doctor");
