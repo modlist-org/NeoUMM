@@ -82,7 +82,7 @@
   </ItemGroup>
 
   <!-- Release layout: extract dist/ into the game folder. -->
-  <Target Name="Dist" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' And '$(TargetFramework)' == 'net35'">
+  <Target Name="Dist" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' And '$(TargetFramework)' == 'net35' And ('$(SolutionPath)' == '' Or '$(SolutionPath)' == '*Undefined*')">
     <PropertyGroup>
       <DistDir>$(MSBuildProjectDirectory)/../dist/</DistDir>
       <LibDir>$(MSBuildProjectDirectory)/../lib/</LibDir>
@@ -101,7 +101,7 @@
 
   <!-- Release layout for IL2CPP (net6.0): emitted into dist/UnityModManager/il2cpp/, strictly excluding compile-time stubs.
        Skipped during solution builds (SolutionPath set) to avoid nested-MSBuild races with sibling projects; standalone `dotnet build UnityModManager -c Release` populates dist/. -->
-  <Target Name="DistIl2Cpp" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' And '$(TargetFramework)' == 'net6.0' And '$(BuildDist)' != 'false' And ('$(SolutionPath)' == '' Or '$(SolutionPath)' == '*Undefined*')">
+  <Target Name="DistIl2Cpp" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' And '$(TargetFramework)' == 'net6.0' And ('$(SolutionPath)' == '' Or '$(SolutionPath)' == '*Undefined*')">
     <PropertyGroup>
       <DistDir>$(MSBuildProjectDirectory)/../dist/</DistDir>
       <Il2CppDistDir>$(DistDir)UnityModManager/il2cpp/</Il2CppDistDir>
