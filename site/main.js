@@ -478,7 +478,6 @@
     }, { passive: true });
 
     window.addEventListener('pointermove', updatePointer, { passive: true });
-    window.addEventListener('mousemove', updatePointer, { passive: true });
     document.addEventListener('pointerleave', clearPointer, { passive: true });
     window.addEventListener('blur', clearPointer);
     window.addEventListener('scroll', () => {

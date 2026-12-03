@@ -2,8 +2,6 @@
  * hero: Banner · nav: masthead · footer: mast · imagery: product screenshots 6 (neoumm-installer --snap, neoumm_promo) · signature: promo-matched 2.3 s vs 7.4 s benchmark race bars over full-width neoumm-installer Mods screen · console: graphite (NeoUMM palette preserved)
  * axes: dark/grotesk-sans/chromatic-green · posture: restrained · contrast: pass · fold: pass · hero-review: fix · 4 findings · 4 resolved · finish-review: subagent · 8 findings · 8 resolved · gap: single mint accent kept per NeoUMM app-tone lock · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: R, cut the separate bordered hero card, duplicate platform grid, and decorative dot backdrop so the real neoumm-installer capture and promo benchmark bars carry the fold alone */
-@import url("./tokens.css");
-@import url("./base.css");
 
 @property --fade-start {
   syntax: "<length>";
