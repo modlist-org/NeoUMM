@@ -211,7 +211,7 @@ fn stock_umm_doorstop() {
     let (g, _) = migrate(t.path());
     assert!(t.path().join("winhttp.dll").is_file() && t.path().join("doorstop_config.ini").is_file());
     assert!(!t.path().join("A Dance of Fire and Ice_Data/Managed/UnityModManager").exists());
-    assert_eq!(UNITY.bootstrap(&g).launch_option.as_deref(), Some("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%"));
+    assert_eq!(UNITY.bootstrap(&g).launch_option.as_deref(), if cfg!(windows) { None } else { Some("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%") });
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

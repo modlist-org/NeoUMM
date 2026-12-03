@@ -130,7 +130,10 @@ pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extract
                 "userdata" => "UserData".to_string(),
                 "bepinex" => "BepInEx".to_string(),
                 d if d == data => format!("{game_name}_Data"),
-                _ => replace_ascii_ci(first, "__gamename__", game_name),
+                _ => {
+                    let replaced = replace_ascii_ci(first, "__gamename__", game_name);
+                    if replaced.eq_ignore_ascii_case(&data) { format!("{game_name}_Data") } else { replaced }
+                }
             };
             match first.as_str() {
                 "" if from_root => rest.to_string(),
@@ -251,6 +254,15 @@ mod tests {
     #[test]
     fn lowercase_game_data_dir_is_normalized_for_bepinex() {
         let mut e = extract(&zip(&[("BepInEx/plugins/W.dll", ""), ("rhythm doctor_data/Plugins/w.so", "")]), "w.zip", "Rhythm Doctor").unwrap();
+        assert_eq!(e.loader, "bepinex");
+        assert_eq!(names(&e), ["BepInEx/plugins/W.dll", "Rhythm Doctor_Data/Plugins/w.so"]);
+        bepinex_into_folder(&mut e.files, "W", "Rhythm Doctor");
+        assert_eq!(names(&e), ["Mods/W/W.dll", "Rhythm Doctor_Data/Plugins/w.so"]);
+    }
+
+    #[test]
+    fn lowercase_gamename_placeholder_data_dir_is_normalized_for_bepinex() {
+        let mut e = extract(&zip(&[("BepInEx/plugins/W.dll", ""), ("__gamename___data/Plugins/w.so", "")]), "w.zip", "Rhythm Doctor").unwrap();
         assert_eq!(e.loader, "bepinex");
         assert_eq!(names(&e), ["BepInEx/plugins/W.dll", "Rhythm Doctor_Data/Plugins/w.so"]);
         bepinex_into_folder(&mut e.files, "W", "Rhythm Doctor");

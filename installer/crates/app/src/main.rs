@@ -57,7 +57,7 @@ enum Msg {
     /// The game's queue changed outside the app (the in-game Explore, or the game applying it as it starts).
     Queue,
     Done(Result<String, String>),
-    Migrated(Result<String, String>),
+    Migrated(u64, Result<String, String>),
     /// The release check at the start: the version this installer was replaced with, if any.
     SelfUpdated(Result<Option<String>, String>),
 }
@@ -524,7 +524,10 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.rescan(g);
                 }
             }
-            Msg::Migrated(r) => {
+            Msg::Migrated(seq, r) => {
+                if seq != s.game_seq {
+                    continue;
+                }
                 match r {
                     Ok(id) => {
                         s.migrated = Some(id);
@@ -1512,10 +1515,10 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
         row()
             .gap(8.0)
             .child(Button::new(t!("back")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k))
-            .child(Button::new(t!("wizard.migrate")).variant(ButtonVariant::Contrast).disabled(!s.consent || p.blocked.is_some() || s.running).on_press(|s: &mut App| {
+            .child(Button::new(t!("wizard.migrate")).variant(ButtonVariant::Contrast).disabled(!s.consent || p.blocked.is_some() || s.running || !s.busy.is_empty()).on_press(|s: &mut App| {
                 let Some(x) = &s.scan else { return };
-                let (g, plan) = (x.game.clone(), x.plan.clone());
-                s.job(t!("job.migrating"), move || Msg::Migrated(neoumm_core::game::apply_migration(&g, &plan, &module_of(&g).bootstrap(&g)).map(|t| t.id).map_err(|e| format!("{e:#}"))));
+                let (seq, g, plan) = (s.game_seq, x.game.clone(), x.plan.clone());
+                s.job(t!("job.migrating"), move || Msg::Migrated(seq, neoumm_core::game::apply_migration(&g, &plan, &module_of(&g).bootstrap(&g)).map(|t| t.id).map_err(|e| format!("{e:#}"))));
             }).build(k))
             .child(if s.running { muted(k, t!("wizard.close_game")) } else { el() }),
     )

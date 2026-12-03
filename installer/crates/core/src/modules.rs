@@ -178,7 +178,7 @@ pub fn wanted(index: &Index, games: &[String]) -> Vec<IndexEntry> {
 
 /// Downloads a module, checks its hash against the index, and installs it.
 pub fn install(index_url: &str, e: &IndexEntry) -> Result<Module> {
-    let url = if e.url.contains("://") { e.url.clone() } else { format!("{}/{}", index_url.rsplit_once('/').map(|(b, _)| b).unwrap_or(""), e.url) };
+    let url = if e.url.contains("://") { e.url.clone() } else { format!("{}/{}", index_url.rsplit_once(['/', '\\']).map(|(b, _)| b).unwrap_or(""), e.url) };
     let bytes = get(&url)?;
     let sha = crate::hash::sha256_bytes(&bytes);
     if !sha.eq_ignore_ascii_case(&e.sha256) {
@@ -296,5 +296,12 @@ mod tests {
         assert!(load(f.to_str().unwrap()).is_err());
         remove("hk").unwrap();
         assert!(ids("hollowknight").is_empty());
+    }
+
+    #[test]
+    fn install_resolves_relative_url_from_backslash_index() {
+        let e = IndexEntry { id: "tuf".into(), name: "TUF".into(), description: String::new(), version: "1.0.0".into(), games: vec![], url: "tuf.json".into(), sha256: "00".into() };
+        let err = install("file://C:\\dir\\modules\\index.json", &e).unwrap_err().to_string();
+        assert!(err.contains("C:\\dir\\modules/tuf.json"), "unexpected resolved path in error: {err}");
     }
 }
