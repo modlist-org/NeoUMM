@@ -25,14 +25,10 @@
     <!-- Built separately so MonoMod.Core 1.4.0-prerelease.3 (MonoMod.Utils 25.x) stays isolated from HarmonyX 2.10.2 (MonoMod.Utils 22.7.31.1). -->
     <ProjectReference Include="NativeDetour\NeoUMM.Il2Cpp.NativeDetour.csproj"
                       ReferenceOutputAssembly="false"
-                      Private="false"
-                      SetTargetFramework="TargetFramework=net6.0" />
+                      Private="false" />
   </ItemGroup>
 
-  <Target Name="EmbedNativeDetourRuntime" BeforeTargets="AssignTargetPaths">
-    <MSBuild Projects="NativeDetour\NeoUMM.Il2Cpp.NativeDetour.csproj"
-             Targets="Build"
-             Properties="Configuration=$(Configuration);TargetFramework=net6.0" />
+  <Target Name="EmbedNativeDetourRuntime" AfterTargets="ResolveProjectReferences" BeforeTargets="PrepareResources">
     <PropertyGroup>
       <_NativeDetourOutDir>$(MSBuildProjectDirectory)\NativeDetour\bin\$(Configuration)\net6.0\</_NativeDetourOutDir>
     </PropertyGroup>
