@@ -318,6 +318,8 @@ namespace HarmonyLib
 					};
 					var start = handler.HandlerType == ExceptionHandlerType.Filter ? handler.FilterStart : handler.HandlerStart;
 					codeOf[start].blocks.Add(new ExceptionBlock(type, type == ExceptionBlockType.BeginCatchBlock ? (Type)Reflect(handler.CatchType) : null));
+					if (handler.HandlerType == ExceptionHandlerType.Filter && handler.HandlerStart != null)
+						codeOf[handler.HandlerStart].blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginCatchBlock, null));
 				}
 			}
 			return result;

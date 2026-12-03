@@ -17,7 +17,7 @@ namespace MelonLoader
         bool error;
         List<Toml.Table> tables = new List<Toml.Table>();
 
-        internal PrefFile(string path) => FilePath = path;
+        internal PrefFile(string path) => FilePath = Path.GetFullPath(path);
 
         internal void Load()
         {
@@ -41,7 +41,9 @@ namespace MelonLoader
         {
             if (error)
                 return;
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+            var dir = Path.GetDirectoryName(FilePath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
             // Temp file then a replace, so a failed write keeps the old file. File.Replace is missing on some old Mono
             // builds: then delete-and-move.
             var tmp = FilePath + ".tmp";
@@ -282,7 +284,7 @@ namespace MelonLoader
             if (type == typeof(char))
                 return value is string cs && cs.Length == 1 ? cs[0] : throw Mismatch(value, type);
             if (type.IsPrimitive || type == typeof(decimal))
-                return value is long || value is double ? Convert.ChangeType(value, type, Inv) : throw Mismatch(value, type);
+                return value is long || value is ulong || value is double ? Convert.ChangeType(value, type, Inv) : throw Mismatch(value, type);
 
             if (type == typeof(Color))
             {
@@ -617,6 +619,8 @@ namespace MelonLoader
                     return Convert.ToInt64(t.Substring(2), t[1] == 'x' ? 16 : t[1] == 'o' ? 8 : 2);
                 if (long.TryParse(t, NumberStyles.AllowLeadingSign, Inv, out var l))
                     return l;
+                if (ulong.TryParse(t, NumberStyles.None, Inv, out var u))
+                    return u;
                 if (t.IndexOfAny(new[] { '.', 'e', 'E' }) >= 0 && double.TryParse(t, NumberStyles.Float, Inv, out var d))
                     return d;
                 // Dates and times stay text.

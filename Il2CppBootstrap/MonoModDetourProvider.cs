@@ -41,15 +41,6 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             return detour;
         }
 
-        internal static int LiveDetourCount
-        {
-            get
-            {
-                lock (LiveDetours)
-                    return LiveDetours.Count;
-            }
-        }
-
         private static CreateDetourFn LoadBridge()
         {
             var alc = new MonoModCoreLoadContext();

@@ -102,7 +102,7 @@ namespace MelonLoader
                 try { location = assembly.Location; } catch (Exception) { return null; }
                 if (string.IsNullOrEmpty(location))
                     return null;
-                var mods = Path.GetFullPath(MelonEnvironment.ModsDirectory) + Path.DirectorySeparatorChar;
+                var mods = Path.GetFullPath(MelonEnvironment.ModsDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 var full = Path.GetFullPath(location);
                 if (!full.StartsWith(mods, StringComparison.OrdinalIgnoreCase))
                     return null;

@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MelonLoader\MelonLoader.csproj" SetTargetFramework="TargetFramework=net6.0" />
+    <ProjectReference Include="..\Harmony\ILManipulators\ILManipulators.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\UnityModManager\UnityModManager.csproj" SetTargetFramework="TargetFramework=net6.0" AdditionalProperties="BuildDist=false" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Il2CppStubs\UnityEngine.IMGUIModule\UnityEngine.IMGUIModule.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Il2CppStubs\UnityEngine.TextRenderingModule\UnityEngine.TextRenderingModule.csproj" ReferenceOutputAssembly="false" />
@@ -31,6 +32,8 @@
     <AssemblyMetadata Include="ImGuiStubPath" Value="$(MSBuildProjectDirectory)/../Il2CppStubs/UnityEngine.IMGUIModule/bin/$(Configuration)/net6.0/UnityEngine.IMGUIModule.dll" />
     <AssemblyMetadata Include="TextRenderingStubPath" Value="$(MSBuildProjectDirectory)/../Il2CppStubs/UnityEngine.TextRenderingModule/bin/$(Configuration)/net6.0/UnityEngine.TextRenderingModule.dll" />
     <AssemblyMetadata Include="RefLibsDir" Value="$(PkgIl2CppInterop_ReferenceLibs)/lib/net6.0" />
+    <AssemblyMetadata Include="IlManipulatorsDir" Value="$(MSBuildProjectDirectory)/../Harmony/ILManipulators/bin/$(Configuration)/net35" />
+    <AssemblyMetadata Include="HarmonyFatDir" Value="$(MSBuildProjectDirectory)/../Harmony/Harmony/bin/$(Configuration)Fat/net35" />
   </ItemGroup>
 
 </Project>

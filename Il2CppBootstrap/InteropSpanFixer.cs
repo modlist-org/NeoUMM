@@ -177,9 +177,13 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                 box.OpCode = OpCodes.Call;
                 box.Operand = refs.Helper(nameof(InteropSpans.BoxToIl2Cpp), (TypeReference)box.Operand, module.ImportReference(slot));
             }
-            var il = method.Body.GetILProcessor();
-            foreach (var (producer, slot) in strings)
-                il.InsertAfter(producer, Instruction.Create(OpCodes.Call, refs.Helper(nameof(InteropSpans.StringToIl2Cpp), module.ImportReference(slot))));
+            if (strings.Count > 0)
+            {
+                var il = method.Body.GetILProcessor();
+                foreach (var (producer, slot) in strings)
+                    il.InsertAfter(producer, Instruction.Create(OpCodes.Call, refs.Helper(nameof(InteropSpans.StringToIl2Cpp), module.ImportReference(slot))));
+                WidenShortBranches(method.Body);
+            }
             return true;
         }
 
@@ -216,7 +220,35 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                 ins.Operand = convert;
                 il.InsertAfter(ins, Instruction.Create(OpCodes.Throw));
             }
+            WidenShortBranches(method.Body);
             return true;
+        }
+
+        private static void WidenShortBranches(MethodBody body)
+        {
+            foreach (var ins in body.Instructions)
+            {
+                if (ins.OpCode.OperandType != OperandType.ShortInlineBrTarget)
+                    continue;
+                ins.OpCode = ins.OpCode.Code switch
+                {
+                    Code.Br_S => OpCodes.Br,
+                    Code.Brfalse_S => OpCodes.Brfalse,
+                    Code.Brtrue_S => OpCodes.Brtrue,
+                    Code.Beq_S => OpCodes.Beq,
+                    Code.Bge_S => OpCodes.Bge,
+                    Code.Bgt_S => OpCodes.Bgt,
+                    Code.Ble_S => OpCodes.Ble,
+                    Code.Blt_S => OpCodes.Blt,
+                    Code.Bne_Un_S => OpCodes.Bne_Un,
+                    Code.Bge_Un_S => OpCodes.Bge_Un,
+                    Code.Bgt_Un_S => OpCodes.Bgt_Un,
+                    Code.Ble_Un_S => OpCodes.Ble_Un,
+                    Code.Blt_Un_S => OpCodes.Blt_Un,
+                    Code.Leave_S => OpCodes.Leave,
+                    _ => ins.OpCode,
+                };
+            }
         }
 
         private static bool IsPlainValueType(TypeReference type)
@@ -607,7 +639,10 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                 }
                 if (IsAsSpanOfIl2CppArray(m))
                 {
-                    replacements.Add((ins, OpCodes.Call, refs.Helper(nameof(InteropSpans.NewSpan), ((GenericInstanceMethod)m).GenericArguments[0])));
+                    var elem = ((GenericInstanceMethod)m).GenericArguments[0];
+                    if (elem.IsGenericParameter || !IsPlainValueType(elem))
+                        return false;
+                    replacements.Add((ins, OpCodes.Call, refs.Helper(nameof(InteropSpans.NewSpan), elem)));
                     continue;
                 }
                 if (twins != null && m is not GenericInstanceMethod && m.DeclaringType is not GenericInstanceType && m.Parameters.Any(p => IsSpan(p.ParameterType, out _)))
@@ -641,6 +676,8 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                         replacements.Add((ins, OpCodes.Call, refs.Helper(nameof(InteropSpans.AsReadOnlySpan), element)));
                         break;
                     case ".ctor" when m.Parameters.Count == 1 && IsIl2CppArray(m.Parameters[0].ParameterType):
+                        if (element.IsGenericParameter || !IsPlainValueType(element))
+                            return false;
                         // `call .ctor` initialises a local through its address; `newobj` leaves a new span on the stack.
                         if (ins.OpCode == OpCodes.Call)
                             replacements.Add((ins, OpCodes.Call, refs.Helper(readOnly ? nameof(InteropSpans.InitReadOnlySpan) : nameof(InteropSpans.InitSpan), element)));
@@ -819,12 +856,23 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                     array = Copy<T>(w.Data, w.Size);
                     break;
                 case 3: // DataIsNativeOwnedMemory: data points at { void* data }, freed by the engine allocator.
-                    array = Copy<T>(*(void**)w.Data, w.Size);
-                    if (_freeNativeOwnedMemory == IntPtr.Zero)
-                        _freeNativeOwnedMemory = IL2CPP.il2cpp_resolve_icall("UnityEngine.Bindings.BindingsAllocator::FreeNativeOwnedMemory");
-                    // shortcut: leaks the buffer if the engine doesn't expose the icall, rather than risk a wrong free.
-                    if (_freeNativeOwnedMemory != IntPtr.Zero)
-                        ((delegate* unmanaged<void*, void>)_freeNativeOwnedMemory)(w.Data);
+                    if (w.Data == null)
+                    {
+                        array = null;
+                        break;
+                    }
+                    try
+                    {
+                        array = Copy<T>(*(void**)w.Data, w.Size);
+                    }
+                    finally
+                    {
+                        if (_freeNativeOwnedMemory == IntPtr.Zero)
+                            _freeNativeOwnedMemory = IL2CPP.il2cpp_resolve_icall("UnityEngine.Bindings.BindingsAllocator::FreeNativeOwnedMemory");
+                        // shortcut: leaks the buffer if the engine doesn't expose the icall, rather than risk a wrong free.
+                        if (_freeNativeOwnedMemory != IntPtr.Zero)
+                            ((delegate* unmanaged<void*, void>)_freeNativeOwnedMemory)(w.Data);
+                    }
                     break;
                 case 4: // DataIsEmpty
                     array = new Il2CppStructArray<T>(0);

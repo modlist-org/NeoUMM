@@ -122,7 +122,7 @@ namespace BepInEx
             if (string.IsNullOrEmpty(range))
                 return new Version(0, 0);
             var s = range.Trim();
-            if (s.Length == 0)
+            if (s.Length == 0 || s.StartsWith("<"))
                 return new Version(0, 0);
             // Strip common semver range prefixes (>=, ~, ^, =) used by BepInEx 6 plugins.
             var start = 0;
@@ -616,12 +616,16 @@ namespace BepInEx
             }
 
             var emptyDependencies = new string[0];
-            var sorted = Utility.TopologicalSort(dependencyDict.Keys, x => dependencyDict.TryGetValue(x, out var deps) ? deps : emptyDependencies).ToList();
+            var sorted = Utility.TopologicalSort(
+                dependencyDict.Keys,
+                x => dependencyDict.TryGetValue(x, out var deps)
+                    ? deps.Select(d => pluginsByGUID.TryGetValue(d, out var p) ? p.Metadata.GUID : d)
+                    : emptyDependencies).ToList();
             var invalidPlugins = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
             var processedPlugins = new Dictionary<string, Version>(StringComparer.InvariantCultureIgnoreCase);
             foreach (var guid in sorted)
             {
-                if (!pluginsByGUID.TryGetValue(guid, out var info))
+                if (processedPlugins.ContainsKey(guid) || !pluginsByGUID.TryGetValue(guid, out var info))
                     continue;
                 var dependsOnInvalidPlugin = false;
                 var missing = new List<BepInDependency>();

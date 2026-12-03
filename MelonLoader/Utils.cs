@@ -77,7 +77,10 @@ namespace MelonLoader
             {
                 for (var i = pending.Count - 1; i >= 0; i--)
                     if (ReferenceEquals(pending[i], coroutineToken) || ReferenceEquals(pending[i].Root, coroutineToken))
+                    {
+                        pending[i].Stopped = true;
                         pending.RemoveAt(i);
+                    }
                 for (var i = 0; i < active.Count; i++)
                     if (ReferenceEquals(active[i], coroutineToken) || ReferenceEquals(active[i].Root, coroutineToken))
                         active[i].Stopped = true;

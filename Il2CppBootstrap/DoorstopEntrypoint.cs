@@ -194,6 +194,8 @@ namespace Doorstop
                     return;
                 }
 
+                // Parameterless WaitForExit drains async ErrorDataReceived callbacks after the timed wait succeeds.
+                proc.WaitForExit();
                 readThread.Join(2000);
                 string errText;
                 lock (err) errText = err.ToString().Trim();

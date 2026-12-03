@@ -114,28 +114,46 @@ namespace BepInEx.Configuration
         {
             lock (_ioLock)
             {
-                OrphanedEntries.Clear();
-                var section = string.Empty;
-                foreach (var rawLine in File.ReadAllLines(ConfigFilePath))
+                var prevSaveOnConfigSet = SaveOnConfigSet;
+                SaveOnConfigSet = false;
+                try
                 {
-                    var line = rawLine.Trim();
-                    if (line.StartsWith("#"))
-                        continue;
-                    if (line.StartsWith("[") && line.EndsWith("]"))
+                    OrphanedEntries.Clear();
+                    var section = string.Empty;
+                    foreach (var rawLine in File.ReadAllLines(ConfigFilePath))
                     {
-                        section = line.Substring(1, line.Length - 2);
-                        continue;
+                        var line = rawLine.Trim();
+                        if (line.StartsWith("#"))
+                            continue;
+                        if (line.StartsWith("[") && line.EndsWith("]"))
+                        {
+                            section = line.Substring(1, line.Length - 2).Trim();
+                            continue;
+                        }
+                        var parts = line.Split(new[] { '=' }, 2);
+                        if (parts.Length != 2)
+                            continue;
+                        ConfigDefinition definition;
+                        try
+                        {
+                            definition = new ConfigDefinition(section, parts[0].Trim());
+                        }
+                        catch (ArgumentException ex)
+                        {
+                            Logging.Logger.LogWarning($"Skipping invalid config line in {ConfigFilePath}: {ex.Message}");
+                            continue;
+                        }
+                        var value = parts[1].Trim();
+                        Entries.TryGetValue(definition, out var entry);
+                        if (entry != null)
+                            entry.SetSerializedValue(value);
+                        else
+                            OrphanedEntries[definition] = value;
                     }
-                    var parts = line.Split(new[] { '=' }, 2);
-                    if (parts.Length != 2)
-                        continue;
-                    var definition = new ConfigDefinition(section, parts[0].Trim());
-                    var value = parts[1].Trim();
-                    Entries.TryGetValue(definition, out var entry);
-                    if (entry != null)
-                        entry.SetSerializedValue(value);
-                    else
-                        OrphanedEntries[definition] = value;
+                }
+                finally
+                {
+                    SaveOnConfigSet = prevSaveOnConfigSet;
                 }
             }
             Raise(ConfigReloaded, h => h(this, EventArgs.Empty));
@@ -585,7 +603,7 @@ namespace BepInEx.Configuration
         static bool unityConvertersAdded;
 #endif
 
-        static TypeConverter Simple(Func<string, object> parse) => new TypeConverter { ConvertToString = (obj, type) => obj.ToString(), ConvertToObject = (str, type) => parse(str) };
+        static TypeConverter Simple(Func<string, object> parse) => new TypeConverter { ConvertToString = (obj, type) => ((IFormattable)obj).ToString(null, CultureInfo.InvariantCulture), ConvertToObject = (str, type) => parse(str) };
 
         static readonly Dictionary<Type, TypeConverter> TypeConverters = new Dictionary<Type, TypeConverter>
         {

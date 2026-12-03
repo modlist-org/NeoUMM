@@ -22,6 +22,7 @@ namespace BepInEx.Unity.IL2CPP.Utils.Collections
     /// <summary>Wraps a managed IEnumerator so IL2CPP Unity StartCoroutine can drive it.</summary>
     public class ManagedEnumerator : Il2CppSystem.Object
     {
+        static readonly object registerLock = new object();
         static bool registered;
         readonly IEnumerator enumerator;
 
@@ -38,13 +39,18 @@ namespace BepInEx.Unity.IL2CPP.Utils.Collections
         {
             if (registered)
                 return;
-            registered = true;
-            if (!ClassInjector.IsTypeRegisteredInIl2Cpp<ManagedEnumerator>())
+            lock (registerLock)
             {
-                ClassInjector.RegisterTypeInIl2Cpp<ManagedEnumerator>(new RegisterTypeOptions
+                if (registered)
+                    return;
+                if (!ClassInjector.IsTypeRegisteredInIl2Cpp<ManagedEnumerator>())
                 {
-                    Interfaces = new[] { typeof(Il2CppSystem.Collections.IEnumerator) }
-                });
+                    ClassInjector.RegisterTypeInIl2Cpp<ManagedEnumerator>(new RegisterTypeOptions
+                    {
+                        Interfaces = new[] { typeof(Il2CppSystem.Collections.IEnumerator) }
+                    });
+                }
+                registered = true;
             }
         }
 
@@ -58,7 +64,7 @@ namespace BepInEx.Unity.IL2CPP.Utils.Collections
                     null => null,
                     Il2CppObjectBase il2cppObj => il2cppObj.Cast<Il2CppSystem.Object>(),
                     IEnumerator nested => nested.WrapToIl2Cpp().Cast<Il2CppSystem.Object>(),
-                    _ => throw new NotSupportedException($"Unsupported coroutine yield type: {current.GetType().FullName}"),
+                    _ => null,
                 };
             }
         }

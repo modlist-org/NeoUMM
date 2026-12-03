@@ -38,6 +38,7 @@ namespace MelonLoader
 
         // Assemblies resolve on any thread; one at a time keeps the cache files and these fields consistent.
         static readonly object gate = new object();
+        static readonly Dictionary<string, string> preparedCache = new Dictionary<string, string>(StringComparer.Ordinal);
         static string interopNamesDir;
         static HashSet<string> interopNames;
         static string interopStamp;
@@ -67,12 +68,15 @@ namespace MelonLoader
                 }
                 var info = new FileInfo(path);
                 var key = $"{info.LastWriteTimeUtc.Ticks}|{info.Length}|{typeof(InteropNames).Assembly.ManifestModule.ModuleVersionId}|{interopStamp}";
+                var memKey = path + "\0" + key;
+                if (preparedCache.TryGetValue(memKey, out var cachedPath) && (cachedPath == path || File.Exists(cachedPath)))
+                    return cachedPath;
                 string hash;
                 using (var md5 = MD5.Create())
                     hash = BitConverter.ToString(md5.ComputeHash(Encoding.UTF8.GetBytes(key)), 0, 4).Replace("-", "").ToLowerInvariant();
                 var cache = path + "." + hash + ".cache";
                 if (File.Exists(cache))
-                    return cache;
+                    return preparedCache[memKey] = cache;
                 foreach (var old in Directory.GetFiles(Path.GetDirectoryName(path), Path.GetFileName(path) + ".*.cache"))
                     try { File.Delete(old); } catch (Exception) { }
 
@@ -83,7 +87,7 @@ namespace MelonLoader
                 using var module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(path)), new ReaderParameters { AssemblyResolver = resolver, MetadataResolver = new MelonNamesResolver(resolver) });
                 var renamed = Rename(module, interopNames);
                 if (renamed == 0)
-                    return path;
+                    return preparedCache[memKey] = path;
                 var tmp = cache + ".tmp." + Environment.ProcessId;
                 try
                 {
@@ -96,7 +100,7 @@ namespace MelonLoader
                     throw;
                 }
                 MelonLogger.Msg($"{Path.GetFileName(path)}: renamed {renamed} name(s) for NeoUMM's interop (MelonLoader's Il2CppTMPro → TMPro; a library named like an interop assembly → {ManagedPrefix}<name>).");
-                return cache;
+                return preparedCache[memKey] = cache;
             }
             catch (Exception ex)
             {

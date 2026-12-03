@@ -125,7 +125,14 @@ namespace MelonLoader
             return file;
         }
 
-        static bool SamePath(string a, string b) => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.Ordinal);
+        static readonly StringComparison PathComparison =
+#if NET6_0_OR_GREATER
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+#else
+            Path.DirectorySeparatorChar == '\\' || Environment.OSVersion.Platform == PlatformID.MacOSX ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+#endif
+
+        internal static bool SamePath(string a, string b) => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), PathComparison);
 
         internal static void LoadFileAndRefresh(PrefFile file, bool printmsg)
         {
@@ -273,9 +280,9 @@ namespace MelonLoader
                 try
                 {
                     entry.CommitEdit();
-                    var value = entry.GetValueAsString();
-                    if (value != null && (!entry.DontSaveDefault || value != entry.GetDefaultValueAsString()))
-                        FileOrDefault.SetValue(Identifier, entry.Identifier, Toml.Write(entry.BoxedValue), entry.Description, entry.Comment);
+                    var serialized = entry.BoxedValue != null ? Toml.Write(entry.BoxedValue) : null;
+                    if (serialized != null && (!entry.DontSaveDefault || serialized != (entry.BoxedDefaultValue != null ? Toml.Write(entry.BoxedDefaultValue) : null)))
+                        FileOrDefault.SetValue(Identifier, entry.Identifier, serialized, entry.Description, entry.Comment);
                     else
                     {
                         // Otherwise the old value stays in the file and comes back on the next load.
@@ -304,6 +311,7 @@ namespace MelonLoader
         public MelonPreferences_Category Category { get; internal set; }
         public abstract object BoxedValue { get; set; }
         public abstract object BoxedEditedValue { get; set; }
+        internal abstract object BoxedDefaultValue { get; }
         public ValueValidator Validator { get; internal set; }
 
         public event Action OnValueChangedUntyped;
@@ -355,6 +363,7 @@ namespace MelonLoader
 
         public override object BoxedValue { get => myValue; set => Value = (T)value; }
         public override object BoxedEditedValue { get => EditedValue; set => EditedValue = (T)value; }
+        internal override object BoxedDefaultValue => DefaultValue;
 
         public event Action<T, T> OnValueChanged;
 

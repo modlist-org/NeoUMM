@@ -194,7 +194,13 @@ namespace BepInEx.Bootstrap
         {
             Sink = sink;
             Chainloader.IsPlugin = isPlugin;
-            var executable = Environment.GetEnvironmentVariable("DOORSTOP_PROCESS_PATH") ?? Process.GetCurrentProcess().MainModule.FileName;
+            var executable = Environment.GetEnvironmentVariable("DOORSTOP_PROCESS_PATH");
+            if (string.IsNullOrEmpty(executable))
+            {
+                try { executable = Process.GetCurrentProcess().MainModule?.FileName; }
+                catch { executable = null; }
+            }
+            executable = executable ?? string.Empty;
             Paths.Set(executable, gameRoot, managed, bepinRoot);
             Logger.Listeners.Add(new NeoUmmLogListener(() => Sink));
             Logger.LogMessage($"BepInEx API 5.4.23.6 for NeoUMM. BepInEx folder: {Paths.BepInExRootPath}");
