@@ -103,7 +103,6 @@ fi
 # Use POSIX-compatible way to get the directory of the executable
 a="/$0"; a=${a%/*}; a=${a#/}; a=${a:-.}; BASEDIR=$(cd "$a" || exit; pwd -P)
 
-arch=""
 executable_path=""
 lib_extension=""
 
@@ -179,35 +178,6 @@ resolve_executable_path () {
 
 # Get absolute path of executable
 executable_path=$(resolve_executable_path "${executable_path}")
-
-# Figure out the arch of the executable with file
-file_out="$(LD_PRELOAD="" file -b "${executable_path}")"
-case "${file_out}" in
-    *PE32*)
-        echo "The executable is a Windows executable file. You must use Wine/Proton and BepInEx for Windows with this executable." 1>&2
-        echo "Uninstall BepInEx for *nix and install BepInEx for Windows instead." 1>&2
-        echo "More info: https://docs.bepinex.dev/articles/advanced/steam_interop.html#protonwine" 1>&2
-        exit 1
-    ;;
-    *shell\ script*)
-        # Fallback for games that launch a shell script from Steam
-        # default to x64, change as needed
-        arch="x64"
-    ;;
-    *64-bit*)
-        arch="x64"
-    ;;
-    *32-bit*)
-        arch="x86"
-    ;;
-    *)
-        echo "The executable \"${executable_path}\" is not compiled for x86 or x64 (might be ARM?)" 1>&2
-        echo "If you think this is a mistake (or would like to encourage support for other architectures)" 1>&2
-        echo "Please make an issue at https://github.com/NeighTools/UnityDoorstop" 1>&2
-        echo "Got: ${file_out}" 1>&2
-        exit 1
-    ;;
-esac
 
 # Helper to convert common boolean strings into just 0 and 1
 doorstop_bool() {
@@ -347,6 +317,15 @@ if [ -n "$corlib_dir" ]; then
 else
     export DYLD_LIBRARY_PATH="${doorstop_directory}${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
 fi
+for mod_dir in "${BASEDIR}"/Mods/*/; do
+    case "$mod_dir" in *:*) continue ;; esac
+    for lib in "$mod_dir"*.dylib; do
+        if [ -f "$lib" ]; then
+            export DYLD_LIBRARY_PATH="${mod_dir%/}:${DYLD_LIBRARY_PATH}"
+            break
+        fi
+    done
+done
 if [ -z "$DYLD_INSERT_LIBRARIES" ]; then
     export DYLD_INSERT_LIBRARIES="${doorstop_name}"
 else

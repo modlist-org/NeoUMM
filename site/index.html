@@ -18,7 +18,7 @@
 </head>
 <body>
   <div class="intro-stage" data-intro aria-hidden="true">
-    <div class="intro-stage__bg" data-intro-bg></div>
+    <div class="intro-stage__bg"></div>
     <div class="intro-stage__inner">
       <div class="intro-stage__clip" data-intro-logo>
         <span class="intro-stage__word" data-intro-word><span class="brand__neo">Neo</span><span class="brand__umm">UMM</span></span>
@@ -26,7 +26,7 @@
       <div class="intro-stage__meta" data-intro-meta>
         <span class="intro-stage__meta-text" data-intro-meta-text data-i18n="hero.leadLoaders">UMM, MelonLoader, BepInEx</span>
       </div>
-      <div class="intro-stage__track" data-intro-track><div class="intro-stage__fill"></div></div>
+      <div class="intro-stage__track"><div class="intro-stage__fill"></div></div>
     </div>
   </div>
   <a class="skip" href="#main" data-i18n="skip">본문으로 건너뛰기</a>
@@ -141,7 +141,7 @@
         </div>
 
         <figure class="hero__stage" data-scroll-stage>
-          <div class="hero__frame" data-tilt data-slot="hero" data-kind="product" data-alt="NeoUMM 인스톨러 모드 관리 화면">
+          <div class="hero__frame" data-tilt data-slot="hero" data-kind="product">
             <img src="./assets/screen-mods.webp" data-i18n-shot="mods" width="1920" height="1200" data-i18n-alt="hero.imgAlt" alt="NeoUMM 인스톨러의 모드 화면. A Dance of Fire and Ice에서 UMM 모드와 MelonLoader 모드를 한 목록에서 관리해요." fetchpriority="high">
           </div>
           <figcaption class="hero__caption">
@@ -183,7 +183,7 @@
             <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-preview" tabindex="0">
               <div class="switcher__panel-inner">
                 <figure class="switcher__figure" data-scroll-stage>
-                  <div class="switcher__slot" data-tilt data-slot="screen-preview" data-kind="product" data-alt="NeoUMM 전환 미리보기 화면">
+                  <div class="switcher__slot" data-tilt data-slot="screen-preview" data-kind="product">
                     <img src="./assets/screen-preview.webp" data-i18n-shot="preview" width="1920" height="1200" data-i18n-alt="screens.previewAlt" alt="기존 MelonLoader와 UMMBridge를 감지하고 바뀔 파일과 유지할 설정을 보여 주는 전환 미리보기 화면" loading="lazy">
                   </div>
                   <figcaption class="switcher__caption">
@@ -206,7 +206,7 @@
             <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-profiles" hidden="until-found">
               <div class="switcher__panel-inner">
                 <figure class="switcher__figure" data-scroll-stage>
-                  <div class="switcher__slot" data-tilt data-slot="screen-profiles" data-kind="product" data-alt="NeoUMM 프로필 전환 화면">
+                  <div class="switcher__slot" data-tilt data-slot="screen-profiles" data-kind="product">
                     <img src="./assets/screen-profiles.webp" data-i18n-shot="profiles" width="1920" height="1200" data-i18n-alt="screens.profilesAlt" alt="casual과 tournament 프로필을 저장하고 한 번에 전환하는 NeoUMM 프로필 화면" loading="lazy" fetchpriority="low">
                   </div>
                   <figcaption class="switcher__caption">
@@ -229,7 +229,7 @@
             <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-settings" hidden="until-found">
               <div class="switcher__panel-inner">
                 <figure class="switcher__figure" data-scroll-stage>
-                  <div class="switcher__slot" data-tilt data-slot="screen-settings" data-kind="product" data-alt="NeoUMM 출처 및 설정 화면">
+                  <div class="switcher__slot" data-tilt data-slot="screen-settings" data-kind="product">
                     <img src="./assets/screen-settings.webp" data-i18n-shot="settings" width="1920" height="1200" data-i18n-alt="screens.settingsAlt" alt="modlist.org 출처 토글, Steam 실행 옵션 확인, JSON 모듈 목록을 보여 주는 설정 화면" loading="lazy" fetchpriority="low">
                   </div>
                   <figcaption class="switcher__caption">
@@ -252,7 +252,7 @@
             <div class="switcher__panel" role="tabpanel" aria-labelledby="tab-ingame" hidden="until-found">
               <div class="switcher__panel-inner">
                 <figure class="switcher__figure" data-scroll-stage>
-                  <div class="switcher__slot" data-tilt data-slot="screen-ingame-explore" data-kind="product" data-alt="인게임 NeoUMM 탐색 화면">
+                  <div class="switcher__slot" data-tilt data-slot="screen-ingame-explore" data-kind="product">
                     <img src="./assets/screen-ingame-explore-ko.webp" data-i18n-shot="ingame" width="1920" height="1080" data-i18n-alt="screens.ingameAlt" alt="A Dance of Fire and Ice 실행 중 Ctrl + F10 창에서 modlist.org 모드를 검색해 설치하는 화면" loading="lazy" fetchpriority="low">
                   </div>
                   <figcaption class="switcher__caption">
@@ -487,14 +487,15 @@
               <span class="diff-panel__note" data-i18n="migrate.note">바뀐 내용은 모두 NeoUMM/journal/에 남아 되돌릴 수 있어요</span>
             </div>
             <div class="migrate-tabs" role="tablist" data-i18n-aria="migrate.tablistAria" aria-label="기존 로더 선택" data-migrate-tabs>
-              <button type="button" class="migrate-tabs__btn" role="tab" data-preset="melonloader" aria-selected="true">MelonLoader + UMMBridge</button>
-              <button type="button" class="migrate-tabs__btn" role="tab" data-preset="umm" aria-selected="false" tabindex="-1">UMM</button>
-              <button type="button" class="migrate-tabs__btn" role="tab" data-preset="bepinex" aria-selected="false" tabindex="-1">BepInEx</button>
-              <button type="button" class="migrate-tabs__btn" role="tab" data-preset="fresh" aria-selected="false" tabindex="-1" data-i18n="migrate.tabFresh">처음 설치</button>
+              <button type="button" id="migrate-tab-melonloader" class="migrate-tabs__btn" role="tab" data-preset="melonloader" aria-selected="true" aria-controls="migrate-panel">MelonLoader + UMMBridge</button>
+              <button type="button" id="migrate-tab-umm" class="migrate-tabs__btn" role="tab" data-preset="umm" aria-selected="false" aria-controls="migrate-panel" tabindex="-1">UMM</button>
+              <button type="button" id="migrate-tab-bepinex" class="migrate-tabs__btn" role="tab" data-preset="bepinex" aria-selected="false" aria-controls="migrate-panel" tabindex="-1">BepInEx</button>
+              <button type="button" id="migrate-tab-fresh" class="migrate-tabs__btn" role="tab" data-preset="fresh" aria-selected="false" aria-controls="migrate-panel" tabindex="-1" data-i18n="migrate.tabFresh">처음 설치</button>
             </div>
           </div>
 
-          <table class="diff-table">
+          <div id="migrate-panel" role="tabpanel" aria-labelledby="migrate-tab-melonloader">
+            <table class="diff-table">
             <thead>
               <tr>
                 <th scope="col" data-i18n="migrate.colTopic">항목</th>
@@ -524,7 +525,8 @@
                 <td class="diff-table__after" data-label="NeoUMM 전환 후"><span class="diff-mark diff-mark--ok" aria-hidden="true">+</span>중단 시 자동 롤백하고, 실행 중 변경은 <span class="diff-code">pending.json</span>에 대기했다 종료 후 반영해요</td>
               </tr>
             </tbody>
-          </table>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -632,7 +634,7 @@
         </div>
 
         <figure class="download-band__figure" data-scroll-stage>
-          <div class="download-band__slot" data-tilt data-slot="wizard" data-kind="product" data-alt="NeoUMM 인스톨러 게임 고르기 화면">
+          <div class="download-band__slot" data-tilt data-slot="wizard" data-kind="product">
             <img src="./assets/screen-wizard.webp" data-i18n-shot="wizard" width="1920" height="1200" data-i18n-alt="dl.wizardAlt" alt="A Dance of Fire and Ice 공식 지원 게임과 다른 Steam Unity 게임을 자동으로 찾아 보여 주는 NeoUMM 인스톨러 시작 화면" loading="lazy">
           </div>
           <figcaption class="download-band__caption">

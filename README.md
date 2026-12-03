@@ -1,7 +1,7 @@
 # NeoUMM
 A faster, drop-in replacement for [Unity Mod Manager](https://github.com/newman55/unity-mod-manager). Existing UMM mods (`Info.json` + `UnityModManagerNet` API) work unchanged.
 
-No per-game configuration: mods start right before the game's first `[RuntimeInitializeOnLoadMethod(BeforeSceneLoad)]` method, or with the first scene if the game has none.
+No per-game configuration: mods start in every game when Unity first activates a scene (or after `Display.RecreateDisplayList`).
 
 ### Install
 Extract the release into the game folder (next to the game executable). Mods go into `Mods/<ModName>/`. That includes MelonLoader mods and BepInEx plugins: each goes in its own folder (`Mods/Overlayer/Overlayer.dll`); a DLL straight in `Mods/`, `Plugins/`, `UserLibs/` or `BepInEx/plugins/` isn't loaded, and the log says so; libraries go in the mod's folder too (including the native libraries a BepInEx hand install would put next to the game executable). The [installer](installer/) moves existing ones into folders; a Unity native plugin stays in `<game>_Data/Plugins/`, the only place Unity starts one from.

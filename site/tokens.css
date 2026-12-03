@@ -1,27 +1,23 @@
 :root {
   color-scheme: dark;
-  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
-  --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5625rem; --text-2xl: 1.953rem; --text-3xl: 2.441rem;
-  --text-display-s: clamp(2.25rem, 3.6vw + 0.5rem, 3.5rem); --text-display: clamp(2.5rem, 4.2vw + 0.8rem, 4.5rem);
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px;
+  --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5625rem; --text-3xl: 2.441rem;
+  --text-display: clamp(2.5rem, 4.2vw + 0.8rem, 4.5rem);
   --text-section: clamp(2rem, 2.4vw + 0.9rem, 3.25rem); --text-title: clamp(1.25rem, 0.75vw + 0.875rem, 1.5625rem); --text-lead: clamp(1.0625rem, 0.35vw + 0.95rem, 1.3125rem);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-short: 220ms; --dur-long: 420ms;
   --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
-  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+  --z-base: 1; --z-dropdown: 100; --z-sticky-nav: 300; --z-toast: 500; --z-tooltip: 600;
   /* NeoUMM app palette (Theme.cs / installer main.rs) in OKLCH on Console's three-step graphite ladder */
   --color-paper: oklch(20.1% 0.005 286); --color-paper-2: oklch(23.2% 0.006 286); --color-paper-3: oklch(17.4% 0.005 286);
   --color-control: oklch(27.4% 0.007 286); --color-control-hover: oklch(31.5% 0.008 286);
   --color-ink: oklch(97.3% 0.005 286); --color-ink-2: oklch(92% 0.005 286); --color-muted: oklch(72% 0.012 286);
   --color-rule: oklch(29.1% 0.009 286); --color-rule-2: oklch(38% 0.012 286); --color-control-edge: oklch(54% 0.012 286);
   --color-bar-umm: oklch(40.5% 0.009 286);
-  --color-dot: oklch(29.8% 0.011 286);
   --color-accent: oklch(80.5% 0.117 156); --color-accent-hover: oklch(85.5% 0.098 157); --color-accent-ink: oklch(18.6% 0.015 163); --color-accent-soft: oklch(26% 0.035 156); --color-focus: oklch(83% 0.14 156);
-  --color-cool: oklch(77% 0.12 245); --color-cool-soft: oklch(26% 0.04 245);
   --color-ok: oklch(80.5% 0.117 156); --color-ok-soft: oklch(24.5% 0.032 156); --color-bad: oklch(70% 0.164 26); --color-bad-soft: oklch(24.5% 0.035 26);
-  --color-warn: oklch(80.4% 0.124 81); --color-warn-soft: oklch(24.5% 0.032 81); --color-error: oklch(70% 0.164 26); --color-success: oklch(80.5% 0.117 156);
   --font-display: "Pretendard Variable", "Pretendard", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
   --font-outlier: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
   --radius-card: 10px; --radius-pill: 6px; --radius-chip: 4px; --rule-hair: 1px;
-  --shadow-card: none;
   --tracking-display: -0.03em; --display-weight: 500;
 }

@@ -51,6 +51,7 @@
 
   const applyLanguage = (lang, { persist = false } = {}) => {
     const resolved = SUPPORTED_LANGS.includes(lang) && I18N[lang] ? lang : 'ko';
+    if (!I18N[resolved] && !I18N.ko) return;
     currentLang = resolved;
     const pack = getPack();
 
@@ -925,6 +926,7 @@
   document.querySelectorAll('[data-migrate-tabs]').forEach((tablist) => {
     const tabs = [...tablist.querySelectorAll('[role="tab"][data-preset]')];
     const panel = tablist.closest('.diff-panel') || document;
+    const tabpanel = panel.querySelector('[role="tabpanel"]');
     const pathEl = panel.querySelector('[data-migrate-path]');
     const tbody = panel.querySelector('[data-migrate-body]');
     if (!tabs.length || !tbody) return;
@@ -944,6 +946,7 @@
         tab.setAttribute('aria-selected', String(active));
         tab.tabIndex = active ? 0 : -1;
       });
+      if (tabpanel && chosen.id) tabpanel.setAttribute('aria-labelledby', chosen.id);
 
       if (pathEl) pathEl.textContent = preset.path;
 
