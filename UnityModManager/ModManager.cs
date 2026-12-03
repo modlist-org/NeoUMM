@@ -745,7 +745,9 @@ namespace UnityModManagerNet
                 }
 
                 Logger.Log($"Mods path: {modsPath}.");
+#pragma warning disable 0618
                 OldModsPath = modsPath;
+#pragma warning restore 0618
 
                 ReadModsFolder();
             }
@@ -778,7 +780,7 @@ namespace UnityModManagerNet
                         {
                             //ModInfo modInfo = JsonUtility.FromJson<ModInfo>(File.ReadAllText(jsonPath));
                             ModInfo modInfo = TinyJson.JSONParser.FromJson<ModInfo>(File.ReadAllText(jsonPath));
-                            if (string.IsNullOrEmpty(modInfo.Id))
+                            if (modInfo == null || string.IsNullOrEmpty(modInfo.Id))
                             {
                                 Logger.Error($"Id is null.");
                                 continue;

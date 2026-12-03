@@ -18,7 +18,7 @@ namespace UnityModManagerNet
 
                 public bool Equals(Release other)
                 {
-                    return Id.Equals(other.Id);
+                    return other != null && string.Equals(Id, other.Id);
                 }
 
                 public override bool Equals(object obj)
@@ -32,7 +32,7 @@ namespace UnityModManagerNet
 
                 public override int GetHashCode()
                 {
-                    return Id.GetHashCode();
+                    return Id?.GetHashCode() ?? 0;
                 }
             }
 

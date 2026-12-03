@@ -33,6 +33,9 @@ namespace TinyJson
 
         public static T FromJson<T>(this string json)
         {
+            if (string.IsNullOrEmpty(json))
+                return default(T);
+
             // Initialize, if needed, the ThreadStatic variables
             if (propertyInfoCache == null)
                 propertyInfoCache = new Dictionary<Type, Dictionary<string, PropertyInfo>>();
@@ -133,6 +136,10 @@ namespace TinyJson
 
         internal static object ParseValue(Type type, string json)
         {
+            if (string.IsNullOrEmpty(json) || json == "null")
+            {
+                return null;
+            }
             if (type == typeof(string))
             {
                 if (json.Length <= 2)
@@ -174,10 +181,6 @@ namespace TinyJson
                 decimal result;
                 decimal.TryParse(json, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out result);
                 return result;
-            }
-            if (json == "null")
-            {
-                return null;
             }
             if (type.IsEnum)
             {
@@ -285,8 +288,7 @@ namespace TinyJson
             }
             if (json[0] == '"' && json[json.Length - 1] == '"')
             {
-                string str = json.Substring(1, json.Length - 2);
-                return str.Replace("\\", string.Empty);
+                return ParseValue(typeof(string), json);
             }
             if (char.IsDigit(json[0]) || json[0] == '-')
             {

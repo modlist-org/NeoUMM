@@ -32,7 +32,9 @@ namespace UnityModManagerNet
 
             static int Run(string args, int timeout, out string output, out string error)
             {
-                var info = new ProcessStartInfo(program, "--cli --game \"" + root + "\" " + args)
+                // Avoid a trailing backslash escaping the closing quote in Windows argv parsing.
+                var gameArg = root.Length > 3 ? root.TrimEnd('\\', '/') : root.EndsWith("\\", StringComparison.Ordinal) ? root + "\\" : root;
+                var info = new ProcessStartInfo(program, "--cli --game \"" + gameArg + "\" " + args)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
@@ -49,7 +51,7 @@ namespace UnityModManagerNet
                     p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (err) err.AppendLine(e.Data); };
                     p.BeginErrorReadLine();
                     string text = null;
-                    var read = new Thread(() => text = p.StandardOutput.ReadToEnd()) { IsBackground = true };
+                    var read = new Thread(() => { try { text = p.StandardOutput.ReadToEnd(); } catch (Exception) { } }) { IsBackground = true };
                     read.Start();
                     if (!p.WaitForExit(timeout))
                     {
@@ -132,6 +134,7 @@ namespace UnityModManagerNet
         public partial class UI
         {
             // The installer's answers, read by TinyJson: the names are its JSON keys.
+#pragma warning disable 0649
             class FoundBranch
             {
                 public string name;
@@ -175,6 +178,7 @@ namespace UnityModManagerNet
             {
                 public string version, url;
             }
+#pragma warning restore 0649
 
             static readonly FoundMod[] noMods = new FoundMod[0];
 

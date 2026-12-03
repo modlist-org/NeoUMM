@@ -86,8 +86,8 @@ namespace UnityModManagerNet
                         {
                             var serializer = new XmlSerializer(typeof(Param));
                             var result = serializer.Deserialize(stream) as Param;
-                            
-                            return result;
+
+                            return result ?? new Param();
                         }
                     }
                     catch (Exception e)
@@ -130,7 +130,7 @@ namespace UnityModManagerNet
                             var serializer = new XmlSerializer(typeof(InstallerParam));
                             var result = serializer.Deserialize(stream) as InstallerParam;
 
-                            return result;
+                            return result ?? new InstallerParam();
                         }
                     }
                     catch (Exception e)

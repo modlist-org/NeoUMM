@@ -273,17 +273,22 @@ namespace UnityModManagerNet
                 }
                 yield return www.Send();
 
-                MethodInfo isError;
-                if (unityVersion.Major >= 2017)
+                bool failed;
+                var getResult = typeof(UnityWebRequest).GetMethod("get_result");
+                if (getResult != null)
                 {
-                    isError = typeof(UnityWebRequest).GetMethod("get_isNetworkError");
+                    // Unity 2020.2+: UnityWebRequest.Result.Success == 1.
+                    failed = Convert.ToInt32(getResult.Invoke(www, null)) != 1;
                 }
                 else
                 {
-                    isError = typeof(UnityWebRequest).GetMethod("get_isError");
+                    var isError = unityVersion.Major >= 2017
+                        ? typeof(UnityWebRequest).GetMethod("get_isNetworkError")
+                        : typeof(UnityWebRequest).GetMethod("get_isError");
+                    failed = isError == null || (bool)isError.Invoke(www, null);
                 }
 
-                if (isError == null || (bool)isError.Invoke(www, null))
+                if (failed)
                 {
                     Logger.Log(www.error);
                     Logger.Log(string.Format("Error downloading '{0}'.", url));

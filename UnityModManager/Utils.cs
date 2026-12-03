@@ -10,25 +10,22 @@ namespace UnityModManagerNet
     {
         public static void OpenUnityFileLog()
         {
-            new Thread(() =>
+            var folders = new string[] { Application.persistentDataPath, Application.dataPath };
+            var files = new string[] { "Player.log", "output_log.txt" };
+            foreach (var folder in folders)
             {
-                Thread.CurrentThread.IsBackground = true;
-                var folders = new string[] { Application.persistentDataPath, Application.dataPath };
-                var files = new string[] { "Player.log", "output_log.txt" };
-                foreach (var folder in folders)
+                if (string.IsNullOrEmpty(folder))
+                    continue;
+                foreach (var file in files)
                 {
-                    foreach (var file in files)
+                    var filepath = Path.Combine(folder, file);
+                    if (File.Exists(filepath))
                     {
-                        var filepath = Path.Combine(folder, file);
-                        if (File.Exists(filepath))
-                        {
-                            Thread.Sleep(500);
-                            Application.OpenURL(filepath);
-                            return;
-                        }
+                        Application.OpenURL(filepath);
+                        return;
                     }
                 }
-            }).Start();
+            }
         }
 
         // First digit run rather than leading digits, so "v1.2" still reads as 1.2.
@@ -80,14 +77,21 @@ namespace UnityModManagerNet
 
         public static bool IsMacPlatform()
         {
+#if IL2CPP
+            return OperatingSystem.IsMacOS();
+#else
             int p = (int)Environment.OSVersion.Platform;
-            return (p == 6);
+            return (p == 6) || ((p == 4 || p == 128) && Directory.Exists("/System/Library/CoreServices"));
+#endif
         }
 
         public static bool IsLinuxPlatform()
         {
-            int p = (int)Environment.OSVersion.Platform;
-            return (p == 4) || (p == 128);
+#if IL2CPP
+            return OperatingSystem.IsLinux();
+#else
+            return IsUnixPlatform() && !IsMacPlatform();
+#endif
         }
     }
 

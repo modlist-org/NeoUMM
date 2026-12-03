@@ -93,7 +93,17 @@ namespace UnityModManagerNet
             // A DLL naming BepInEx's plugin attribute, read here so that a game without plugins never loads BepInEx.dll.
             static readonly byte[] marker = System.Text.Encoding.ASCII.GetBytes("BepInPlugin\0");
 
-            internal static bool IsPlugin(string dll) => Contains(File.ReadAllBytes(dll), marker);
+            internal static bool IsPlugin(string dll)
+            {
+                try
+                {
+                    return Contains(File.ReadAllBytes(dll), marker);
+                }
+                catch
+                {
+                    return false;
+                }
+            }
 
             static bool Contains(byte[] data, byte[] pattern)
             {
