@@ -119,10 +119,6 @@ impl Tx {
         &self.root
     }
 
-    pub fn id(&self) -> &str {
-        &self.record.id
-    }
-
     /// Where a path is after the moves this transaction made (a file, or a file inside a moved folder).
     pub fn follow(&self, rel: &str) -> String {
         let mut p = rel.to_string();
@@ -287,14 +283,6 @@ impl Tx {
             fsx::clone_file(src, &join(&self.root, &rel)).with_context(|| format!("write {rel}"))?;
         }
         Ok(())
-    }
-
-    pub fn mkdir(&mut self, rel: &str) -> Result<()> {
-        let rel = fsx::safe_rel(rel)?;
-        if join(&self.root, &rel).is_dir() {
-            return Ok(());
-        }
-        self.ensure_parent(&format!("{rel}/x"))
     }
 
     pub fn commit(mut self) -> Result<Transaction> {

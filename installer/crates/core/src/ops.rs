@@ -462,7 +462,7 @@ pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapP
             Op::Uninstall { key } => uninstall_now(&g.root, key),
             Op::Toggle { key, enabled } => transact(&g.root, "toggle", key, |tx, _| toggle_in(tx, key, *enabled)),
             Op::Profile { name } => profile_apply_now(&g.root, name),
-            Op::Runtime => crate::game::update_runtime(g, &boot()),
+            Op::Runtime => crate::game::update_runtime_now(g, &boot()),
         };
         if let Err(e) = r {
             save(&ops[i..])?;
@@ -836,5 +836,34 @@ mod tests {
         };
         assert!(apply_install(t.path(), "../journal", rec.clone()).is_err());
         assert!(apply_install(t.path(), "a/b", rec).is_err());
+    }
+
+    #[test]
+    fn pending_runtime_applies_and_never_reenters_pending_lock() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let mut g = game(root);
+        let boot = || crate::game::BootstrapPlan {
+            version: "26.0.0".into(),
+            files: vec![("UnityModManager/UnityModManager.dll".into(), std::borrow::Cow::Borrowed(b"umm"), false)],
+            launch_option: None,
+            dotnet: None,
+        };
+
+        // While the game is running and pending.lock is already held, update_runtime_now must bail
+        // instead of calling pending::push (which would self-deadlock on pending.lock).
+        g.processes = vec![std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()];
+        assert_eq!(crate::game::update_runtime(&g, &boot()).unwrap(), Outcome::Pending);
+        {
+            let _lock = pending::lock(root).unwrap();
+            assert!(crate::game::update_runtime_now(&g, &boot()).is_err());
+        }
+        assert_eq!(pending::load(root).ops.len(), 1);
+
+        // Once the game closes, apply_pending runs Op::Runtime via update_runtime_now and clears pending.json.
+        g.processes = vec!["neoumm-no-such-process".into()];
+        assert_eq!(apply_pending(&g, &boot, false).unwrap(), 1);
+        assert_eq!(fs::read(root.join("UnityModManager/UnityModManager.dll")).unwrap(), b"umm");
+        assert!(!root.join(pending::FILE).exists());
     }
 }

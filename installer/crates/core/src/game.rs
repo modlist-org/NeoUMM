@@ -234,10 +234,9 @@ pub fn install_runtime_in(tx: &mut Tx, boot: &BootstrapPlan) -> Result<()> {
     Ok(())
 }
 
-/// Installs or updates only the NeoUMM runtime (no migration). Goes to `pending.json` while the game runs.
-pub fn update_runtime(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate::ops::Outcome> {
+fn validate_runtime(g: &GameInstall, boot: &BootstrapPlan) -> Result<()> {
     match g.runtime {
-        Runtime::Mono => {}
+        Runtime::Mono => Ok(()),
         Runtime::Il2cpp => {
             if !boot.files.iter().any(|(rel, _, _)| rel == "UnityModManager/il2cpp/NeoUMM.Il2Cpp.Bootstrap.dll") {
                 bail!("this installer build does not include the IL2CPP payload");
@@ -246,12 +245,27 @@ pub fn update_runtime(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate::op
                 crate::dotnet::rid_for_game(g)?;
                 bail!("this IL2CPP build is not supported");
             }
+            Ok(())
         }
         Runtime::Unknown => bail!("couldn't tell whether this game is Mono or IL2CPP"),
     }
+}
+
+/// Installs or updates only the NeoUMM runtime (no migration). Goes to `pending.json` while the game runs.
+pub fn update_runtime(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate::ops::Outcome> {
+    validate_runtime(g, boot)?;
     if g.running() {
         crate::pending::push(&g.root, crate::pending::Op::Runtime)?;
         return Ok(crate::ops::Outcome::Pending);
+    }
+    update_runtime_now(g, boot)
+}
+
+/// Installs or updates the NeoUMM runtime directly, without queuing to `pending.json`.
+pub fn update_runtime_now(g: &GameInstall, boot: &BootstrapPlan) -> Result<crate::ops::Outcome> {
+    validate_runtime(g, boot)?;
+    if g.running() {
+        bail!("close the game before updating the runtime");
     }
     let mut tx = Tx::begin(&g.root, "runtime", &format!("Install NeoUMM {}", boot.version))?;
     if let Err(e) = install_runtime_in(&mut tx, boot) {
