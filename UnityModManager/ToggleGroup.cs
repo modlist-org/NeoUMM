@@ -60,6 +60,7 @@ namespace UnityModManagerNet
                     mWindowDelegate ??= WrapWindow(WindowFunction);
                     if (Recalculating)
                     {
+                        mRecalculateFrame = Time.frameCount;
                         mWindowRect = GUILayout.Window(mId, mWindowRect, mWindowDelegate, "", window);
                         if (mWindowRect.width > 0)
                         {
@@ -435,7 +436,7 @@ namespace UnityModManagerNet
             /// </remarks>
             public static void PopupToggleMulti(int selected, Type enumType, Action<int> onChange, GUIStyle style = null, params GUILayoutOption[] option)
             {
-                PopupToggleMulti(selected, Enum.GetNames(enumType), Enum.GetValues(enumType).Cast<int>().ToArray(), onChange, style, option);
+                PopupToggleMulti(selected, Enum.GetNames(enumType), Enum.GetValues(enumType).Cast<object>().Select(Convert.ToInt32).ToArray(), onChange, style, option);
             }
 
             /// <summary>
@@ -447,7 +448,7 @@ namespace UnityModManagerNet
             /// </remarks>
             public static void PopupToggleMulti(int selected, Type enumType, Action<int> onChange, string title, GUIStyle style = null, params GUILayoutOption[] option)
             {
-                PopupToggleMulti(selected, Enum.GetNames(enumType), Enum.GetValues(enumType).Cast<int>().ToArray(), onChange, title, style, option);
+                PopupToggleMulti(selected, Enum.GetNames(enumType), Enum.GetValues(enumType).Cast<object>().Select(Convert.ToInt32).ToArray(), onChange, title, style, option);
             }
 
             /// <summary>
@@ -459,7 +460,7 @@ namespace UnityModManagerNet
             /// </remarks>
             public static void PopupToggleMulti(int selected, Type enumType, Action<int> onChange, string title, int unique, GUIStyle style = null, params GUILayoutOption[] option)
             {
-                PopupToggleMulti(selected, Enum.GetNames(enumType), Enum.GetValues(enumType).Cast<int>().ToArray(), onChange, title, unique, style, option);
+                PopupToggleMulti(selected, Enum.GetNames(enumType), Enum.GetValues(enumType).Cast<object>().Select(Convert.ToInt32).ToArray(), onChange, title, unique, style, option);
             }
 
             /// <summary>
@@ -594,7 +595,7 @@ namespace UnityModManagerNet
                     obj.title = title;
                     obj.unique = unique;
                 }
-                if (obj.newSelected != null && selected != obj.newSelected.Value && obj.newSelected.Value <= allBits)
+                if (obj.newSelected != null && selected != obj.newSelected.Value && (obj.newSelected.Value & ~allBits) == 0)
                 {
                     selected = obj.newSelected.Value;
                     needInvoke = true;
@@ -714,7 +715,7 @@ namespace UnityModManagerNet
             /// </remarks>
             public static void ToggleMulti(int selected, Type enumType, Action<int> onChange, GUIStyle style = null, params GUILayoutOption[] option)
             {
-                ToggleMulti(selected, Enum.GetNames(enumType), Enum.GetValues(enumType).Cast<int>().ToArray(), onChange, style, option);
+                ToggleMulti(selected, Enum.GetNames(enumType), Enum.GetValues(enumType).Cast<object>().Select(Convert.ToInt32).ToArray(), onChange, style, option);
             }
 
             /// <summary>

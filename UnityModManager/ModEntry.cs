@@ -615,7 +615,7 @@ namespace UnityModManagerNet
                         OnSessionStart = null;
                         OnSessionStop = null;
                         CustomRequirements = null;
-                        mCanReload = false;
+                        mCanReload = null;
 
                         if (Load())
                         {

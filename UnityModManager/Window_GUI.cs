@@ -72,6 +72,7 @@ namespace UnityModManagerNet
                     mWindowDelegate ??= WrapWindow(WindowFunction);
                     if (Recalculating)
                     {
+                        mRecalculateFrame = Time.frameCount;
                         mWindowRect = GUILayout.Window(mId, mWindowRect, mWindowDelegate, "", window);
                         if (mWindowRect.width > 0)
                         {

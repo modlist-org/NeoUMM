@@ -237,22 +237,24 @@ namespace Il2CppRuntime.Tests
             {
                 // Param.Load with xsi:nil="true"
                 var paramType = UmmType("UnityModManagerNet.UnityModManager+Param");
-                var paramFile = Path.Combine(dir, "Params.xml");
-                File.WriteAllText(paramFile, "<?xml version=\"1.0\" encoding=\"utf-8\"?><Param xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:nil=\"true\" />");
-                var filepathProp = paramType.GetField("filepath", BindingFlags.NonPublic | BindingFlags.Static);
-                var oldPath = filepathProp?.GetValue(null);
-                if (filepathProp != null)
+                var filepathProp = paramType.GetProperty("filepath", BindingFlags.NonPublic | BindingFlags.Static);
+                Assert.NotNull(filepathProp);
+                var paramFile = (string)filepathProp.GetValue(null);
+                Assert.False(string.IsNullOrEmpty(paramFile));
+                var hadParamFile = File.Exists(paramFile);
+                var oldParamContent = hadParamFile ? File.ReadAllText(paramFile) : null;
+                try
                 {
-                    try
-                    {
-                        filepathProp.SetValue(null, paramFile);
-                        var loaded = paramType.GetMethod("Load", BindingFlags.Public | BindingFlags.Static).Invoke(null, null);
-                        Assert.NotNull(loaded);
-                    }
-                    finally
-                    {
-                        filepathProp.SetValue(null, oldPath);
-                    }
+                    File.WriteAllText(paramFile, "<?xml version=\"1.0\" encoding=\"utf-8\"?><Param xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:nil=\"true\" />");
+                    var loaded = paramType.GetMethod("Load", BindingFlags.Public | BindingFlags.Static).Invoke(null, null);
+                    Assert.NotNull(loaded);
+                }
+                finally
+                {
+                    if (hadParamFile)
+                        File.WriteAllText(paramFile, oldParamContent);
+                    else if (File.Exists(paramFile))
+                        File.Delete(paramFile);
                 }
 
                 // ModSettings.Load with xsi:nil="true"
@@ -425,6 +427,52 @@ namespace Il2CppRuntime.Tests
             releaseType.GetField("Id").SetValue(r1, "rel-1");
             Assert.False(r1.Equals(r2));
             Assert.False(r2.Equals(r1));
+        }
+
+        [Fact]
+        public void TinyJson_NegativeInt_UsesInvariantCulture()
+        {
+            var writerType = UmmType("TinyJson.JSONWriter");
+            var parserType = UmmType("TinyJson.JSONParser");
+            var toJson = writerType.GetMethod("ToJson", BindingFlags.Public | BindingFlags.Static);
+            var fromJsonObj = parserType.GetMethod("FromJson", BindingFlags.Public | BindingFlags.Static).MakeGenericMethod(typeof(object));
+
+            var customCulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+            customCulture.NumberFormat.NegativeSign = "\u2212";
+            var prevCulture = System.Globalization.CultureInfo.CurrentCulture;
+            System.Globalization.CultureInfo.CurrentCulture = customCulture;
+            try
+            {
+                Assert.Equal("-7", (string)toJson.Invoke(null, new object[] { -7 }));
+                Assert.Equal(-7, (int)fromJsonObj.Invoke(null, new object[] { "-7" }));
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = prevCulture;
+            }
+        }
+
+        [Fact]
+        public void TinyJson_EscapedDictionaryKey_RoundTrips()
+        {
+            var writerType = UmmType("TinyJson.JSONWriter");
+            var parserType = UmmType("TinyJson.JSONParser");
+            var toJson = writerType.GetMethod("ToJson", BindingFlags.Public | BindingFlags.Static);
+            var fromJsonDict = parserType.GetMethod("FromJson", BindingFlags.Public | BindingFlags.Static).MakeGenericMethod(typeof(Dictionary<string, int>));
+            var fromJsonObj = parserType.GetMethod("FromJson", BindingFlags.Public | BindingFlags.Static).MakeGenericMethod(typeof(object));
+
+            const string key = "a\"b\\c";
+            var json = (string)toJson.Invoke(null, new object[] { new Dictionary<string, int> { [key] = 1 } });
+
+            var typed = (Dictionary<string, int>)fromJsonDict.Invoke(null, new object[] { json });
+            Assert.NotNull(typed);
+            Assert.True(typed.ContainsKey(key));
+            Assert.Equal(1, typed[key]);
+
+            var anon = (Dictionary<string, object>)fromJsonObj.Invoke(null, new object[] { json });
+            Assert.NotNull(anon);
+            Assert.True(anon.ContainsKey(key));
+            Assert.Equal(1, (int)anon[key]);
         }
     }
 }

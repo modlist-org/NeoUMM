@@ -242,6 +242,8 @@ namespace UnityModManagerNet
 #endif
             void Install(FoundMod mod)
             {
+                if (mod == null || string.IsNullOrEmpty(mod.slug))
+                    return;
                 mInstalls[mod.slug] = null;
                 var branch = mBranches.TryGetValue(mod.slug, out var picked) ? " --branch=" + Installer.Word(picked) : "";
                 Installer.Ask("install --provider=" + Installer.Word(mod.provider) + branch + " -- " + Installer.Word(mod.slug), (ok, text) =>
@@ -481,7 +483,7 @@ namespace UnityModManagerNet
                     IconLabel(Icon.Error, T("explore.failed"), inlineDanger, GUILayout.ExpandWidth(false));
                 else if (current)
                     IconLabel(Icon.Apply, T("installed"), inlineMuted, GUILayout.ExpandWidth(false));
-                if (!working && asked != "" && !mod.queued && mod.compatible && !current
+                if (slug.Length > 0 && !working && asked != "" && !mod.queued && mod.compatible && !current
                     && IconButton(installed == null ? Icon.Install : Icon.Update, T(installed == null ? "install" : branch != mod.branch ? "branch.switch" : "update"), chipPrimary, GUILayout.ExpandWidth(false)))
                     Install(mod);
                 GUILayout.EndHorizontal();

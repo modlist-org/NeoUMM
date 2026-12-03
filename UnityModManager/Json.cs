@@ -247,7 +247,7 @@ namespace TinyJson
                 {
                     if (elems[i].Length <= 2)
                         continue;
-                    string keyValue = elems[i].Substring(1, elems[i].Length - 2);
+                    string keyValue = (string)ParseValue(typeof(string), elems[i]);
                     object val = ParseValue(valueType, elems[i + 1]);
                     dictionary[keyValue] = val;
                 }
@@ -279,7 +279,7 @@ namespace TinyJson
                 {
                     if (elems[i].Length < 2)
                         continue;
-                    dict[elems[i].Substring(1, elems[i].Length - 2)] = ParseAnonymousValue(elems[i + 1]);
+                    dict[(string)ParseValue(typeof(string), elems[i])] = ParseAnonymousValue(elems[i + 1]);
                 }
                 return dict;
             }
@@ -306,7 +306,7 @@ namespace TinyJson
                 else
                 {
                     int result;
-                    int.TryParse(json, out result);
+                    int.TryParse(json, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out result);
                     return result;
                 }
             }
@@ -416,7 +416,7 @@ namespace TinyJson
             else if (type == typeof(sbyte) || type == typeof(byte) || type == typeof(short) || type == typeof(ushort)
                 || type == typeof(int) || type == typeof(uint) || type == typeof(long) || type == typeof(ulong))
             {
-                stringBuilder.Append(item.ToString());
+                stringBuilder.Append(Convert.ToString(item, System.Globalization.CultureInfo.InvariantCulture));
             }
             else if (type == typeof(decimal))
             {
@@ -437,7 +437,7 @@ namespace TinyJson
             else if (type.IsEnum)
             {
                 stringBuilder.Append('"');
-                stringBuilder.Append(item.ToString());
+                stringBuilder.Append(Convert.ToString(item, System.Globalization.CultureInfo.InvariantCulture));
                 stringBuilder.Append('"');
             }
             else if (item is IList)
