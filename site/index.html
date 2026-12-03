@@ -280,7 +280,7 @@
       <div class="container" data-reveal>
         <div class="section-head">
           <h2 class="section-head__title" id="arch-heading" data-i18n="arch.title">세 로더를 하나의 런타임으로 묶었어요</h2>
-          <p class="lead section-head__lead" data-i18n="arch.lead">따로 Config.xml을 쓰지 않아도 첫 씬 로드 직전에 모든 모드를 실행하고 변경마다 기록을 남겨요.</p>
+          <p class="lead section-head__lead" data-i18n="arch.lead">따로 Config.xml을 쓰지 않아도 첫 씬이 활성화될 때 모든 모드를 실행하고 변경마다 기록을 남겨요.</p>
         </div>
 
         <div class="diagram-wrap">
@@ -342,7 +342,7 @@
             <g class="diag-item diag-item--core" data-arch-node="core" tabindex="0" role="button" aria-pressed="false" aria-label="NeoUMM 26.x">
               <rect class="diag-node--core" x="444" y="108" width="312" height="174" rx="10"/>
               <text class="diag-title--core" x="468" y="148">NeoUMM 26.x</text>
-              <text class="diag-accent-text" x="468" y="178" data-i18n="arch.coreAccent">BeforeSceneLoad 단일 진입</text>
+              <text class="diag-accent-text" x="468" y="178" data-i18n="arch.coreAccent">첫 씬 활성화 시 자동 진입</text>
               <text class="diag-desc" x="468" y="210" data-i18n="arch.coreDesc">게임별 Config.xml 없이 자동 실행</text>
               <text class="diag-meta" x="468" y="236">Mono · IL2CPP · HarmonyX</text>
               <text class="diag-meta" x="468" y="260">neoumm-installer / neoumm</text>
@@ -408,7 +408,7 @@
               <li class="arch-flow__item">
                 <button type="button" class="arch-flow__node" data-arch-node="core" aria-pressed="false">
                   <span class="arch-flow__name">NeoUMM 26.x</span>
-                  <span class="arch-flow__meta" data-i18n="arch.coreMobileMeta">BeforeSceneLoad 단일 진입, Mono·IL2CPP(.NET 6) 지원, 게임별 Config.xml 없이 자동 실행, HarmonyX ILContext 지원</span>
+                  <span class="arch-flow__meta" data-i18n="arch.coreMobileMeta">첫 씬 활성화 시 자동 진입(Internal_ActiveSceneChanged / RecreateDisplayList), Mono·IL2CPP(.NET 6) 지원, 게임별 Config.xml 없이 자동 실행, HarmonyX ILContext 지원</span>
                 </button>
               </li>
             </ul>
@@ -459,7 +459,7 @@
           </li>
           <li class="map-legend__item" data-arch-link="core">
             <h3 class="map-legend__title" data-i18n="arch.leg2Title">별도 설정 파일 없음</h3>
-            <p class="map-legend__body" data-i18n="arch.leg2Body">게임별 Config.xml 없이 첫 씬 로드 직전에 진입하고 HarmonyX IL 매니퓰레이터도 동작해요.</p>
+            <p class="map-legend__body" data-i18n="arch.leg2Body">게임별 Config.xml 없이 첫 씬 활성화(또는 RecreateDisplayList) 시점에 진입하고 HarmonyX IL 매니퓰레이터도 동작해요.</p>
           </li>
           <li class="map-legend__item" data-arch-link="journal">
             <h3 class="map-legend__title" data-i18n="arch.leg3Title">50단계 저널 복구</h3>
