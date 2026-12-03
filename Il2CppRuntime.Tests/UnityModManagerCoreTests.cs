@@ -485,5 +485,27 @@ namespace Il2CppRuntime.Tests
             Assert.True(anon.ContainsKey(key));
             Assert.Equal(1, (int)anon[key]);
         }
+
+        [Fact]
+        public void FieldFontCandidates_StartsWithPlatformCjkFont()
+        {
+            var uiType = UmmType("UnityModManagerNet.UnityModManager+UI");
+            var candidates = uiType.GetMethod("FieldFontCandidates", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(candidates);
+
+            var winDefault = (string[])candidates.Invoke(null, new object[] { false, false, false });
+            var winZh = (string[])candidates.Invoke(null, new object[] { true, false, false });
+            var macDefault = (string[])candidates.Invoke(null, new object[] { false, true, false });
+            var macZh = (string[])candidates.Invoke(null, new object[] { true, true, false });
+            var linuxDefault = (string[])candidates.Invoke(null, new object[] { false, false, true });
+            var linuxZh = (string[])candidates.Invoke(null, new object[] { true, false, true });
+
+            Assert.Equal("Malgun Gothic", winDefault[0]);
+            Assert.Equal("Microsoft YaHei", winZh[0]);
+            Assert.Equal("Apple SD Gothic Neo", macDefault[0]);
+            Assert.Equal("PingFang SC", macZh[0]);
+            Assert.Equal("Noto Sans CJK KR", linuxDefault[0]);
+            Assert.Equal("Noto Sans CJK SC", linuxZh[0]);
+        }
     }
 }

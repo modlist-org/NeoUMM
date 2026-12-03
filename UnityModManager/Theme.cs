@@ -425,8 +425,17 @@ namespace UnityModManagerNet
                     try
                     {
                         regularFont = strongFont = CreateDynamicFont(new[] { name }, Scale(globalFontSize));
-                        if (regularFont != null)
+                        if (regularFont != null && BindTextCoreFontName(regularFont, new[] { name }))
+                        {
                             regularFont.hideFlags = HideFlags.HideAndDontSave;
+                        }
+                        else
+                        {
+                            if (regularFont != null)
+                                Destroy(regularFont);
+                            Logger.Log($"OS font '{name}' cannot be resolved by Unity, using Unity's default font.", "[Manager] [Warning] ");
+                            regularFont = strongFont = mSkin.font;
+                        }
                         strongStyle = FontStyle.Bold;
                         return;
                     }
@@ -469,18 +478,115 @@ namespace UnityModManagerNet
 
             // Unity's built-in font (LegacyRuntime.ttf on Unity 2022.2+/6) lacks CJK glyphs, so text fields
             // use a dynamic OS font with Hangul/Hanzi coverage when labels use a bundled file font.
+            internal static string[] FieldFontCandidates(bool zhCn, bool isMac, bool isLinux)
+            {
+                if (isMac)
+                {
+                    return zhCn
+                        ? new[] { "PingFang SC", "Apple SD Gothic Neo", "Helvetica Neue", "Arial" }
+                        : new[] { "Apple SD Gothic Neo", "PingFang SC", "Helvetica Neue", "Arial" };
+                }
+                if (isLinux)
+                {
+                    return zhCn
+                        ? new[] { "Noto Sans CJK SC", "Noto Sans CJK KR", "Noto Sans", "Liberation Sans", "DejaVu Sans" }
+                        : new[] { "Noto Sans CJK KR", "NanumGothic", "Noto Sans CJK SC", "Noto Sans", "Liberation Sans", "DejaVu Sans" };
+                }
+                return zhCn
+                    ? new[] { "Microsoft YaHei", "微软雅黑", "Malgun Gothic", "맑은 고딕", "Segoe UI", "Arial" }
+                    : new[] { "Malgun Gothic", "맑은 고딕", "Microsoft YaHei", "微软雅黑", "Segoe UI", "Arial" };
+            }
+
+            static bool textCoreChecked;
+            static PropertyInfo textCoreDefaultSettings;
+            static MethodInfo textCoreGetCachedFontAsset;
+
+            static bool TryGetTextCoreCache(out object settings, out MethodInfo getCached)
+            {
+                if (!textCoreChecked)
+                {
+                    textCoreChecked = true;
+                    try
+                    {
+                        var rt = typeof(GUIStyle).Assembly.GetType("UnityEngine.RuntimeTextSettings");
+                        if (rt != null)
+                        {
+                            textCoreDefaultSettings = rt.GetProperty("defaultTextSettings", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                            for (var t = rt; t != null && textCoreGetCachedFontAsset == null; t = t.BaseType)
+                                textCoreGetCachedFontAsset = t.GetMethod("GetCachedFontAsset", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, new[] { typeof(Font) }, null);
+                        }
+                    }
+                    catch
+                    {
+                        textCoreDefaultSettings = null;
+                        textCoreGetCachedFontAsset = null;
+                    }
+                }
+                getCached = textCoreGetCachedFontAsset;
+                if (textCoreDefaultSettings == null || getCached == null)
+                {
+                    settings = null;
+                    return false;
+                }
+                try
+                {
+                    settings = textCoreDefaultSettings.GetValue(null, null);
+                    return settings != null;
+                }
+                catch
+                {
+                    settings = null;
+                    return false;
+                }
+            }
+
+            // Unity 6 IMGUI converts Font via TextCore (FontAsset.CreateFontAsset(font.name, "Regular", 90)).
+            // CreateDynamicFontFromOSFont leaves font.name empty, so bind the first candidate TextCore resolves.
+            static bool BindTextCoreFontName(Font font, string[] candidates)
+            {
+                if (font == null || candidates == null || candidates.Length == 0)
+                    return false;
+                if (!TryGetTextCoreCache(out var settings, out var getCached))
+                {
+                    font.name = candidates[0];
+                    return true;
+                }
+                var probed = false;
+                foreach (var candidate in candidates)
+                {
+                    if (string.IsNullOrEmpty(candidate))
+                        continue;
+                    font.name = candidate;
+                    try
+                    {
+                        var asset = getCached.Invoke(settings, new object[] { font });
+                        probed = true;
+                        if (asset is UnityEngine.Object uo && uo != null)
+                            return true;
+                    }
+                    catch
+                    {
+                        if (!probed)
+                            return true;
+                    }
+                }
+                return false;
+            }
+
             private Font LoadFieldFont(bool zhCn)
             {
-                var names = zhCn
-                    ? new[] { "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Segoe UI", "Helvetica Neue", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial" }
-                    : new[] { "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans CJK KR", "NanumGothic", "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", "Helvetica Neue", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial" };
+                var names = FieldFontCandidates(zhCn, IsMacPlatform(), IsLinuxPlatform());
                 try
                 {
                     var font = CreateDynamicFont(names, Scale(globalFontSize));
-                    if (font != null && font.dynamic && HasCharacter(font, 'a'))
+                    if (font != null)
                     {
-                        font.hideFlags = HideFlags.HideAndDontSave;
-                        return font;
+                        if (font.dynamic && HasCharacter(font, 'a') && BindTextCoreFontName(font, names))
+                        {
+                            font.hideFlags = HideFlags.HideAndDontSave;
+                            return font;
+                        }
+                        Destroy(font);
                     }
                 }
                 catch (Exception e)
