@@ -126,11 +126,7 @@ namespace MelonLoader
         }
 
         static readonly StringComparison PathComparison =
-#if NET6_0_OR_GREATER
-            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-#else
-            Path.DirectorySeparatorChar == '\\' || Environment.OSVersion.Platform == PlatformID.MacOSX ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-#endif
+            MelonUtils.IsWindows || MelonUtils.IsMac ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         internal static bool SamePath(string a, string b) => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), PathComparison);
 

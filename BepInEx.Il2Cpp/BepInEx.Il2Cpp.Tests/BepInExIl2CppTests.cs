@@ -11,6 +11,8 @@ using BepInEx.Unity.IL2CPP;
 using dnlib.DotNet;
 using Xunit;
 
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 // Top-level test plugin fixtures scanned by dnlib in PluginScannerTests.
 namespace BepInEx.Il2Cpp.Tests.Fixtures
 {
@@ -394,8 +396,10 @@ namespace BepInEx.Il2Cpp.Tests
     {
         sealed class CaptureListener : ILogListener
         {
-            public List<LogEventArgs> Events { get; } = new List<LogEventArgs>();
-            public void LogEvent(object sender, LogEventArgs eventArgs) => Events.Add(eventArgs);
+            private readonly object _gate = new object();
+            private readonly List<LogEventArgs> _events = new List<LogEventArgs>();
+            public LogEventArgs[] Events { get { lock (_gate) return _events.ToArray(); } }
+            public void LogEvent(object sender, LogEventArgs eventArgs) { lock (_gate) _events.Add(eventArgs); }
             public void Dispose() { }
         }
 

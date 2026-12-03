@@ -24,6 +24,8 @@ namespace Il2CppRuntime.Tests
             var dirs = new[] { meta["MelonNet6Dir"], meta["UmmNet6Dir"], meta["RefLibsDir"] };
             AssemblyLoadContext.Default.Resolving += (ctx, name) =>
             {
+                if (name.Name == "mscorlib")
+                    return ctx.LoadFromAssemblyName(new AssemblyName("mscorlib"));
                 if (name.Name == "UnityEngine.CoreModule")
                     return ctx.LoadFromAssemblyPath(Path.Combine(meta["RefLibsDir"], "UnityEngine.CoreModule-nstrip.dll"));
                 foreach (var dir in dirs)

@@ -23,7 +23,7 @@ namespace BepInEx.Unity.IL2CPP.Utils.Collections
     public class ManagedEnumerator : Il2CppSystem.Object
     {
         static readonly object registerLock = new object();
-        static bool registered;
+        static volatile bool registered;
         readonly IEnumerator enumerator;
 
         public ManagedEnumerator(IntPtr ptr) : base(ptr) { }

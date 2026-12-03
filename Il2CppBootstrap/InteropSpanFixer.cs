@@ -360,7 +360,7 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             {
                 var x = code[j];
                 var flow = x.OpCode.FlowControl;
-                if (flow == FlowControl.Branch || flow == FlowControl.Return || flow == FlowControl.Throw || x.OpCode == OpCodes.Jmp)
+                if (flow == FlowControl.Branch || flow == FlowControl.Cond_Branch || flow == FlowControl.Return || flow == FlowControl.Throw || x.OpCode == OpCodes.Jmp)
                     return null;
                 if (!StackEffect(method, x, out int pop, out int push))
                     return null;

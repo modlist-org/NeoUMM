@@ -33,7 +33,7 @@
     <AssemblyMetadata Include="TextRenderingStubPath" Value="$(MSBuildProjectDirectory)/../Il2CppStubs/UnityEngine.TextRenderingModule/bin/$(Configuration)/net6.0/UnityEngine.TextRenderingModule.dll" />
     <AssemblyMetadata Include="RefLibsDir" Value="$(PkgIl2CppInterop_ReferenceLibs)/lib/net6.0" />
     <AssemblyMetadata Include="IlManipulatorsDir" Value="$(MSBuildProjectDirectory)/../Harmony/ILManipulators/bin/$(Configuration)/net35" />
-    <AssemblyMetadata Include="HarmonyFatDir" Value="$(MSBuildProjectDirectory)/../Harmony/Harmony/bin/$(Configuration)Fat/net35" />
+    <AssemblyMetadata Include="HarmonyFatDir" Value="$(MSBuildProjectDirectory)/../Harmony/Harmony/bin/ReleaseFat/net35" />
   </ItemGroup>
 
 </Project>

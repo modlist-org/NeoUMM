@@ -552,7 +552,12 @@ namespace MelonLoader
             path = Path.GetFullPath(path);
             try
             {
-                return LoadMelonAssembly(path, Assembly.LoadFrom(path), loadMelons);
+#if IL2CPP
+                var assembly = Assembly.LoadFrom(InteropNames.Prepare(path, MelonLoader.Utils.MelonEnvironment.Il2CppAssembliesDirectory));
+#else
+                var assembly = Assembly.LoadFrom(path);
+#endif
+                return LoadMelonAssembly(path, assembly, loadMelons);
             }
             catch (Exception ex)
             {
