@@ -61,6 +61,8 @@ namespace UnityModManagerNet
                 try
                 {
                     iconFont = LoadFont(path);
+                    if (iconFont != null)
+                        iconFont.hideFlags = HideFlags.HideAndDontSave;
                     iconStyle = new GUIStyle { font = iconFont, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Overflow, wordWrap = false };
                 }
                 catch (System.Exception e)

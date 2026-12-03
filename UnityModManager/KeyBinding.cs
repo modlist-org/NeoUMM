@@ -193,7 +193,7 @@ namespace UnityModManagerNet
                     return;
 
                 var currentKeyboard = currentKeyboardPI.GetValue(null, null);
-                if (currentKeyboard != keyboard)
+                if (!Equals(currentKeyboard, keyboard))
                 {
                     keyboard = currentKeyboard;
 
@@ -219,6 +219,13 @@ namespace UnityModManagerNet
 
                         hasErrors = hasErrors || keyControlCtrl == null || keyControlShift == null || keyControlAlt == null;
                     }
+                    else
+                    {
+                        keyControlCtrl = null;
+                        keyControlShift = null;
+                        keyControlAlt = null;
+                        keyControlEscape = null;
+                    }
                 }
             }
         }
@@ -227,7 +234,7 @@ namespace UnityModManagerNet
         {
             if (LegacyInputDisabled)
             {
-                return !hasErrors && (bool)isPressedPI.GetValue(keyControlCtrl, null);
+                return !hasErrors && keyControlCtrl != null && (bool)isPressedPI.GetValue(keyControlCtrl, null);
             }
             else
             {
@@ -239,7 +246,7 @@ namespace UnityModManagerNet
         {
             if (LegacyInputDisabled)
             {
-                return !hasErrors && (bool)isPressedPI.GetValue(keyControlShift, null);
+                return !hasErrors && keyControlShift != null && (bool)isPressedPI.GetValue(keyControlShift, null);
             }
             else
             {
@@ -251,7 +258,7 @@ namespace UnityModManagerNet
         {
             if (LegacyInputDisabled)
             {
-                return !hasErrors && (bool)isPressedPI.GetValue(keyControlAlt, null);
+                return !hasErrors && keyControlAlt != null && (bool)isPressedPI.GetValue(keyControlAlt, null);
             }
             else
             {

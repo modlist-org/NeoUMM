@@ -271,7 +271,14 @@ namespace UnityModManagerNet
                     www.SetRequestHeader("Application-Version", version.ToString());
                     www.SetRequestHeader("Application-Name", "UnityModManager");
                 }
-                yield return www.Send();
+                var send = typeof(UnityWebRequest).GetMethod("SendWebRequest", Type.EmptyTypes)
+                    ?? typeof(UnityWebRequest).GetMethod("Send", Type.EmptyTypes);
+                if (send == null)
+                {
+                    Logger.Log("UnityWebRequest.SendWebRequest/Send not found.");
+                    yield break;
+                }
+                yield return send.Invoke(www, null);
 
                 bool failed;
                 var getResult = typeof(UnityWebRequest).GetMethod("get_result");
@@ -285,7 +292,12 @@ namespace UnityModManagerNet
                     var isError = unityVersion.Major >= 2017
                         ? typeof(UnityWebRequest).GetMethod("get_isNetworkError")
                         : typeof(UnityWebRequest).GetMethod("get_isError");
-                    failed = isError == null || (bool)isError.Invoke(www, null);
+                    var isHttpError = unityVersion.Major >= 2017
+                        ? typeof(UnityWebRequest).GetMethod("get_isHttpError")
+                        : null;
+                    failed = isError == null
+                        || (bool)isError.Invoke(www, null)
+                        || (isHttpError != null && (bool)isHttpError.Invoke(www, null));
                 }
 
                 if (failed)

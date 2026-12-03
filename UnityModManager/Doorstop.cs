@@ -17,7 +17,7 @@ namespace Doorstop
         /// program a mod starts would get it too, and it breaks them: tar writes the archive to its output instead of
         /// extracting it, so ADOFAI Renderer's FFmpeg download hangs. Other preloads (the Steam overlay) stay.
         /// </summary>
-        static void UnpreloadDoorstop()
+        internal static void UnpreloadDoorstop()
         {
             foreach (var name in new[] { "LD_PRELOAD", "DYLD_INSERT_LIBRARIES" })
             {
@@ -27,7 +27,8 @@ namespace Doorstop
                     if (string.IsNullOrEmpty(value) || value.IndexOf("doorstop", StringComparison.OrdinalIgnoreCase) < 0)
                         continue;
                     var kept = new System.Collections.Generic.List<string>();
-                    foreach (var lib in value.Split(new[] { ':', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                    var seps = name == "DYLD_INSERT_LIBRARIES" ? new[] { ':' } : new[] { ':', ' ' };
+                    foreach (var lib in value.Split(seps, StringSplitOptions.RemoveEmptyEntries))
                         if (Path.GetFileName(lib).IndexOf("doorstop", StringComparison.OrdinalIgnoreCase) < 0)
                             kept.Add(lib);
                     Environment.SetEnvironmentVariable(name, kept.Count == 0 ? null : string.Join(":", kept.ToArray()));

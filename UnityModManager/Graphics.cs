@@ -85,7 +85,7 @@ namespace UnityModManagerNet
         {
             try
             {
-                if (filepath.EndsWith(".png") || filepath.EndsWith(".jpg"))
+                if (filepath.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || filepath.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
                 {
 #if IL2CPP
                     var tex = CreateTexture2D(2, 2, TextureFormat.ARGB32, true, true);
@@ -95,6 +95,7 @@ namespace UnityModManagerNet
                     tex.name = Path.GetFileNameWithoutExtension(filepath);
                     if (LoadImage(tex, System.IO.File.ReadAllBytes(filepath)))
                         return tex;
+                    UnityEngine.Object.Destroy(tex);
                 }
                 else
                 {
@@ -151,6 +152,8 @@ namespace UnityModManagerNet
             texColors = tex.GetPixels();
 #endif
             newColors = new Color[newWidth * newHeight];
+            if (useBilinear && (tex.width <= 1 || tex.height <= 1))
+                useBilinear = false;
             if (useBilinear)
             {
                 ratioX = 1.0f / ((float)newWidth / (tex.width - 1));
@@ -210,7 +213,9 @@ namespace UnityModManagerNet
                 }
             }
 
-            tex.Resize(newWidth, newHeight);
+            var reinit = typeof(Texture2D).GetMethod("Reinitialize", new[] { typeof(int), typeof(int) })
+                ?? typeof(Texture2D).GetMethod("Resize", new[] { typeof(int), typeof(int) });
+            reinit?.Invoke(tex, new object[] { newWidth, newHeight });
             tex.SetPixels(newColors);
             tex.Apply();
 
@@ -220,44 +225,54 @@ namespace UnityModManagerNet
 
         public static void BilinearScale(System.Object obj)
         {
-            ThreadData threadData = (ThreadData)obj;
-            for (var y = threadData.start; y < threadData.end; y++)
+            try
             {
-                int yFloor = (int)Mathf.Floor(y * ratioY);
-                var y1 = yFloor * w;
-                var y2 = (yFloor + 1) * w;
-                var yw = y * w2;
-
-                for (var x = 0; x < w2; x++)
+                ThreadData threadData = (ThreadData)obj;
+                for (var y = threadData.start; y < threadData.end; y++)
                 {
-                    int xFloor = (int)Mathf.Floor(x * ratioX);
-                    var xLerp = x * ratioX - xFloor;
-                    newColors[yw + x] = ColorLerpUnclamped(ColorLerpUnclamped(texColors[y1 + xFloor], texColors[y1 + xFloor + 1], xLerp),
-                        ColorLerpUnclamped(texColors[y2 + xFloor], texColors[y2 + xFloor + 1], xLerp), y * ratioY - yFloor);
+                    int yFloor = (int)Mathf.Floor(y * ratioY);
+                    var y1 = yFloor * w;
+                    var y2 = (yFloor + 1) * w;
+                    var yw = y * w2;
+
+                    for (var x = 0; x < w2; x++)
+                    {
+                        int xFloor = (int)Mathf.Floor(x * ratioX);
+                        var xLerp = x * ratioX - xFloor;
+                        newColors[yw + x] = ColorLerpUnclamped(ColorLerpUnclamped(texColors[y1 + xFloor], texColors[y1 + xFloor + 1], xLerp),
+                            ColorLerpUnclamped(texColors[y2 + xFloor], texColors[y2 + xFloor + 1], xLerp), y * ratioY - yFloor);
+                    }
                 }
             }
-
-            mutex.WaitOne();
-            finishCount++;
-            mutex.ReleaseMutex();
+            finally
+            {
+                mutex.WaitOne();
+                finishCount++;
+                mutex.ReleaseMutex();
+            }
         }
 
         public static void PointScale(System.Object obj)
         {
-            ThreadData threadData = (ThreadData)obj;
-            for (var y = threadData.start; y < threadData.end; y++)
+            try
             {
-                var thisY = (int)(ratioY * y) * w;
-                var yw = y * w2;
-                for (var x = 0; x < w2; x++)
+                ThreadData threadData = (ThreadData)obj;
+                for (var y = threadData.start; y < threadData.end; y++)
                 {
-                    newColors[yw + x] = texColors[(int)(thisY + ratioX * x)];
+                    var thisY = (int)(ratioY * y) * w;
+                    var yw = y * w2;
+                    for (var x = 0; x < w2; x++)
+                    {
+                        newColors[yw + x] = texColors[(int)(thisY + ratioX * x)];
+                    }
                 }
             }
-
-            mutex.WaitOne();
-            finishCount++;
-            mutex.ReleaseMutex();
+            finally
+            {
+                mutex.WaitOne();
+                finishCount++;
+                mutex.ReleaseMutex();
+            }
         }
 
         private static Color ColorLerpUnclamped(Color c1, Color c2, float value)

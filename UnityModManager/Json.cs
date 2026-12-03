@@ -63,7 +63,8 @@ namespace TinyJson
             }
 
             //Parse the thing!
-            return (T)ParseValue(typeof(T), stringBuilder.ToString());
+            var result = ParseValue(typeof(T), stringBuilder.ToString());
+            return result == null ? default(T) : (T)result;
         }
 
         static int AppendUntilStringEnd(bool appendEscapeCharacter, int startIdx, string json)
@@ -192,7 +193,7 @@ namespace TinyJson
                 }
                 catch
                 {
-                    return 0;
+                    return Enum.ToObject(type, 0);
                 }
             }
             if (type.IsArray)
@@ -248,7 +249,7 @@ namespace TinyJson
                         continue;
                     string keyValue = elems[i].Substring(1, elems[i].Length - 2);
                     object val = ParseValue(valueType, elems[i + 1]);
-                    dictionary.Add(keyValue, val);
+                    dictionary[keyValue] = val;
                 }
                 return dictionary;
             }
@@ -275,7 +276,11 @@ namespace TinyJson
                     return null;
                 var dict = new Dictionary<string, object>(elems.Count / 2);
                 for (int i = 0; i < elems.Count; i += 2)
-                    dict.Add(elems[i].Substring(1, elems[i].Length - 2), ParseAnonymousValue(elems[i + 1]));
+                {
+                    if (elems[i].Length < 2)
+                        continue;
+                    dict[elems[i].Substring(1, elems[i].Length - 2)] = ParseAnonymousValue(elems[i + 1]);
+                }
                 return dict;
             }
             if (json[0] == '[' && json[json.Length - 1] == ']')
@@ -408,9 +413,14 @@ namespace TinyJson
                         stringBuilder.Append(str[i]);
                 stringBuilder.Append('"');
             }
-            else if (type == typeof(byte) || type == typeof(int))
+            else if (type == typeof(sbyte) || type == typeof(byte) || type == typeof(short) || type == typeof(ushort)
+                || type == typeof(int) || type == typeof(uint) || type == typeof(long) || type == typeof(ulong))
             {
                 stringBuilder.Append(item.ToString());
+            }
+            else if (type == typeof(decimal))
+            {
+                stringBuilder.Append(((decimal)item).ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             else if (type == typeof(float))
             {
@@ -465,9 +475,8 @@ namespace TinyJson
                         isFirst = false;
                     else
                         stringBuilder.Append(',');
-                    stringBuilder.Append('\"');
-                    stringBuilder.Append((string)key);
-                    stringBuilder.Append("\":");
+                    AppendValue(stringBuilder, (string)key);
+                    stringBuilder.Append(':');
                     AppendValue(stringBuilder, dict[key]);
                 }
                 stringBuilder.Append('}');

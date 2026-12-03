@@ -58,6 +58,8 @@ namespace UnityModManagerNet
         {
             game = null;
             id = null;
+            if (string.IsNullOrEmpty(url))
+                return false;
             var regex = new Regex(@"https:\/\/www\.nexusmods\.com\/(\w+)\/mods\/(\d+)", RegexOptions.IgnoreCase);
             var matches = regex.Matches(url);
             foreach (Match match in matches)
@@ -162,7 +164,7 @@ namespace UnityModManagerNet
         /// </summary>
         internal static void WriteAtomic(string path, Action<Stream> write)
         {
-            var tmp = path + ".tmp";
+            var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 using (var stream = File.Create(tmp))

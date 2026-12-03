@@ -1047,7 +1047,7 @@ namespace UnityModManagerNet
                     {
                         throw new Exception($"Field '{param[0]}' not found. Insert # at the beginning for properties.");
                     }
-                    if (!dependsOnField.FieldType.IsPrimitive && !dependsOnField.FieldType.IsEnum)
+                    if (!dependsOnField.FieldType.IsPrimitive && !dependsOnField.FieldType.IsEnum && dependsOnField.FieldType != typeof(string))
                     {
                         throw new Exception($"Type '{dependsOnField.FieldType.Name}' is not supported.");
                     }
@@ -1062,10 +1062,10 @@ namespace UnityModManagerNet
                                 throw new Exception($"Value '{param[1]}' cannot be parsed.");
                             }
                         }
-                        catch (Exception e)
+                        catch (Exception)
                         {
                             mod.Logger.Log($"Parse value VisibleOn/InvisibleOn({str})");
-                            throw e;
+                            throw;
                         }
                     }
                     else if (dependsOnField.FieldType == typeof(string))
@@ -1082,15 +1082,15 @@ namespace UnityModManagerNet
                                 throw new Exception($"Value '{param[1]}' cannot be parsed.");
                             }
                         }
-                        catch (Exception e)
+                        catch (Exception)
                         {
                             mod.Logger.Log($"Parse value VisibleOn/InvisibleOn({str})");
-                            throw e;
+                            throw;
                         }
                     }
 
                     var value = dependsOnField.GetValue(container);
-                    return value.GetHashCode() == dependsOnValue.GetHashCode();
+                    return Equals(value, dependsOnValue);
                 }
                 else
                 {
@@ -1100,7 +1100,7 @@ namespace UnityModManagerNet
                     {
                         throw new Exception($"Property '{param[0]}' not found.");
                     }
-                    if (!dependsOnProperty.PropertyType.IsPrimitive && !dependsOnProperty.PropertyType.IsEnum)
+                    if (!dependsOnProperty.PropertyType.IsPrimitive && !dependsOnProperty.PropertyType.IsEnum && dependsOnProperty.PropertyType != typeof(string))
                     {
                         throw new Exception($"Type '{dependsOnProperty.PropertyType.Name}' is not supported.");
                     }
@@ -1115,10 +1115,10 @@ namespace UnityModManagerNet
                                 throw new Exception($"Value '{param[1]}' cannot be parsed.");
                             }
                         }
-                        catch (Exception e)
+                        catch (Exception)
                         {
                             mod.Logger.Log($"Parse value VisibleOn/InvisibleOn({str})");
-                            throw e;
+                            throw;
                         }
                     }
                     else if (dependsOnProperty.PropertyType == typeof(string))
@@ -1135,15 +1135,15 @@ namespace UnityModManagerNet
                                 throw new Exception($"Value '{param[1]}' cannot be parsed.");
                             }
                         }
-                        catch (Exception e)
+                        catch (Exception)
                         {
                             mod.Logger.Log($"Parse value VisibleOn/InvisibleOn({str})");
-                            throw e;
+                            throw;
                         }
                     }
 
                     var value = dependsOnProperty.GetValue(container, null);
-                    return value.GetHashCode() == dependsOnValue.GetHashCode();
+                    return Equals(value, dependsOnValue);
                 }
             }
 
@@ -1196,7 +1196,7 @@ namespace UnityModManagerNet
                 Instance.mTooltip = new GUIContent(str);
             }
 
-            private static bool Draw(object container, Type type, ModEntry mod, DrawFieldMask defaultMask, int unique)
+            private static bool Draw(object container, Type type, ModEntry mod, DrawFieldMask defaultMask, int unique, Action onChange = null)
             {
                 bool changed = false;
                 var options = new List<GUILayoutOption>();
@@ -1369,13 +1369,17 @@ namespace UnityModManagerNet
                             if (box)
                                 GUILayout.BeginVertical("box");
                             var val = f.GetValue(container);
-                            if (typeof(UnityEngine.Object).IsAssignableFrom(f.FieldType) && val is UnityEngine.Object obj)
+                            if (val == null)
+                            {
+                                GUILayout.Label("null", GUILayout.ExpandWidth(false));
+                            }
+                            else if (typeof(UnityEngine.Object).IsAssignableFrom(f.FieldType) && val is UnityEngine.Object obj)
                             {
                                 GUILayout.Label(obj.name, GUILayout.ExpandWidth(false));
                             }
                             else
                             {
-                                if (Draw(val, f.FieldType, mod, defaultMask, f.Name.GetHashCode() + a.Unique != 0 ? a.Unique : unique))
+                                if (Draw(val, f.FieldType, mod, defaultMask, f.Name.GetHashCode() + (a.Unique != 0 ? a.Unique : unique), onChange))
                                 {
                                     changed = true;
                                     f.SetValue(container, val);
@@ -1635,7 +1639,7 @@ namespace UnityModManagerNet
                             else
                             {
                                 values = new object[] { obj };
-                                elementType = obj.GetType();
+                                elementType = f.FieldType;
                             }
 
                             if (values == null)
@@ -1684,7 +1688,7 @@ namespace UnityModManagerNet
                                 var isFloat = elementType == typeof(float) || elementType == typeof(double);
                                 for (int i = 0; i < values.Length; i++)
                                 {
-                                    var val = values[i].ToString();
+                                    var val = values[i]?.ToString() ?? "";
                                     if (a.Precision >= 0 && isFloat)
                                     {
                                         if (Double.TryParse(val, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.CurrentInfo, out var num))
@@ -1906,10 +1910,10 @@ namespace UnityModManagerNet
 
                         if (!a.Vertical)
                             GUILayout.Space(Scale(5));
-                        var val = (int)f.GetValue(container);
+                        var val = Convert.ToInt32(f.GetValue(container));
                         if (ToggleMulti(ref val, f.FieldType, null, options.ToArray()))
                         {
-                            f.SetValue(container, val);
+                            f.SetValue(container, Enum.ToObject(f.FieldType, val));
                             changed = true;
                         }
                         if (a.Vertical)
@@ -1937,10 +1941,10 @@ namespace UnityModManagerNet
 
                         if (!a.Vertical)
                             GUILayout.Space(Scale(5));
-                        var val = (int)f.GetValue(container);
+                        var val = Convert.ToInt32(f.GetValue(container));
                         if (PopupToggleMulti(ref val, f.FieldType, fieldName, a.Unique != 0 ? a.Unique : unique, null, options.ToArray()))
                         {
-                            f.SetValue(container, val);
+                            f.SetValue(container, Enum.ToObject(f.FieldType, val));
                             changed = true;
                         }
                         if (a.Vertical)
@@ -2009,6 +2013,17 @@ namespace UnityModManagerNet
                         {
                             f.SetValue(container, k);
                             changed = true;
+                            if (onChange != null)
+                            {
+                                try
+                                {
+                                    onChange();
+                                }
+                                catch (Exception e)
+                                {
+                                    mod.Logger.LogException(e);
+                                }
+                            }
                         }, a.Type == DrawType.KeyBindingNoMod, null, options.ToArray());
 
                         if (a.Vertical)
@@ -2066,7 +2081,7 @@ namespace UnityModManagerNet
             public static void DrawFields<T>(ref T container, ModEntry mod, int unique, DrawFieldMask defaultMask, Action onChange = null) where T : new()
             {
                 object obj = container;
-                var changed = Draw(obj, typeof(T), mod, defaultMask, unique);
+                var changed = Draw(obj, typeof(T), mod, defaultMask, unique, onChange);
                 if (changed)
                 {
                     container = (T)obj;

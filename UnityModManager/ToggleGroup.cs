@@ -32,7 +32,7 @@ namespace UnityModManagerNet
 
                 internal bool Recalculating
                 {
-                    get { return mRecalculateFrame == Time.frameCount; }
+                    get { return mRecalculateFrame == Time.frameCount || mWindowRect.width <= 0; }
                 }
 
                 internal bool mOpened;
@@ -313,7 +313,7 @@ namespace UnityModManagerNet
                     int i = 0;
                     foreach(var f in flags)
                     {
-                        if ((selected & f) == f)
+                        if (f == 0 ? selected == 0 : (selected & f) == f)
                         {
                             first = first >= 0 ? first : i;
                             count++;
@@ -347,14 +347,17 @@ namespace UnityModManagerNet
                         int i = 0;
                         foreach (var str in values)
                         {
-                            var prev = (selected & flags[i]) == flags[i];
+                            var f = flags[i];
+                            var prev = f == 0 ? selected == 0 : (selected & f) == f;
                             var value = GUILayout.Toggle(prev, str);
                             if (value != prev)
                             {
-                                if ((selected & flags[i]) == flags[i])
-                                    newSelected = selected ^ flags[i];
+                                if (f == 0)
+                                    newSelected = 0;
+                                else if (prev)
+                                    newSelected = selected ^ f;
                                 else
-                                    newSelected = selected | flags[i];
+                                    newSelected = selected | f;
                             }
                             i++;
                         }
@@ -571,14 +574,9 @@ namespace UnityModManagerNet
                     allBits |= f;
                 }
                 bool needInvoke = false;
-                if (selected > allBits)
+                if ((selected & ~allBits) != 0)
                 {
-                    selected = allBits;
-                    needInvoke = true;
-                }
-                else if (selected < 0)
-                {
-                    selected = 0;
+                    selected &= allBits;
                     needInvoke = true;
                 }
                 PopupToggleMulti_GUI obj = null;
@@ -769,28 +767,26 @@ namespace UnityModManagerNet
                     allBits |= f;
                 }
                 bool needInvoke = false;
-                if (selected > allBits)
+                if ((selected & ~allBits) != 0)
                 {
-                    selected = allBits;
-                    needInvoke = true;
-                }
-                else if (selected < 0)
-                {
-                    selected = 0;
+                    selected &= allBits;
                     needInvoke = true;
                 }
 
                 int i = 0;
                 foreach (var str in names)
                 {
-                    var prev = (selected & flags[i]) == flags[i];
+                    var f = flags[i];
+                    var prev = f == 0 ? selected == 0 : (selected & f) == f;
                     var value = GUILayout.Toggle(prev, str, style ?? GUI.skin.toggle, option);
                     if (value != prev)
                     {
-                        if ((selected & flags[i]) == flags[i])
-                            selected ^= flags[i];
+                        if (f == 0)
+                            selected = 0;
+                        else if (prev)
+                            selected ^= f;
                         else
-                            selected |= flags[i];
+                            selected |= f;
                         needInvoke = true;
                     }
                     i++;

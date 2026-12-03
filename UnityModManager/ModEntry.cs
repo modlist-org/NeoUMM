@@ -471,7 +471,7 @@ namespace UnityModManagerNet
                                     File.Copy(assemblyPath, assemblyCachePath, true);
                                     if (File.Exists(pdbPath))
                                     {
-                                        File.Copy(pdbPath, assemblyCachePath + ".pdb", true);
+                                        File.Copy(pdbPath, System.IO.Path.ChangeExtension(assemblyCachePath, ".pdb"), true);
                                     }
                                 }
                                 mAssembly = Assembly.LoadFrom(assemblyCachePath);
@@ -612,7 +612,10 @@ namespace UnityModManagerNet
                         OnUpdate = null;
                         OnFixedUpdate = null;
                         OnLateUpdate = null;
+                        OnSessionStart = null;
+                        OnSessionStop = null;
                         CustomRequirements = null;
+                        mCanReload = false;
 
                         if (Load())
                         {
@@ -626,7 +629,7 @@ namespace UnityModManagerNet
                                     {
                                         if (field.GetCustomAttributes(typeof(SaveOnReloadAttribute), true).Any())
                                         {
-                                            var f = t.GetField(field.Name);
+                                            var f = t.GetField(field.Name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                                             if (f != null)
                                             {
                                                 this.Logger.Log($"Copying field '{field.DeclaringType.Name}.{field.Name}'");
@@ -636,7 +639,7 @@ namespace UnityModManagerNet
                                                     {
                                                         if (field.FieldType.IsEnum && f.FieldType.IsEnum)
                                                         {
-                                                            f.SetValue(null, Convert.ToInt32(field.GetValue(null)));
+                                                            f.SetValue(null, Enum.ToObject(f.FieldType, Convert.ToInt32(field.GetValue(null))));
                                                         }
                                                         else if (field.FieldType.IsClass && f.FieldType.IsClass)
                                                         {
@@ -718,9 +721,12 @@ namespace UnityModManagerNet
                 long key = namespaceClassnameMethodname.GetHashCode();
                 if (types != null)
                 {
-                    foreach (var val in types)
+                    unchecked
                     {
-                        key += val.GetHashCode();
+                        foreach (var val in types)
+                        {
+                            key = key * 31 + val.GetHashCode();
+                        }
                     }
                 }
 
@@ -779,7 +785,8 @@ namespace UnityModManagerNet
 
                     Exit:
 
-                    mCache[key] = methodInfo;
+                    if (mAssembly != null)
+                        mCache[key] = methodInfo;
                 }
 
                 return methodInfo;
@@ -792,7 +799,7 @@ namespace UnityModManagerNet
             {
                 if (!string.IsNullOrEmpty(Info.ContentType))
                 {
-                    return new Regex($@"\b{str}\b", RegexOptions.IgnoreCase).IsMatch(Info.ContentType);
+                    return new Regex($@"\b{Regex.Escape(str)}\b", RegexOptions.IgnoreCase).IsMatch(Info.ContentType);
                 }
 
                 return false;

@@ -107,7 +107,8 @@ namespace UnityModManagerNet
             private Rect mWindowRect = new Rect(0, 0, 0, 0);
             private Vector2 mWindowSize = Vector2.zero;
             private Vector2 mExpectedWindowSize = Vector2.zero;
-            private Resolution mCurrentResolution;
+            private int mScreenWidth;
+            private int mScreenHeight;
 
             private GUIContent mTooltip = null;
 
@@ -151,7 +152,7 @@ namespace UnityModManagerNet
             {
                 CalculateWindowPos();
                 FirstLaunch();
-                if (Params.CheckUpdates == 2 || Params.CheckUpdates == 1 && Params.LastUpdateCheck.DayOfYear != DateTime.Now.DayOfYear)
+                if (Params.CheckUpdates == 2 || Params.CheckUpdates == 1 && Params.LastUpdateCheck.Date != DateTime.Today)
                 {
                     CheckModUpdates();
                     CheckInstallerUpdates(Params.AutoUpdate);
@@ -292,6 +293,9 @@ namespace UnityModManagerNet
 #endif
                 }
                 GUI.skin = mSkin;
+#if IL2CPP
+                Il2CppCompat.ClearScrollStack();
+#endif
 
                 bool anyRendered = false;
                 if (mPopupList.Count > 0)
@@ -330,9 +334,10 @@ namespace UnityModManagerNet
 
                 if (mOpened)
                 {
-                    if (mCurrentResolution.width != Screen.currentResolution.width || mCurrentResolution.height != Screen.currentResolution.height)
+                    if (mScreenWidth != Screen.width || mScreenHeight != Screen.height)
                     {
-                        mCurrentResolution = Screen.currentResolution;
+                        mScreenWidth = Screen.width;
+                        mScreenHeight = Screen.height;
                         CalculateWindowPos();
                     }
                     if (mUIScaleChanged)
@@ -499,7 +504,7 @@ namespace UnityModManagerNet
                 GUILayout.FlexibleSpace();
                 for (var i = 0; i < tabs.Length; i++)
                 {
-                    if (IconToggle(tabId == i, TabIcon(tabs[i]), T("tab." + tabs[i].ToLower()), tab, GUILayout.ExpandWidth(false)) && tabId != i)
+                    if (IconToggle(tabId == i, TabIcon(tabs[i]), T("tab." + tabs[i].ToLowerInvariant()), tab, GUILayout.ExpandWidth(false)) && tabId != i)
                         tabId = i;
                 }
                 GUILayout.EndHorizontal();
@@ -629,7 +634,7 @@ namespace UnityModManagerNet
                 string loader = null;
                 foreach (var mod in externalMods)
                 {
-                    if (mModFilter.Length > 0 && mod.Name.IndexOf(mModFilter, StringComparison.OrdinalIgnoreCase) < 0)
+                    if (mModFilter.Length > 0 && (mod.Name ?? "").IndexOf(mModFilter, StringComparison.OrdinalIgnoreCase) < 0)
                         continue;
                     shown++;
                     if (mod.Loader != loader)
@@ -717,6 +722,17 @@ namespace UnityModManagerNet
                     {
                         mod.OnGUI(mod);
                     }
+#if IL2CPP
+                    catch (Il2CppException ex) when (ex.Message != null && ex.Message.IndexOf("ExitGUIException", StringComparison.Ordinal) >= 0)
+                    {
+                        throw;
+                    }
+#else
+                    catch (ExitGUIException)
+                    {
+                        throw;
+                    }
+#endif
                     catch (Exception e)
                     {
                         mod.Logger.LogException("OnGUI", e);
@@ -1304,9 +1320,6 @@ namespace UnityModManagerNet
             
             private static string[] mShowOnStartStrings = { "no", "yes" };
 
-            [Obsolete]
-            private static string[] mHotkeyNames = { "CTRL+F10", "ScrollLock", "Num *", "~" };
-
             internal bool GameCursorVisible { get; set; }
             internal CursorLockMode GameCursorLockMode { get; set; }
 
@@ -1429,26 +1442,33 @@ namespace UnityModManagerNet
                     }
                 }
 #else
-                if (value)
+                try
                 {
-                    mCanvas = new GameObject("UMM blocking UI", typeof(Canvas), typeof(GraphicRaycaster));
-                    var canvas = mCanvas.GetComponent<Canvas>();
-                    canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-                    canvas.sortingOrder = Int16.MaxValue;
-                    DontDestroyOnLoad(mCanvas);
-                    var panel = new GameObject("Image", typeof(Image));
-                    panel.transform.SetParent(mCanvas.transform);
-                    var rect = panel.GetComponent<RectTransform>();
-                    rect.anchorMin = new Vector2(0, 0);
-                    rect.anchorMax = new Vector2(1, 1);
-                    rect.offsetMin = Vector2.zero;
-                    rect.offsetMax = Vector2.zero;
-                    panel.GetComponent<Image>().color = new Color(0, 0, 0, 0.3f);
+                    if (value)
+                    {
+                        mCanvas = new GameObject("UMM blocking UI", typeof(Canvas), typeof(GraphicRaycaster));
+                        var canvas = mCanvas.GetComponent<Canvas>();
+                        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                        canvas.sortingOrder = Int16.MaxValue;
+                        DontDestroyOnLoad(mCanvas);
+                        var panel = new GameObject("Image", typeof(Image));
+                        panel.transform.SetParent(mCanvas.transform);
+                        var rect = panel.GetComponent<RectTransform>();
+                        rect.anchorMin = new Vector2(0, 0);
+                        rect.anchorMax = new Vector2(1, 1);
+                        rect.offsetMin = Vector2.zero;
+                        rect.offsetMax = Vector2.zero;
+                        panel.GetComponent<Image>().color = new Color(0, 0, 0, 0.3f);
+                    }
+                    else
+                    {
+                        if (mCanvas)
+                            Destroy(mCanvas);
+                    }
                 }
-                else
+                catch (Exception e)
                 {
-                    if (mCanvas)
-                        Destroy(mCanvas);
+                    Logger.Log($"Could not toggle blocking UI: {e.Message}", "[Manager] [Warning] ");
                 }
 #endif
             }

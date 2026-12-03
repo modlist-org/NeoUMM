@@ -14,7 +14,7 @@ namespace UnityModManagerNet
 
             public static void Init()
             {
-                var currentGame = Config.Name.Replace(" ", "").Replace(":", "");
+                var currentGame = (Config.Name ?? "").Replace(" ", "").Replace(":", "");
                 foreach (var t in typeof(GameScripts).GetNestedTypes(BindingFlags.NonPublic))
                 {
                     if (t.IsClass && t.IsSubclassOf(typeof(GameScript)) && t.Name == currentGame)

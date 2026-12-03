@@ -53,8 +53,12 @@ namespace UnityModManagerNet
             count += Replace(M(typeof(GUILayoutGroup), "GetLast"), nameof(GetLastPrefix));
             count += Replace(M(typeof(GUILayoutGroup), "PeekNext"), nameof(PeekNextPrefix));
             count += Replace(M(typeof(GUILayoutGroup), "Add", typeof(GUILayoutEntry)), nameof(AddPrefix));
-            count += Replace(M(typeof(GUILayoutUtility), "get_unbalancedgroupscount"), nameof(GetUnbalancedPrefix));
-            count += Replace(M(typeof(GUILayoutUtility), "set_unbalancedgroupscount", typeof(int)), nameof(SetUnbalancedPrefix));
+            getUnbalanced = M(typeof(GUILayoutUtility), "get_unbalancedgroupscount");
+            setUnbalanced = M(typeof(GUILayoutUtility), "set_unbalancedgroupscount", typeof(int));
+            var unbalancedCount = Replace(getUnbalanced, nameof(GetUnbalancedPrefix))
+                + Replace(setUnbalanced, nameof(SetUnbalancedPrefix));
+            unbalancedPatched = unbalancedCount > 0;
+            count += unbalancedCount;
             count += Replace(M(typeof(GUILayoutUtility), "DoGetRect", typeof(GUIContent), typeof(GUIStyle), options), nameof(DoGetRectContentPrefix));
             count += Replace(M(typeof(GUILayout), "Space", typeof(float)), nameof(SpacePrefix));
             count += Replace(M(typeof(GUILayout), "FlexibleSpace"), nameof(FlexibleSpacePrefix));
@@ -413,9 +417,20 @@ namespace UnityModManagerNet
             return false;
         }
 
+        static MethodInfo getUnbalanced, setUnbalanced;
+        static bool unbalancedPatched;
+
+        static void IncrementUnbalancedGroups()
+        {
+            if (unbalancedPatched)
+                unbalancedGroups++;
+            else if (getUnbalanced != null && setUnbalanced != null)
+                setUnbalanced.Invoke(null, new object[] { (int)getUnbalanced.Invoke(null, null) + 1 });
+        }
+
         static GUILayoutGroup BeginLayoutGroup(GUIStyle style, Il2CppReferenceArray<GUILayoutOption> options, Il2CppSystem.Type layoutType)
         {
-            unbalancedGroups++;
+            IncrementUnbalancedGroups();
             var current = GUILayoutUtility.current;
             GUILayoutGroup group;
             var type = Event.current.type;
@@ -441,7 +456,7 @@ namespace UnityModManagerNet
 
         static GUILayoutGroup BeginLayoutArea(GUIStyle style, Il2CppSystem.Type layoutType)
         {
-            unbalancedGroups++;
+            IncrementUnbalancedGroups();
             var current = GUILayoutUtility.current;
             GUILayoutGroup group;
             var type = Event.current.type;
@@ -828,10 +843,21 @@ namespace UnityModManagerNet
                 top.entries[top.entries.Count - 1].consideredForMargin = false;
         }
 
+        static readonly Dictionary<int, (LayoutedWindow state, GUI.WindowFunction del)> windowCache = new Dictionary<int, (LayoutedWindow, GUI.WindowFunction)>();
+
         static Rect DoWindow(int id, Rect screenRect, GUI.WindowFunction func, GUIContent content, GUIStyle style, Il2CppReferenceArray<GUILayoutOption> options)
         {
-            var window = new LayoutedWindow { Func = func, ScreenRect = screenRect, Options = options, Style = style };
-            return GUI.Window(id, screenRect, DelegateSupport.ConvertDelegate<GUI.WindowFunction>(new Action<int>(window.DoWindow)), content, style);
+            if (!windowCache.TryGetValue(id, out var entry))
+            {
+                var state = new LayoutedWindow();
+                entry = (state, DelegateSupport.ConvertDelegate<GUI.WindowFunction>(new Action<int>(state.DoWindow)));
+                windowCache[id] = entry;
+            }
+            entry.state.Func = func;
+            entry.state.ScreenRect = screenRect;
+            entry.state.Options = options;
+            entry.state.Style = style;
+            return GUI.Window(id, screenRect, entry.del, content, style);
         }
 
         // GUI.Window with a function that sets the window's layout group up before drawing it.
@@ -859,7 +885,16 @@ namespace UnityModManagerNet
                 {
                     group.ResetCursor();
                 }
-                Func.Invoke(windowID);
+                int scrollDepth = scrollStack.Count;
+                try
+                {
+                    Func.Invoke(windowID);
+                }
+                finally
+                {
+                    while (scrollStack.Count > scrollDepth)
+                        scrollStack.Pop();
+                }
             }
         }
 
@@ -1126,6 +1161,8 @@ namespace UnityModManagerNet
             return false;
         }
 
+        internal static void ClearScrollStack() => scrollStack.Clear();
+
         static float Clamp(float value, float min, float max) => value > max ? Mathf.Max(max, min) : value < min ? min : value;
 
         static bool ScrollerPrefix(Rect position, float value, float size, float leftValue, float rightValue, GUIStyle slider, GUIStyle thumb,
@@ -1344,13 +1381,33 @@ namespace UnityModManagerNet
         static void SetTooltip(string value) => CallWithString("UnityEngine.GUI::Internal_SetTooltip_Injected", value);
 
         static readonly Dictionary<string, StringCall> icalls = new Dictionary<string, StringCall>();
+        static readonly Dictionary<string, StringPtrCall> ptrIcalls = new Dictionary<string, StringPtrCall>();
 
         delegate void StringCall(ref ManagedSpanWrapper value);
+        delegate void StringPtrCall(IntPtr value);
         // The engine's side of Unity 6's string marshalling: null and "" are told apart by the pointer.
         static void CallWithString(string icall, string value)
         {
             if (!icalls.TryGetValue(icall, out var call))
-                icalls[icall] = call = IL2CPP.ResolveICall<StringCall>(icall);
+            {
+                var ptr = IL2CPP.il2cpp_resolve_icall(icall);
+                call = ptr != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<StringCall>(ptr) : null;
+                icalls[icall] = call;
+            }
+            if (call == null)
+            {
+                var fallbackName = icall.EndsWith("_Injected", StringComparison.Ordinal)
+                    ? icall.Substring(0, icall.Length - "_Injected".Length)
+                    : icall;
+                if (!ptrIcalls.TryGetValue(fallbackName, out var ptrCall))
+                {
+                    var ptr = IL2CPP.il2cpp_resolve_icall(fallbackName);
+                    ptrCall = ptr != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<StringPtrCall>(ptr) : null;
+                    ptrIcalls[fallbackName] = ptrCall;
+                }
+                ptrCall?.Invoke(IL2CPP.ManagedStringToIl2Cpp(value));
+                return;
+            }
             if (string.IsNullOrEmpty(value))
             {
                 var empty = new ManagedSpanWrapper { begin = value == null ? IntPtr.Zero : (IntPtr)1 };

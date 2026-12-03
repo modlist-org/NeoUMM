@@ -61,8 +61,16 @@ namespace UnityModManagerNet
                 tooltipBox = new GUIStyle();
             }
 
+            private static readonly System.Collections.Generic.List<Texture2D> paintedTextures = new System.Collections.Generic.List<Texture2D>();
+
             private void ScaleGUI()
             {
+                for (var i = 0; i < paintedTextures.Count; i++)
+                {
+                    if (paintedTextures[i] != null)
+                        Destroy(paintedTextures[i]);
+                }
+                paintedTextures.Clear();
                 LoadFonts();
                 LoadIconFont();
                 var body = globalFontSize;
@@ -416,7 +424,9 @@ namespace UnityModManagerNet
                 {
                     try
                     {
-                        regularFont = strongFont = Font.CreateDynamicFontFromOSFont(name, Scale(globalFontSize));
+                        regularFont = strongFont = CreateDynamicFont(new[] { name }, Scale(globalFontSize));
+                        if (regularFont != null)
+                            regularFont.hideFlags = HideFlags.HideAndDontSave;
                         strongStyle = FontStyle.Bold;
                         return;
                     }
@@ -438,6 +448,10 @@ namespace UnityModManagerNet
                         // A font loaded from a file has no default size, so every style sets one.
                         regularFont = LoadFont(regular);
                         strongFont = LoadFont(strong);
+                        if (regularFont != null)
+                            regularFont.hideFlags = HideFlags.HideAndDontSave;
+                        if (strongFont != null)
+                            strongFont.hideFlags = HideFlags.HideAndDontSave;
                         strongStyle = FontStyle.Normal;
                         if (regularFont != null && !regularFont.dynamic)
                             fieldFont = LoadFieldFont(CurrentLanguage == "zh-CN");
@@ -464,7 +478,10 @@ namespace UnityModManagerNet
                 {
                     var font = CreateDynamicFont(names, Scale(globalFontSize));
                     if (font != null && font.dynamic && HasCharacter(font, 'a'))
+                    {
+                        font.hideFlags = HideFlags.HideAndDontSave;
                         return font;
+                    }
                 }
                 catch (Exception e)
                 {
@@ -569,6 +586,7 @@ namespace UnityModManagerNet
                         pixels[(h - 1 - y) * w + x] = shade(x + 0.5f, y + 0.5f); // y grows downwards, rows are stored bottom-up
                 tex.SetPixels(pixels);
                 tex.Apply();
+                paintedTextures.Add(tex);
                 return tex;
             }
 

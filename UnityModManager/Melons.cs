@@ -75,7 +75,16 @@ namespace UnityModManagerNet
             // Plugins: DLLs in the folder and in subfolders with a manifest.json. Mods: each MelonLoader mod has its own
             // folder (UMM mods' folders have an Info.json); loose DLLs count too, so the loader can say they aren't loaded.
             static bool HasMelons(string dir)
-                => Directory.Exists(dir) && (Directory.GetFiles(dir, "*.dll").Length > 0 || Directory.GetDirectories(dir).Any(d => File.Exists(Path.Combine(d, "manifest.json")) || (!Directory.GetFiles(d).Any(f => Path.GetFileName(f).ToLowerInvariant().StartsWith("info.json")) && Directory.GetFiles(d, "*.dll").Length > 0 && !BepInExPlugins.ModFolders().Contains(d))));
+                => Directory.Exists(dir) && (Directory.GetFiles(dir, "*.dll").Length > 0 || Directory.GetDirectories(dir).Any(d =>
+                {
+                    var name = Path.GetFileName(d);
+                    if (name.StartsWith("~") || name.StartsWith(".") || name == "Broken" || name == "Retired" || name == "Disabled")
+                        return false;
+                    return File.Exists(Path.Combine(d, "manifest.json"))
+                        || (!Directory.GetFiles(d).Any(f => Path.GetFileName(f).ToLowerInvariant().StartsWith("info.json"))
+                            && Directory.GetFiles(d, "*.dll").Length > 0
+                            && !BepInExPlugins.ModFolders().Contains(d));
+                }));
 
 #if IL2CPP
             static void StartPlugins(string baseDirectory, string gameRoot)

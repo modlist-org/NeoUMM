@@ -19,7 +19,6 @@ namespace UnityModManagerNet
             internal class Window_GUI
             {
                 internal static readonly List<Window_GUI> mList = new List<Window_GUI>();
-                internal readonly HashSet<int> mDestroyCounter = new HashSet<int>();
 
                 private const int MARGIN = 50;
 
@@ -32,7 +31,7 @@ namespace UnityModManagerNet
 
                 private bool Recalculating
                 {
-                    get { return mRecalculateFrame == Time.frameCount; }
+                    get { return mRecalculateFrame == Time.frameCount || mWindowRect.width <= 0; }
                 }
 
                 private bool mOpened;

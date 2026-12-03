@@ -204,11 +204,6 @@ namespace UnityModManagerNet
                 {
                     if (buffer.Count > 0 && !hasErrors)
                     {
-                        if (!File.Exists(filepath))
-                        {
-                            using (File.Create(filepath))
-                            {; }
-                        }
                         using (StreamWriter writer = File.AppendText(filepath))
                         {
                             foreach (var str in buffer)
@@ -228,7 +223,6 @@ namespace UnityModManagerNet
                 }
                 catch (Exception e)
                 {
-                    hasErrors = true;
                     Console.WriteLine(PrefixException + e.ToString());
                     history.Add(PrefixException + e.ToString());
                 }

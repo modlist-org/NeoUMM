@@ -1,0 +1,430 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text;
+using Xunit;
+
+namespace Il2CppRuntime.Tests
+{
+    internal sealed class UmmTestAlc : AssemblyLoadContext
+    {
+        private readonly string il2cppDir;
+        private readonly string refLibsDir;
+
+        public UmmTestAlc(string il2cppDir, string refLibsDir) : base(isCollectible: true)
+        {
+            this.il2cppDir = il2cppDir;
+            this.refLibsDir = refLibsDir;
+        }
+
+        protected override Assembly Load(AssemblyName assemblyName)
+        {
+            var name = assemblyName.Name;
+            if (name == "mscorlib")
+                return Default.LoadFromAssemblyName(new AssemblyName("mscorlib"));
+            if (name == "UnityEngine.CoreModule")
+                return LoadFromAssemblyPath(Path.Combine(refLibsDir, "UnityEngine.CoreModule-nstrip.dll"));
+            if (name == "UnityEngine.IMGUIModule")
+                return LoadFromAssemblyPath(TestPaths.Get("ImGuiStubPath"));
+            if (name == "UnityEngine.TextRenderingModule")
+                return LoadFromAssemblyPath(TestPaths.Get("TextRenderingStubPath"));
+            if (name == "Il2Cppmscorlib")
+                return LoadFromAssemblyPath(Path.Combine(refLibsDir, "Il2Cppmscorlib.dll"));
+
+            var local = Path.Combine(il2cppDir, name + ".dll");
+            if (File.Exists(local))
+                return LoadFromAssemblyPath(local);
+            return null;
+        }
+    }
+
+    public sealed class UmmAssemblyFixture : IDisposable
+    {
+        private readonly string tempRoot;
+        private readonly AssemblyLoadContext alc;
+        public Assembly UmmAssembly { get; }
+
+        public UmmAssemblyFixture()
+        {
+            tempRoot = Path.Combine(Path.GetTempPath(), "neoumm-core-tests-" + Guid.NewGuid().ToString("N"));
+            var il2cppDir = Path.Combine(tempRoot, "il2cpp");
+            Directory.CreateDirectory(il2cppDir);
+
+            var ummBuildDir = TestPaths.Get("UmmNet6Dir");
+            foreach (var dll in Directory.GetFiles(ummBuildDir, "*.dll"))
+            {
+                var fileName = Path.GetFileName(dll);
+                File.Copy(dll, Path.Combine(il2cppDir, fileName), overwrite: true);
+            }
+
+            alc = new UmmTestAlc(il2cppDir, TestPaths.Get("RefLibsDir"));
+            UmmAssembly = alc.LoadFromAssemblyPath(Path.Combine(il2cppDir, "UnityModManager.dll"));
+        }
+
+        public void Dispose()
+        {
+            alc.Unload();
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    public class UnityModManagerCoreTests : IClassFixture<UmmAssemblyFixture>
+    {
+        private readonly Assembly umm;
+
+        public UnityModManagerCoreTests(UmmAssemblyFixture fixture)
+        {
+            umm = fixture.UmmAssembly;
+        }
+
+        private Type UmmType(string fullName) => umm.GetType(fullName, throwOnError: true);
+
+        [Fact]
+        public void TinyJson_ParsesNullsDuplicatesEscapesAndWritesPrimitives()
+        {
+            var parserType = UmmType("TinyJson.JSONParser");
+            var writerType = UmmType("TinyJson.JSONWriter");
+            var fromJson = parserType.GetMethod("FromJson", BindingFlags.Public | BindingFlags.Static);
+            var toJson = writerType.GetMethod("ToJson", BindingFlags.Public | BindingFlags.Static);
+            Assert.NotNull(fromJson);
+            Assert.NotNull(toJson);
+
+            // Null string & null primitive (no NRE)
+            Assert.Null(fromJson.MakeGenericMethod(typeof(string)).Invoke(null, new object[] { "null" }));
+            Assert.Equal(0, (int)fromJson.MakeGenericMethod(typeof(int)).Invoke(null, new object[] { "null" }));
+
+            // Duplicate keys in Dictionary<string, int> and anonymous object (last wins, no ArgumentException)
+            var dict = (Dictionary<string, int>)fromJson.MakeGenericMethod(typeof(Dictionary<string, int>))
+                .Invoke(null, new object[] { "{\"a\":1,\"a\":2}" });
+            Assert.Equal(2, dict["a"]);
+
+            var anon = (Dictionary<string, object>)fromJson.MakeGenericMethod(typeof(object))
+                .Invoke(null, new object[] { "{\"k\":\"first\",\"k\":\"second\"}" });
+            Assert.Equal("second", anon["k"]);
+
+            // Escapes
+            var escaped = (string)fromJson.MakeGenericMethod(typeof(string))
+                .Invoke(null, new object[] { "\"a\\nb\\\"c\\\\d\\u0041\"" });
+            Assert.Equal("a\nb\"c\\dA", escaped);
+
+            // JSONWriter primitives
+            Assert.Equal("1234567890123", (string)toJson.Invoke(null, new object[] { 1234567890123L }));
+            Assert.Equal("42", (string)toJson.Invoke(null, new object[] { (uint)42 }));
+            Assert.Equal("-7", (string)toJson.Invoke(null, new object[] { (short)-7 }));
+            Assert.Equal("12.5", (string)toJson.Invoke(null, new object[] { 12.5m }));
+            Assert.Equal("true", (string)toJson.Invoke(null, new object[] { true }));
+
+            // JSONWriter escaped dictionary keys
+            var keyDict = new Dictionary<string, int> { ["a\"b\\c"] = 1 };
+            var json = (string)toJson.Invoke(null, new object[] { keyDict });
+            Assert.Equal("{\"a\\\"b\\\\c\":1}", json);
+        }
+
+        [Fact]
+        public void ParseVersion_HandlesStandardAndPrereleaseStrings()
+        {
+            var ummType = UmmType("UnityModManagerNet.UnityModManager");
+            var parseVersion = ummType.GetMethod("ParseVersion", BindingFlags.Public | BindingFlags.Static);
+            Assert.NotNull(parseVersion);
+
+            Assert.Equal(new Version(1, 2, 3), parseVersion.Invoke(null, new object[] { "1.2.3" }));
+            Assert.Equal(new Version(1, 2, 3), parseVersion.Invoke(null, new object[] { "1.2.3-beta.1" }));
+            Assert.Equal(new Version(2, 0), parseVersion.Invoke(null, new object[] { "2.0" }));
+            Assert.Equal(new Version(1, 2, 3, 4), parseVersion.Invoke(null, new object[] { "1.2.3.4" }));
+        }
+
+        [Fact]
+        public void TopoSort_OrdersDependenciesAndDetectsCycles()
+        {
+            var ummType = UmmType("UnityModManagerNet.UnityModManager");
+            var modEntryType = UmmType("UnityModManagerNet.UnityModManager+ModEntry");
+            var modInfoType = UmmType("UnityModManagerNet.UnityModManager+ModInfo");
+            var topoSort = ummType.GetMethod("TopoSort", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(topoSort);
+
+            object MakeEntry(string id, string[] loadAfter)
+            {
+                var info = Activator.CreateInstance(modInfoType);
+                modInfoType.GetField("Id").SetValue(info, id);
+                modInfoType.GetField("LoadAfter").SetValue(info, loadAfter ?? Array.Empty<string>());
+                var entry = Activator.CreateInstance(modEntryType, new object[] { info, "" });
+                return entry;
+            }
+
+            // A depends on B, B depends on C -> order must be C, B, A
+            var entryA = MakeEntry("A", new[] { "B" });
+            var entryB = MakeEntry("B", new[] { "C" });
+            var entryC = MakeEntry("C", null);
+            var dictType = typeof(Dictionary<,>).MakeGenericType(typeof(string), modEntryType);
+            var modEntriesField = ummType.GetField("modEntries", BindingFlags.Public | BindingFlags.Static);
+            var list = (System.Collections.IList)modEntriesField.GetValue(null);
+            var saved = list.Cast<object>().ToList();
+            var infoField = modEntryType.GetField("Info");
+            var idField = modInfoType.GetField("Id");
+            try
+            {
+                // A depends on B, B depends on C -> order must be C, B, A
+                list.Clear();
+                var mods = (System.Collections.IDictionary)Activator.CreateInstance(dictType);
+                mods["A"] = entryA;
+                mods["B"] = entryB;
+                mods["C"] = entryC;
+                topoSort.Invoke(null, new object[] { mods });
+
+                var order = list.Cast<object>().Select(e => (string)idField.GetValue(infoField.GetValue(e))).ToArray();
+                Assert.Equal(new[] { "C", "B", "A" }, order);
+
+                // Cycle: X -> Y -> X should not infinite-loop
+                list.Clear();
+                var cycleMods = (System.Collections.IDictionary)Activator.CreateInstance(dictType);
+                cycleMods["X"] = MakeEntry("X", new[] { "Y" });
+                cycleMods["Y"] = MakeEntry("Y", new[] { "X" });
+                topoSort.Invoke(null, new object[] { cycleMods });
+
+                var cycleOrder = list.Cast<object>().Select(e => (string)idField.GetValue(infoField.GetValue(e))).ToArray();
+                Assert.Contains("X", cycleOrder);
+                Assert.Contains("Y", cycleOrder);
+            }
+            finally
+            {
+                list.Clear();
+                foreach (var item in saved)
+                    list.Add(item);
+            }
+        }
+
+        [Fact]
+        public void WriteAtomic_WritesAndPreservesOriginalOnFailure()
+        {
+            var utilsType = UmmType("UnityModManagerNet.Utils");
+            var writeAtomic = utilsType.GetMethod("WriteAtomic", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(writeAtomic);
+
+            var dir = Path.Combine(Path.GetTempPath(), "neoumm-atomic-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "test.txt");
+            try
+            {
+                writeAtomic.Invoke(null, new object[] { file, (Action<Stream>)(s =>
+                {
+                    var bytes = Encoding.UTF8.GetBytes("v1");
+                    s.Write(bytes, 0, bytes.Length);
+                })});
+                Assert.Equal("v1", File.ReadAllText(file));
+
+                // Failing write must leave original file intact and clean up temp file
+                var ex = Assert.Throws<TargetInvocationException>(() =>
+                    writeAtomic.Invoke(null, new object[] { file, (Action<Stream>)(_ => throw new InvalidOperationException("boom")) }));
+                Assert.IsType<InvalidOperationException>(ex.InnerException);
+                Assert.Equal("v1", File.ReadAllText(file));
+                Assert.Single(Directory.GetFiles(dir));
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void ParamLoad_And_ModSettingsLoad_HandleXsiNilWithoutReturningNull()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "neoumm-xml-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                // Param.Load with xsi:nil="true"
+                var paramType = UmmType("UnityModManagerNet.UnityModManager+Param");
+                var paramFile = Path.Combine(dir, "Params.xml");
+                File.WriteAllText(paramFile, "<?xml version=\"1.0\" encoding=\"utf-8\"?><Param xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:nil=\"true\" />");
+                var filepathProp = paramType.GetField("filepath", BindingFlags.NonPublic | BindingFlags.Static);
+                var oldPath = filepathProp?.GetValue(null);
+                if (filepathProp != null)
+                {
+                    try
+                    {
+                        filepathProp.SetValue(null, paramFile);
+                        var loaded = paramType.GetMethod("Load", BindingFlags.Public | BindingFlags.Static).Invoke(null, null);
+                        Assert.NotNull(loaded);
+                    }
+                    finally
+                    {
+                        filepathProp.SetValue(null, oldPath);
+                    }
+                }
+
+                // ModSettings.Load with xsi:nil="true"
+                var modSettingsType = UmmType("UnityModManagerNet.UnityModManager+ModSettings");
+                var modEntryType = UmmType("UnityModManagerNet.UnityModManager+ModEntry");
+                var modInfoType = UmmType("UnityModManagerNet.UnityModManager+ModInfo");
+                var info = Activator.CreateInstance(modInfoType);
+                modInfoType.GetField("Id").SetValue(info, "NilTest");
+                var entry = Activator.CreateInstance(modEntryType, new object[] { info, dir });
+                File.WriteAllText(Path.Combine(dir, "Settings.xml"),
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?><ModSettings xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:nil=\"true\" />");
+
+                var loadMethod = modSettingsType.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    .Single(m => m.Name == "Load" && m.GetParameters().Length == 1)
+                    .MakeGenericMethod(modSettingsType);
+                var settings = loadMethod.Invoke(null, new[] { entry });
+                Assert.NotNull(settings);
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void Lang_TranslationAndGameJsonKeyParity()
+        {
+            var uiType = UmmType("UnityModManagerNet.UnityModManager+UI");
+            var tMethod = uiType.GetMethod("T", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(string), typeof(object[]) }, null);
+            var tnMethod = uiType.GetMethod("Tn", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(string), typeof(int) }, null);
+            Assert.NotNull(tMethod);
+            Assert.NotNull(tnMethod);
+
+            var sysLangField = uiType.GetField("systemLanguage", BindingFlags.NonPublic | BindingFlags.Static);
+            var oldSysLang = sysLangField.GetValue(null);
+            sysLangField.SetValue(null, "en");
+            try
+            {
+                // Missing key falls back to key itself
+                Assert.Equal("nonexistent.key", (string)tMethod.Invoke(null, new object[] { "nonexistent.key", Array.Empty<object>() }));
+                Assert.Equal("nonexistent.plural.other", (string)tnMethod.Invoke(null, new object[] { "nonexistent.plural", 2 }));
+            }
+            finally
+            {
+                sysLangField.SetValue(null, oldSysLang);
+            }
+
+            // All lang/game/*.json files have identical key sets
+            var repoRoot = Path.GetFullPath(Path.Combine(TestPaths.Get("UmmNet6Dir"), "..", "..", "..", ".."));
+            var langDir = Path.Combine(repoRoot, "lang", "game");
+            Assert.True(Directory.Exists(langDir), $"Expected lang/game directory at {langDir}");
+
+            var parserType = UmmType("TinyJson.JSONParser");
+            var fromJson = parserType.GetMethod("FromJson", BindingFlags.Public | BindingFlags.Static)
+                .MakeGenericMethod(typeof(Dictionary<string, string>));
+
+            var files = Directory.GetFiles(langDir, "*.json").OrderBy(f => f).ToArray();
+            Assert.True(files.Length >= 2, "Expected at least 2 language files in lang/game");
+
+            // Normalize plural suffixes (.one/.other -> base key) since ko/zh-CN have no .one form.
+            static HashSet<string> BaseKeys(Dictionary<string, string> dict) =>
+                new HashSet<string>(dict.Keys.Select(k =>
+                    k.EndsWith(".one", StringComparison.Ordinal) ? k.Substring(0, k.Length - 4)
+                    : k.EndsWith(".other", StringComparison.Ordinal) ? k.Substring(0, k.Length - 6)
+                    : k));
+
+            var baseline = (Dictionary<string, string>)fromJson.Invoke(null, new object[] { File.ReadAllText(files[0]) });
+            var baselineKeys = BaseKeys(baseline);
+            for (var i = 1; i < files.Length; i++)
+            {
+                var other = (Dictionary<string, string>)fromJson.Invoke(null, new object[] { File.ReadAllText(files[i]) });
+                var otherKeys = BaseKeys(other);
+                Assert.True(baselineKeys.SetEquals(otherKeys),
+                    $"Key mismatch between {Path.GetFileName(files[0])} and {Path.GetFileName(files[i])}");
+            }
+        }
+
+        [Fact]
+        public void Doorstop_UnpreloadDoorstop_PreservesMacApplicationSupportSpace()
+        {
+            var entryType = UmmType("Doorstop.Entrypoint");
+            var unpreload = entryType.GetMethod("UnpreloadDoorstop", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(unpreload);
+
+            var oldDyld = Environment.GetEnvironmentVariable("DYLD_INSERT_LIBRARIES");
+            var oldLd = Environment.GetEnvironmentVariable("LD_PRELOAD");
+            try
+            {
+                var steamOverlay = "/Users/player/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/gameoverlayrenderer.dylib";
+                var doorstopMac = "/Users/player/Library/Application Support/Game/libdoorstop.dylib";
+                Environment.SetEnvironmentVariable("DYLD_INSERT_LIBRARIES", $"{doorstopMac}:{steamOverlay}");
+                Environment.SetEnvironmentVariable("LD_PRELOAD", "/opt/libdoorstop.so /usr/lib/libother.so");
+
+                unpreload.Invoke(null, null);
+
+                Assert.Equal(steamOverlay, Environment.GetEnvironmentVariable("DYLD_INSERT_LIBRARIES"));
+                Assert.Equal("/usr/lib/libother.so", Environment.GetEnvironmentVariable("LD_PRELOAD"));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("DYLD_INSERT_LIBRARIES", oldDyld);
+                Environment.SetEnvironmentVariable("LD_PRELOAD", oldLd);
+            }
+        }
+
+        [Fact]
+        public void BepInExPlugins_IsPlugin_DetectsMarker()
+        {
+            var bepType = UmmType("UnityModManagerNet.UnityModManager+BepInExPlugins");
+            var isPlugin = bepType.GetMethod("IsPlugin", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(isPlugin);
+
+            var dir = Path.Combine(Path.GetTempPath(), "neoumm-bep-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var yesDll = Path.Combine(dir, "yes.dll");
+                var noDll = Path.Combine(dir, "no.dll");
+                File.WriteAllBytes(yesDll, Encoding.ASCII.GetBytes("header\0BepInPlugin\0footer"));
+                File.WriteAllBytes(noDll, Encoding.ASCII.GetBytes("regular library bytes"));
+
+                Assert.True((bool)isPlugin.Invoke(null, new object[] { yesDll }));
+                Assert.False((bool)isPlugin.Invoke(null, new object[] { noDll }));
+                Assert.False((bool)isPlugin.Invoke(null, new object[] { Path.Combine(dir, "missing.dll") }));
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void ParseNexusUrl_HandlesValidInvalidAndNull()
+        {
+            var ummType = UmmType("UnityModManagerNet.UnityModManager");
+            var parseNexus = ummType.GetMethod("ParseNexusUrl", BindingFlags.Public | BindingFlags.Static);
+            Assert.NotNull(parseNexus);
+
+            var args = new object[] { "https://www.nexusmods.com/skyrim/mods/12345", null, null };
+            Assert.True((bool)parseNexus.Invoke(null, args));
+            Assert.Equal("skyrim", args[1]);
+            Assert.Equal("12345", args[2]);
+
+            var nullArgs = new object[] { null, null, null };
+            Assert.False((bool)parseNexus.Invoke(null, nullArgs));
+
+            var invalidArgs = new object[] { "https://example.com/foo", null, null };
+            Assert.False((bool)parseNexus.Invoke(null, invalidArgs));
+        }
+
+        [Fact]
+        public void ModInfo_And_Release_NullSafeEqualsAndGetHashCode()
+        {
+            var modInfoType = UmmType("UnityModManagerNet.UnityModManager+ModInfo");
+            var a = Activator.CreateInstance(modInfoType);
+            var b = Activator.CreateInstance(modInfoType);
+            Assert.True(a.Equals(b));
+            Assert.Equal(a.GetHashCode(), b.GetHashCode());
+
+            modInfoType.GetField("Id").SetValue(a, "mod-1");
+            Assert.False(a.Equals(b));
+            Assert.False(b.Equals(a));
+
+            var releaseType = UmmType("UnityModManagerNet.UnityModManager+Repository+Release");
+            var r1 = Activator.CreateInstance(releaseType);
+            var r2 = Activator.CreateInstance(releaseType);
+            Assert.True(r1.Equals(r2));
+            Assert.Equal(r1.GetHashCode(), r2.GetHashCode());
+
+            releaseType.GetField("Id").SetValue(r1, "rel-1");
+            Assert.False(r1.Equals(r2));
+            Assert.False(r2.Equals(r1));
+        }
+    }
+}

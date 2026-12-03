@@ -40,7 +40,7 @@ namespace UnityModManagerNet
                 var filepath = data.GetPath(modEntry);
                 try
                 {
-                    var serializer = new XmlSerializer(data.GetType(), attributes);
+                    var serializer = attributes == null ? new XmlSerializer(data.GetType()) : new XmlSerializer(data.GetType(), attributes);
                     Utils.WriteAtomic(filepath, stream =>
                     {
                         using (var writer = new StreamWriter(stream))
@@ -58,27 +58,7 @@ namespace UnityModManagerNet
 
             public static T Load<T>(ModEntry modEntry) where T : ModSettings, new()
             {
-                var t = new T();
-                var filepath = t.GetPath(modEntry);
-                if (File.Exists(filepath))
-                {
-                    try
-                    {
-                        using (var stream = File.OpenRead(filepath))
-                        {
-                            var serializer = new XmlSerializer(typeof(T));
-                            var result = (T)serializer.Deserialize(stream);
-                            return result;
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        modEntry.Logger.Error($"Can't read {filepath}.");
-                        modEntry.Logger.LogException(e);
-                    }
-                }
-
-                return t;
+                return Load<T>(modEntry, null);
             }
 
             public static T Load<T>(ModEntry modEntry, XmlAttributeOverrides attributes) where T : ModSettings, new()
@@ -91,9 +71,9 @@ namespace UnityModManagerNet
                     {
                         using (var stream = File.OpenRead(filepath))
                         {
-                            var serializer = new XmlSerializer(typeof(T), attributes);
+                            var serializer = attributes == null ? new XmlSerializer(typeof(T)) : new XmlSerializer(typeof(T), attributes);
                             var result = (T)serializer.Deserialize(stream);
-                            return result;
+                            return result ?? t;
                         }
                     }
                     catch (Exception e)

@@ -60,6 +60,7 @@ namespace UnityModManagerNet
                         error = "timed out";
                         return -1;
                     }
+                    p.WaitForExit();
                     read.Join(2000);
                     output = text ?? "";
                     lock (err) error = err.ToString().Trim();
@@ -229,7 +230,9 @@ namespace UnityModManagerNet
                         mProviders = found.providers.ToArray();
                     if (found.errors != null && found.errors.Count > 0)
                         mExploreError = string.Join("\n", found.errors.ToArray());
-                    mScrollPosition[tabId] = Vector2.zero;
+                    var exploreTab = Array.IndexOf(tabs, "Explore");
+                    if (exploreTab >= 0 && exploreTab < mScrollPosition.Length)
+                        mScrollPosition[exploreTab] = Vector2.zero;
                 });
             }
 
@@ -264,6 +267,7 @@ namespace UnityModManagerNet
                         Logger.Log("Could not check mod updates with the installer: " + text);
                         return;
                     }
+                    Params.LastUpdateCheck = DateTime.Now;
                     mUpdates = found.updates.ToArray();
                     foreach (var u in mUpdates)
                         Logger.Log(!string.IsNullOrEmpty(u.error) ? $"Update of {u.name} failed: {u.error}" : $"Update: {u.name} {u.from} -> {u.to}" + (u.queued ? " (installed at the next start)" : ""));
@@ -284,6 +288,7 @@ namespace UnityModManagerNet
                         Logger.Log("Could not check for a NeoUMM release: " + text);
                         return;
                     }
+                    Params.LastUpdateCheck = DateTime.Now;
                     if (ParseVersion(found.version) > version)
                     {
                         mNewRelease = found.version;
@@ -447,12 +452,13 @@ namespace UnityModManagerNet
                 GUILayout.BeginHorizontal(fit);
 
                 // Empty when it isn't installed.
+                var slug = mod.slug ?? "";
                 var installed = string.IsNullOrEmpty(mod.installed) ? null : mod.installed;
-                mInstalls.TryGetValue(mod.slug, out var asked);
-                var working = mInstalls.ContainsKey(mod.slug) && asked == null;
+                mInstalls.TryGetValue(slug, out var asked);
+                var working = slug.Length > 0 && mInstalls.ContainsKey(slug) && asked == null;
 
                 // The branches of a mod that has more than one, the picked one lit.
-                if (!mBranches.TryGetValue(mod.slug, out var branch))
+                if (!mBranches.TryGetValue(slug, out var branch))
                     branch = mod.branch;
                 var branches = mod.branches != null && mod.branches.Count > 1;
                 if (branches && !working && asked != "" && !mod.queued)
@@ -460,7 +466,7 @@ namespace UnityModManagerNet
                     GUILayout.BeginHorizontal(segments, GUILayout.ExpandWidth(false));
                     foreach (var b in mod.branches)
                         if (GUILayout.Toggle(b.name == branch, b.name, segment, GUILayout.ExpandWidth(false)) && b.name != branch)
-                            mBranches[mod.slug] = branch = b.name;
+                            mBranches[slug] = branch = b.name;
                     GUILayout.EndHorizontal();
                 }
                 // The version shown is the default branch's, and branches number their own way: on another branch the mod

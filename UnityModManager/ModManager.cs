@@ -86,7 +86,7 @@ namespace UnityModManagerNet
             public ExternalMod(string loader, string name, string version, string detail, string problem, string author = null, string problemArg = null)
             {
                 Loader = loader;
-                Name = name;
+                Name = name ?? "";
                 Version = version;
                 Detail = detail;
                 Problem = problem;
@@ -611,7 +611,9 @@ namespace UnityModManagerNet
 
         // Mods allocate a lot while loading, mostly in Harmony, and the GC would run dozens of times over it. It is off
         // from the first mod to the last, through Unity's GarbageCollector (2018.3+), if nothing else set the mode.
+#if !IL2CPP
         private static PropertyInfo gcMode;
+#endif
 
         private static bool PauseGC()
         {
@@ -636,10 +638,12 @@ namespace UnityModManagerNet
 
         private static void ResumeGC()
         {
+#if !IL2CPP
             // A mod that set the mode meanwhile keeps its setting.
             if (Convert.ToInt32(gcMode.GetValue(null, null)) == 0)
                 gcMode.SetValue(null, Enum.ToObject(gcMode.PropertyType, 1), null);
             Logger.Log($"GC was paused while loading; heap {GC.GetTotalMemory(false) >> 20} MB.");
+#endif
         }
 
         private static void _Start()
