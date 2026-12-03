@@ -13,7 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\MelonLoader\MelonLoader.csproj" SetTargetFramework="TargetFramework=net6.0" />
     <ProjectReference Include="..\Harmony\ILManipulators\ILManipulators.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="..\UnityModManager\UnityModManager.csproj" SetTargetFramework="TargetFramework=net6.0" AdditionalProperties="BuildDist=false" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\UnityModManager\UnityModManager.csproj" SetTargetFramework="TargetFramework=net6.0" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Il2CppStubs\UnityEngine.IMGUIModule\UnityEngine.IMGUIModule.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Il2CppStubs\UnityEngine.TextRenderingModule\UnityEngine.TextRenderingModule.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
