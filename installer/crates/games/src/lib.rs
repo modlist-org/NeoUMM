@@ -36,7 +36,9 @@ pub struct UnityGames;
 pub static UNITY: UnityGames = UnityGames;
 
 fn fs_names(dir: &Path) -> Vec<String> {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+    let mut v: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
 }
 
 /// A Unity player in a folder.
@@ -302,25 +304,11 @@ impl GameModule for UnityGames {
         let mut add = |kind: &str, detail: String| loaders.push(Loader { kind: kind.into(), detail });
         let neoumm_current = if g.runtime == Runtime::Il2cpp {
             let boot = self.bootstrap(g);
-            let cfg_rel = match g.platform {
-                Platform::Windows | Platform::Proton => "doorstop_config.ini",
-                Platform::Linux | Platform::Mac => "run.sh",
-            };
-            let cfg_ok = boot
-                .files
-                .iter()
-                .find(|(rel, _, _)| rel == cfg_rel)
-                .is_some_and(|(_, bytes, _)| hash::sha256_file(&join(r, cfg_rel)).ok() == Some(hash::sha256_bytes(bytes)));
+            let files_ok = !boot.files.is_empty()
+                && boot.files.iter().all(|(rel, bytes, _)| hash::sha256_file(&join(r, rel)).ok() == Some(hash::sha256_bytes(bytes)));
             let dotnet_ok = boot.dotnet.is_some_and(|rid| dotnet::is_installed_in_game(r, rid));
-            let (installed, current) = match neoumm_payload::file(neoumm_payload::IL2CPP_ENTRY) {
-                Some(ours) => {
-                    let dll = join(r, neoumm_payload::IL2CPP_ENTRY);
-                    let present = dll.is_file();
-                    let cur = present && hash::sha256_file(&dll).ok() == Some(hash::sha256_bytes(ours)) && cfg_ok && dotnet_ok;
-                    (present, cur)
-                }
-                None => (exists(r, neoumm_payload::IL2CPP_ENTRY), false),
-            };
+            let installed = exists(r, neoumm_payload::IL2CPP_ENTRY);
+            let current = installed && neoumm_payload::file(neoumm_payload::IL2CPP_ENTRY).is_some() && files_ok && dotnet_ok;
             if installed {
                 add("neoumm", if current { format!("NeoUMM {} (IL2CPP)", neoumm_payload::VERSION) } else { "NeoUMM (another version)".into() });
             }
@@ -554,9 +542,9 @@ impl GameModule for UnityGames {
     }
 
     fn log_paths(&self, g: &GameInstall) -> Vec<PathBuf> {
-        let mut v = vec![g.root.join("UnityModManager/Log.txt")];
+        let mut v = vec![join(&g.root, "UnityModManager/Log.txt")];
         if g.runtime == Runtime::Il2cpp {
-            v.push(g.root.join("UnityModManager/Bootstrap.log"));
+            v.push(join(&g.root, "UnityModManager/Bootstrap.log"));
         }
         // Unity's own log is under the company and product names, which `app.info` holds.
         let info = String::from_utf8_lossy(&read(&g.root, &format!("{}/app.info", data_dir(&g.root).unwrap_or_default()))).into_owned();
@@ -564,10 +552,10 @@ impl GameModule for UnityGames {
         let tail = format!("{}/{}/Player.log", company.trim(), product.trim());
         let home = dirs::home_dir().unwrap_or_default();
         v.push(match g.platform {
-            Platform::Linux => home.join(".config/unity3d").join(tail),
-            Platform::Mac => home.join("Library/Logs").join(tail),
-            Platform::Windows => home.join("AppData/LocalLow").join(tail),
-            Platform::Proton => g.root.join("../../compatdata").join(&g.appid).join("pfx/drive_c/users/steamuser/AppData/LocalLow").join(tail),
+            Platform::Linux => join(&home, &format!(".config/unity3d/{tail}")),
+            Platform::Mac => join(&home, &format!("Library/Logs/{tail}")),
+            Platform::Windows => join(&home, &format!("AppData/LocalLow/{tail}")),
+            Platform::Proton => join(&g.root.join("../.."), &format!("compatdata/{}/pfx/drive_c/users/steamuser/AppData/LocalLow/{tail}", g.appid)),
         });
         v
     }
@@ -709,7 +697,7 @@ fn melon_folders(r: &Path, mut taken: Vec<String>, removed: &[String]) -> MelonF
     let dlls: Vec<String> = loose.iter().filter(|f| is_dll(f)).cloned().collect();
     for dll in dlls {
         let (dir, file) = dll.split_once('/').unwrap_or(("Mods", &dll));
-        let stem = file.split(".dll").next().unwrap_or(file).to_string();
+        let stem = if let Some(i) = file.to_ascii_lowercase().find(".dll") { &file[..i] } else { file }.to_string();
         let files: Vec<String> = loose.iter().filter(|f| **f == dll || (!is_dll(f) && f.strip_prefix(&format!("{dir}/{stem}.")).is_some())).cloned().collect();
         loose.retain(|f| !files.contains(f));
         let folder = name_of(&stem, &mut taken);

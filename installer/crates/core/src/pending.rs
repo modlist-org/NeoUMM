@@ -2,8 +2,9 @@
 //! the game to close (the app watches for it; the CLI has `apply-pending`).
 
 use crate::fsx;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::fs;
 use std::path::Path;
 
 #[allow(clippy::large_enum_variant)]
@@ -26,11 +27,22 @@ pub struct Pending {
 
 pub const FILE: &str = "NeoUMM/pending.json";
 
+/// Waits until no other pending-queue operation runs in this game folder. Separate from `NeoUMM/lock`
+/// so `apply_pending` can hold this lock while calling `Tx::begin`.
+pub fn lock(root: &Path) -> Result<fs::File> {
+    let dir = root.join(crate::DATA_DIR);
+    fs::create_dir_all(&dir)?;
+    let f = fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join("pending.lock"))?;
+    f.lock().context("lock pending queue")?;
+    Ok(f)
+}
+
 pub fn load(root: &Path) -> Pending {
     fsx::read_json(&fsx::join(root, FILE)).unwrap_or(Pending { schema: crate::SCHEMA, ops: Vec::new() })
 }
 
 pub fn push(root: &Path, op: Op) -> Result<()> {
+    let _lock = lock(root)?;
     let mut p = load(root);
     p.schema = crate::SCHEMA;
     p.ops.push(op);

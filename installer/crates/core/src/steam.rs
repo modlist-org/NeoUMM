@@ -1,6 +1,6 @@
 //! Finding Steam games: library folders, app manifests and the launch option, from Steam's VDF text files.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub fn roots() -> Vec<PathBuf> {
     let mut v = Vec::new();
@@ -69,7 +69,10 @@ pub fn values(text: &str, key: &str) -> Vec<String> {
     text.lines()
         .filter_map(|l| {
             let l = l.trim();
-            let rest = l.strip_prefix(&needle)?.trim();
+            if l.len() < needle.len() || !l.is_char_boundary(needle.len()) || !l[..needle.len()].eq_ignore_ascii_case(&needle) {
+                return None;
+            }
+            let rest = l[needle.len()..].trim();
             let v = rest.strip_prefix('"')?.strip_suffix('"')?;
             Some(v.replace("\\\\", "\\"))
         })
@@ -154,11 +157,6 @@ fn app_launch_option(text: &str, appid: &str) -> Option<String> {
     None
 }
 
-pub fn has_compatdata(game_dir: &Path, appid: &str) -> bool {
-    // `<lib>/steamapps/common/<game>` → `<lib>/steamapps/compatdata/<appid>`
-    game_dir.parent().and_then(Path::parent).is_some_and(|s| s.join("compatdata").join(appid).is_dir())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,5 +167,6 @@ mod tests {
         assert_eq!(app_launch_option(vdf, "977950").as_deref(), Some("./run.sh %command%"));
         assert_eq!(app_launch_option(vdf, "1"), None);
         assert_eq!(values("\t\"path\"\t\t\"C:\\\\Steam\"", "path"), vec!["C:\\Steam".to_string()]);
+        assert_eq!(values("\t\"betakey\"\t\t\"publicbeta\"", "BetaKey"), vec!["publicbeta".to_string()]);
     }
 }

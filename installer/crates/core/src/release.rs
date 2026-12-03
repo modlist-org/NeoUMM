@@ -74,15 +74,26 @@ impl Release {
     pub fn install(&self) -> Result<Vec<PathBuf>> {
         let exe = std::env::current_exe()?;
         let dir = exe.parent().context("no folder for this program")?;
+        self.install_in(dir)
+    }
+
+    pub(crate) fn install_in(&self, dir: &Path) -> Result<Vec<PathBuf>> {
         let ext = if cfg!(windows) { ".exe" } else { "" };
+        let plat = platform();
         // Every file is downloaded and checked before any is replaced: never one program new and the other old.
         let mut got = Vec::new();
         for name in ["neoumm-installer", "neoumm"] {
-            let path = dir.join(format!("{name}{ext}"));
-            if !path.is_file() {
+            let file = format!("{name}-{plat}{ext}");
+            let mut targets = Vec::new();
+            for cand in [format!("{name}{ext}"), file.clone()] {
+                let path = dir.join(cand);
+                if path.is_file() && !targets.contains(&path) {
+                    targets.push(path);
+                }
+            }
+            if targets.is_empty() {
                 continue;
             }
-            let file = format!("{name}-{}{ext}", platform());
             let asset = self.assets.iter().find(|a| a.name == file).with_context(|| format!("release {} has no {file}", self.version))?;
             let bytes = get(&asset.browser_download_url)?;
             if let Some(want) = asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")) {
@@ -91,7 +102,9 @@ impl Release {
                     bail!("{file}: sha256 {sha} is not the {want} the release lists");
                 }
             }
-            got.push((path, bytes));
+            for path in targets {
+                got.push((path, bytes.clone()));
+            }
         }
         if got.is_empty() {
             bail!("no NeoUMM program in {}", dir.display());
@@ -132,9 +145,16 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
 /// Removes what [`Release::install`] moved aside last time.
 pub fn clean_old() {
     let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
+    clean_old_in(&dir);
+}
+
+pub(crate) fn clean_old_in(dir: &Path) {
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let plat = platform();
     for name in ["neoumm-installer", "neoumm"] {
-        let ext = if cfg!(windows) { ".exe" } else { "" };
-        let _ = std::fs::remove_file(old(&dir.join(format!("{name}{ext}"))));
+        for cand in [format!("{name}{ext}"), format!("{name}-{plat}{ext}")] {
+            let _ = std::fs::remove_file(old(&dir.join(cand)));
+        }
     }
 }
 
@@ -166,5 +186,32 @@ mod tests {
         assert_eq!(r.version, "26.1.0");
         assert!(r.newer_than("26.0.0") && !r.newer_than("26.1.0") && !r.newer_than("27.0.0"));
         assert_eq!(r.assets[0].digest.as_deref(), Some("sha256:00"));
+    }
+
+    #[test]
+    fn install_and_clean_old_handle_platform_suffix() {
+        let t = tempfile::tempdir().unwrap();
+        let ext = if cfg!(windows) { ".exe" } else { "" };
+        let plat = platform();
+        let bin_name = format!("neoumm-installer-{plat}{ext}");
+        let bin = t.path().join(&bin_name);
+        std::fs::write(&bin, b"old-bin").unwrap();
+        let payload = t.path().join("payload.bin");
+        std::fs::write(&payload, b"new-bin").unwrap();
+        let rel = Release {
+            version: "26.2.0".into(),
+            url: String::new(),
+            assets: vec![Asset {
+                name: bin_name.clone(),
+                browser_download_url: format!("file://{}", payload.display()),
+                digest: Some(format!("sha256:{}", crate::hash::sha256_bytes(b"new-bin"))),
+            }],
+        };
+        let replaced = rel.install_in(t.path()).unwrap();
+        assert_eq!(replaced, vec![bin.clone()]);
+        assert_eq!(std::fs::read(&bin).unwrap(), b"new-bin");
+        assert!(old(&bin).is_file());
+        clean_old_in(t.path());
+        assert!(!old(&bin).exists());
     }
 }

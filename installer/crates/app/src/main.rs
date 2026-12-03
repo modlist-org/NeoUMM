@@ -44,13 +44,14 @@ enum Wizard {
 
 /// What a background job hands back.
 enum Msg {
+    Job(u64, Box<Msg>),
     Detected(Vec<GameInstall>),
-    Scanned(Box<Scan>),
+    Scanned(u64, Box<Scan>),
     /// A page of mods, errors, whether a next page exists, and how many pages there are (when known).
-    Remote(Vec<RemoteMod>, Vec<String>, bool, Option<u64>),
-    Updates(Vec<(String, String, String)>),
+    Remote(u64, Vec<RemoteMod>, Vec<String>, bool, Option<u64>),
+    Updates(u64, Vec<(String, String, String)>),
     /// Installed mods with branches: slug, the branch it is on, all of them.
-    Branches(Vec<(String, String, Vec<Branch>)>),
+    Branches(u64, Vec<(String, String, Vec<Branch>)>),
     Modules(Vec<Module>, Vec<IndexEntry>),
     Running(bool),
     /// The game's queue changed outside the app (the in-game Explore, or the game applying it as it starts).
@@ -112,7 +113,11 @@ struct App {
     runtime_tried: Vec<std::path::PathBuf>,
     /// The failed mods of the last run whose notice was dismissed.
     failed_dismissed: Vec<String>,
-    busy: Vec<String>,
+    next_job: u64,
+    scan_seq: u64,
+    remote_seq: u64,
+    game_seq: u64,
+    busy: Vec<(u64, String)>,
     notice: Option<(String, bool)>,
     search: TextEdit,
     explore: TextEdit,
@@ -158,6 +163,10 @@ fn init() -> App {
         pending_tried: false,
         runtime_tried: Vec::new(),
         failed_dismissed: Vec::new(),
+        next_job: 0,
+        scan_seq: 0,
+        remote_seq: 0,
+        game_seq: 0,
         busy: Vec::new(),
         notice: None,
         search: TextEdit::new(""),
@@ -177,10 +186,12 @@ impl App {
         if self.demo {
             return;
         }
-        self.busy.push(label.to_string());
+        let id = self.next_job;
+        self.next_job += 1;
+        self.busy.push((id, label.to_string()));
         let (tx, waker) = (self.tx.clone(), self.waker.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(f());
+            let _ = tx.send(Msg::Job(id, Box::new(f())));
             if let Some(w) = waker {
                 w();
             }
@@ -193,6 +204,8 @@ impl App {
 
     fn rescan(&mut self, g: GameInstall) {
         *self.watch.lock().unwrap() = Some(g.clone());
+        self.scan_seq += 1;
+        let seq = self.scan_seq;
         self.job(t!("job.reading_folder"), move || {
             let _ = journal::recover(&g.root);
             let setup = module_of(&g).scan_existing(&g);
@@ -201,7 +214,7 @@ impl App {
             if setup.loaders.iter().any(|l| l.kind == "neoumm") {
                 let _ = neoumm_core::game::install_helper(&g.root);
             }
-            Msg::Scanned(Box::new(Scan {
+            Msg::Scanned(seq, Box::new(Scan {
                 mods: layout::scan(&g.root),
                 st: state::load(&g.root).unwrap_or_default(),
                 report: module_of(&g).load_report(&g),
@@ -260,10 +273,14 @@ impl App {
 
     /// Page `page` of the picked providers' mods: each provider's page `page`, together.
     fn go_page(&mut self, page: u64) {
-        let pick = self.provider_tab;
-        let ps: Vec<ProviderConfig> = self.providers().into_iter().filter(|p| p.enabled).enumerate().filter(|(i, _)| pick == 0 || pick == i + 1).map(|(_, p)| p).collect();
+        let enabled: Vec<ProviderConfig> = self.providers().into_iter().filter(|p| p.enabled).collect();
+        let pick = self.provider_tab.min(enabled.len());
+        self.provider_tab = pick;
+        let ps: Vec<ProviderConfig> = enabled.into_iter().enumerate().filter(|(i, _)| pick == 0 || pick == i + 1).map(|(_, p)| p).collect();
         let (q, gid) = (self.explore.text.clone(), self.game_id());
         self.remote_page = page;
+        self.remote_seq += 1;
+        let seq = self.remote_seq;
         self.job(t!("job.fetching_mods"), move || {
             let (mut all, mut errs, mut more, mut pages) = (Vec::new(), Vec::new(), false, Some(0));
             for p in &ps {
@@ -276,7 +293,7 @@ impl App {
                     Err(e) => errs.push(format!("{}: {e:#}", p.name)),
                 }
             }
-            Msg::Remote(all, errs, more, pages.filter(|n| *n > 0))
+            Msg::Remote(seq, all, errs, more, pages.filter(|n| *n > 0))
         });
     }
 
@@ -376,7 +393,15 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
     let mut changed = false;
     while let Ok(msg) = s.rx.try_recv() {
         changed = true;
+        let msg = match msg {
+            Msg::Job(id, inner) => {
+                s.busy.retain(|(j, _)| *j != id);
+                *inner
+            }
+            other => other,
+        };
         match msg {
+            Msg::Job(..) => unreachable!(),
             Msg::Running(r) => {
                 let closed = s.running && !r;
                 s.running = r;
@@ -384,7 +409,8 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     s.pending_tried = false;
                 }
                 // From the folder, not the last read of it: the game may have queued more since.
-                if closed && s.game().is_some_and(|g| !pending::load(&g.root).ops.is_empty()) {
+                if closed && !s.pending_tried && s.game().is_some_and(|g| !pending::load(&g.root).ops.is_empty()) {
+                    s.pending_tried = true;
                     s.change(t!("job.applying_pending"), |g| {
                         ops::apply_pending(g, &|| module_of(g).bootstrap(g), false).map(|n| t!("pending.applied", count = n))
                     });
@@ -397,7 +423,6 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
             }
             Msg::Detected(v) => {
-                s.busy.pop();
                 if !v.is_empty() {
                     let games: Vec<String> = v.iter().map(|g| g.module.clone()).collect();
                     let st = s.settings.clone();
@@ -409,8 +434,10 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
                 s.games = v;
             }
-            Msg::Scanned(x) => {
-                s.busy.pop();
+            Msg::Scanned(seq, x) => {
+                if seq != s.scan_seq {
+                    continue;
+                }
                 // Another loader, no NeoUMM, or files to move (loose MelonLoader mods NeoUMM won't load).
                 let foreign = x.setup.loaders.iter().any(|l| l.kind != "neoumm")
                     || !x.setup.loaders.iter().any(|l| l.kind == "neoumm")
@@ -431,8 +458,8 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     .then(|| (x.runtime.clone().unwrap_or_default(), x.boot.version.clone()));
                 // Which installed mods have branches to choose from (the providers' lists, cached).
                 if !x.st.mods.is_empty() {
-                    let (g, ps) = (x.game.clone(), s.providers());
-                    s.job(t!("job.checking_branches"), move || Msg::Branches(ops::branches(&g, &ps, &g.module).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
+                    let (g, ps, gseq) = (x.game.clone(), s.providers(), s.game_seq);
+                    s.job(t!("job.checking_branches"), move || Msg::Branches(gseq, ops::branches(&g, &ps, &g.module).into_iter().map(|(i, on, b)| (i.slug, on, b)).collect()));
                 }
                 s.scan = Some(*x);
                 // Changes queued while the game ran, and it isn't running now (it closed while the app was shut).
@@ -453,7 +480,6 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
             }
             Msg::SelfUpdated(r) => {
-                s.busy.pop();
                 match r {
                     Ok(Some(v)) => s.notice = Some((t!("release.updated", version = v), false)),
                     Ok(None) => {}
@@ -461,28 +487,30 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     Err(e) => eprintln!("release check: {e}"),
                 }
             }
-            Msg::Remote(v, e, more, pages) => {
-                s.busy.pop();
-                (s.remote, s.remote_errors, s.remote_more, s.remote_pages) = (v, e, more, pages);
+            Msg::Remote(seq, v, e, more, pages) => {
+                if seq == s.remote_seq {
+                    (s.remote, s.remote_errors, s.remote_more, s.remote_pages) = (v, e, more, pages);
+                }
             }
-            Msg::Updates(v) => {
-                s.busy.pop();
+            Msg::Updates(seq, v) => {
+                if seq != s.game_seq {
+                    continue;
+                }
                 if v.is_empty() {
                     s.notice = Some((t!("updates.none").into(), false));
                 }
                 s.updates = v;
             }
-            Msg::Branches(v) => {
-                s.busy.pop();
-                s.branches = v;
+            Msg::Branches(seq, v) => {
+                if seq == s.game_seq {
+                    s.branches = v;
+                }
             }
             Msg::Modules(m, a) => {
-                s.busy.pop();
                 s.installed_modules = m;
                 s.available_modules = a;
             }
             Msg::Done(r) => {
-                s.busy.pop();
                 s.notice = Some(match r {
                     Ok(m) => (m, false),
                     Err(e) => (e, true),
@@ -492,7 +520,6 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
             }
             Msg::Migrated(r) => {
-                s.busy.pop();
                 match r {
                     Ok(id) => {
                         s.migrated = Some(id);
@@ -707,9 +734,10 @@ fn copyable(k: &Kit, s: String) -> El {
 }
 
 fn check_updates(s: &mut App) {
-    let (Some(g), ps) = (s.game(), s.providers()) else { return };
+    let (Some(g), ps, gseq) = (s.game(), s.providers(), s.game_seq) else { return };
     s.job(t!("job.checking_updates"), move || {
         Msg::Updates(
+            gseq,
             ops::updates(&g, &ps, &g.module)
                 .into_iter()
                 .map(|(i, to)| (i.slug, i.version, to))
@@ -778,7 +806,7 @@ fn status_bar(s: &App, k: &Kit) -> El {
     if s.busy.is_empty() && s.notice.is_none() {
         return r.child(muted(k, t!("status.hint")));
     }
-    if let Some(b) = s.busy.last() {
+    if let Some((_, b)) = s.busy.last() {
         r = r.child(tag(k, format!("{b}…"), "info"));
     }
     if let Some((m, err)) = &s.notice {
@@ -1033,8 +1061,10 @@ fn mods_screen(s: &App, k: &Kit) -> El {
 
 fn explore_screen(s: &App, k: &Kit) -> El {
     let ps = s.providers();
+    let enabled: Vec<_> = ps.iter().filter(|p| p.enabled).collect();
     let mut names = vec![t!("explore.all").to_string()];
-    names.extend(ps.iter().map(|p| p.name.clone()));
+    names.extend(enabled.iter().map(|p| p.name.clone()));
+    let tab = s.provider_tab.min(enabled.len());
     let gv = s.scan.as_ref().map(|x| x.game.version.clone()).unwrap_or_default();
     let mut out = col().key("explore").w_full().gap(10.0).child(
         row()
@@ -1042,7 +1072,7 @@ fn explore_screen(s: &App, k: &Kit) -> El {
             .gap(8.0)
             .center_y()
             .child(TextInput::new(&s.explore).placeholder(t!("explore.search_enter")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.explore).on_submit(|s: &mut App, _: &mut Tx| s.load_remote()).width(Some(280.0)).build(k))
-            .child(SegmentedControl::new(&names, Some(s.provider_tab)).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
+            .child(SegmentedControl::new(&names, Some(tab)).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
                 s.provider_tab = i;
                 s.load_remote();
             }).build(k))
@@ -1065,7 +1095,13 @@ fn explore_screen(s: &App, k: &Kit) -> El {
         // the beta setting on). A mod without branches has none.
         let id = format!("{}/{}", m.provider, m.slug);
         let theirs = installed.and_then(|i| i.branch_of(&m.branches));
-        let picked = s.explore_branch.get(&id).and_then(|n| m.branches.iter().find(|b| &b.name == n)).or(theirs).or_else(|| m.branches.iter().find(|b| if s.settings.beta { b.beta } else { b.default }));
+        let picked = s
+            .explore_branch
+            .get(&id)
+            .and_then(|n| m.branches.iter().find(|b| &b.name == n))
+            .or(theirs)
+            .or_else(|| m.branches.iter().find(|b| if s.settings.beta { b.beta } else { b.default }))
+            .or_else(|| m.branches.iter().find(|b| b.default));
         let pick = match picked {
             Some(b) => Pick::Named(b.name.clone()),
             None if s.settings.beta => Pick::Beta,
@@ -1222,12 +1258,14 @@ fn settings_screen(s: &App, k: &Kit) -> El {
                 s.settings.disabled_providers.retain(|x| *x != id);
             }
             s.save_settings();
+            s.provider_tab = 0;
             s.remote.clear();
         })).child(label(k, p.name.clone())).child(muted(k, format!("{} · {} · {from}", p.format, p.url)));
         if p.module.is_empty() {
             let id = p.id.clone();
             r = r.child(spacer()).child(Button::new(t!("remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Mini).on_press(move |s: &mut App| {
                 s.settings.providers.retain(|x| x.id != id);
+                s.provider_tab = 0;
                 s.save_settings();
             }).build(k));
         }
@@ -1311,9 +1349,12 @@ fn settings_screen(s: &App, k: &Kit) -> El {
             let mut r = row().key(format!("tx-{}", tx.id)).w_full().gap(10.0).center_y().child(muted(k, tx.created.replace('T', " ").trim_end_matches('Z').to_string())).child(label(k, tx.description.clone()));
             r = r.child(spacer());
             if tx.status == TxStatus::Committed {
-                r = r.child(Button::new(t!("history.revert")).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini).on_press(move |s: &mut App| {
+                r = r.child(Button::new(t!("history.revert")).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini).disabled(s.running).on_press(move |s: &mut App| {
                     let id = id.clone();
                     s.change(t!("job.reverting"), move |g| {
+                        if g.running() {
+                            anyhow::bail!("close the game first");
+                        }
                         let v = journal::revert(&g.root, &id)?;
                         let c: usize = v.iter().map(|t| t.conflicts.len()).sum();
                         Ok(if c > 0 { t!("history.reverted_conflicts", count = v.len(), kept = c) } else { t!("history.reverted_n", count = v.len()) })
@@ -1413,6 +1454,9 @@ fn pick_game(s: &mut App, g: GameInstall) {
     s.settings.games.insert(g.module.clone(), g.root.display().to_string());
     s.settings.current = g.module.clone();
     // Another game's mods, updates and branches aren't this one's.
+    s.game_seq += 1;
+    s.remote_seq += 1;
+    s.provider_tab = 0;
     (s.remote, s.updates, s.branches) = Default::default();
     s.save_settings();
     s.wizard = Some(Wizard::Preview);

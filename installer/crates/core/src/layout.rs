@@ -69,7 +69,7 @@ pub fn scan(root: &Path) -> Vec<FoundMod> {
                 (path.join(file), enabled)
             } else {
                 if let Some(main) = melon_main(&path).filter(|_| base == "Mods") {
-                    let stem = main.strip_suffix(".dll").unwrap_or(&main).to_string();
+                    let stem = strip_dll(&main).to_string();
                     let file = if path.join(&main).is_file() { path.join(&main) } else { path.join(format!("{main}{DISABLED}")) };
                     let kind = if is_bepinex_plugin(&file) { ModKind::Bepinex } else { ModKind::Melon };
                     out.push(FoundMod { key: format!("Mods/{name}"), kind, id: stem, name: name.clone(), version: String::new(), enabled: path.join(&main).is_file() });
@@ -162,7 +162,15 @@ pub fn melon_main(dir: &Path) -> Option<String> {
         .filter(|n| n.to_ascii_lowercase().ends_with(".dll"))
         .collect();
     let folder = norm(&dir.file_name().unwrap_or_default().to_string_lossy());
-    dlls.iter().find(|d| norm(d.strip_suffix(".dll").unwrap_or(d)) == folder).or(dlls.first()).cloned()
+    dlls.iter().find(|d| norm(strip_dll(d)) == folder).or(dlls.first()).cloned()
+}
+
+fn strip_dll(name: &str) -> &str {
+    if name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".dll") {
+        &name[..name.len() - 4]
+    } else {
+        name
+    }
 }
 
 /// The key of the mod a file belongs to, for files an install writes.
@@ -170,7 +178,7 @@ pub fn key_of(rel: &str) -> Option<String> {
     let rel = rel.strip_suffix(DISABLED).unwrap_or(rel);
     let parts: Vec<&str> = rel.split('/').collect();
     match parts.as_slice() {
-        [base @ ("Mods" | "UMMMods"), dir, "Info.json"] => Some(format!("{base}/{dir}")),
+        [base @ ("Mods" | "UMMMods"), dir, f] if f.eq_ignore_ascii_case("info.json") => Some(format!("{base}/{dir}")),
         ["Mods", dir, f] if f.to_ascii_lowercase().ends_with(".dll") => Some(format!("Mods/{dir}")),
         ["Mods" | "Plugins", f] if f.to_ascii_lowercase().ends_with(".dll") => Some(rel.into()),
         ["BepInEx", "plugins", ..] if rel.to_ascii_lowercase().ends_with(".dll") => Some(rel.into()),
@@ -291,5 +299,18 @@ mod tests {
         assert_eq!(mods.len(), 1);
         assert_eq!((mods[0].key.as_str(), mods[0].kind, mods[0].enabled), ("Mods/Lower", ModKind::Umm, true));
         assert_eq!(switch_file(r, "Mods/Lower"), "Mods/Lower/info.json");
+        assert_eq!(key_of("Mods/Lower/info.json"), Some("Mods/Lower".into()));
+    }
+
+    #[test]
+    fn melon_main_handles_uppercase_dll_extension() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("Mods/Foo");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("Dep.dll"), "x").unwrap();
+        fs::write(d.join("Foo.DLL"), "x").unwrap();
+        assert_eq!(melon_main(&d).as_deref(), Some("Foo.DLL"));
+        let mods = scan(t.path());
+        assert_eq!(mods[0].id, "Foo");
     }
 }

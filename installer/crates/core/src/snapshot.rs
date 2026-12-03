@@ -117,12 +117,16 @@ pub fn checkout(tx: &mut Tx, live: &Manifest, id: &str) -> Result<()> {
             }
             at = format!("{at}/{part}");
         }
-        if !gone.iter().any(|g: &String| cut.starts_with(&format!("{g}/"))) {
-            gone.insert(cut);
-        }
+        gone.insert(cut);
     }
-    let gone: Vec<String> = gone.iter().filter(|c| !gone.iter().any(|g| c.starts_with(&format!("{g}/")))).cloned().collect();
-    tx.remove_many(&gone)?;
+    let mut collapsed: Vec<String> = Vec::with_capacity(gone.len());
+    for c in gone {
+        if collapsed.last().is_some_and(|p| c.starts_with(p) && c.as_bytes().get(p.len()) == Some(&b'/')) {
+            continue;
+        }
+        collapsed.push(c);
+    }
+    tx.remove_many(&collapsed)?;
     let unchanged = |rel: &str, sha: &str| live.files.get(rel).is_some_and(|f| f.sha256 == sha);
     let mut add = Vec::new();
     for (rel, w) in want.files.iter().filter(|(rel, w)| !unchanged(rel, &w.sha256)) {
@@ -209,5 +213,30 @@ mod tests {
         gc(root).unwrap();
         assert!(manifest_path(root, &id1).is_file());
         assert!(!manifest_path(root, &id2).exists());
+    }
+
+    #[test]
+    fn checkout_collapses_nested_removals_linearly() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        fs::create_dir_all(root.join("Mods/Keep")).unwrap();
+        fs::write(root.join("Mods/Keep/a.txt"), "keep").unwrap();
+        let empty = scan(root, None).unwrap();
+        let id_keep = commit(root, &empty).unwrap();
+
+        fs::create_dir_all(root.join("Mods/Drop/sub/deep")).unwrap();
+        fs::write(root.join("Mods/Drop/a.txt"), "1").unwrap();
+        fs::write(root.join("Mods/Drop/sub/b.txt"), "2").unwrap();
+        fs::write(root.join("Mods/Drop/sub/deep/c.txt"), "3").unwrap();
+        fs::create_dir_all(root.join("Mods/DropExtra")).unwrap();
+        fs::write(root.join("Mods/DropExtra/d.txt"), "4").unwrap();
+        let full = scan(root, None).unwrap();
+
+        let mut tx = Tx::begin(root, "profile", "switch").unwrap();
+        checkout(&mut tx, &full, &id_keep).unwrap();
+        tx.commit().unwrap();
+        assert!(root.join("Mods/Keep/a.txt").is_file());
+        assert!(!root.join("Mods/Drop").exists());
+        assert!(!root.join("Mods/DropExtra").exists());
     }
 }

@@ -410,16 +410,22 @@ pub fn run() -> Result<()> {
         }
         Cmd::Search { query, provider: pid, page } => {
             let gid = gid.as_str();
-            let gv = s.games.get(gid).and_then(|p| m.open(PathBuf::from(p)).ok()).map(|g| g.version).unwrap_or_default();
+            let gv = cli
+                .game
+                .as_ref()
+                .and_then(|p| m.open(p.clone()).ok())
+                .or_else(|| s.games.get(gid).and_then(|p| m.open(PathBuf::from(p)).ok()))
+                .map(|g| g.version)
+                .unwrap_or_default();
             let mut all = Vec::new();
             if let Some(page) = page {
                 let g = game(&cli, &s)?;
                 let st = state::load(&g.root)?;
                 let queued: Vec<String> = pending::load(&g.root).ops.into_iter().filter_map(|o| if let pending::Op::Install { record, .. } = o { Some(record.slug) } else { None }).collect();
                 let (mut more, mut pages, mut errors) = (false, None, Vec::new());
-                let ps: Vec<ProviderConfig> = modules::providers(&s, gid).into_iter().filter(|p| p.enabled).collect();
+                let ps: Vec<ProviderConfig> = modules::providers(&s, &g.module).into_iter().filter(|p| p.enabled).collect();
                 for p in ps.iter().filter(|p| pid.as_deref().is_none_or(|id| id == p.id)) {
-                    match provider::list_page(p, gid, query.as_deref().unwrap_or(""), *page) {
+                    match provider::list_page(p, &g.module, query.as_deref().unwrap_or(""), *page) {
                         Ok(v) => {
                             more |= v.more;
                             pages = pages.max(v.pages);
@@ -469,7 +475,7 @@ pub fn run() -> Result<()> {
                 println!("{name}: {}", show(&o));
                 return Ok(());
             }
-            let p = provider_for(&s, &gid, pid.as_deref(), slug)?;
+            let p = provider_for(&s, &g.module, pid.as_deref(), slug)?;
             let pick = match branch {
                 Some(b) => Pick::Named(b.clone()),
                 None if *beta || s.beta => Pick::Beta,
@@ -481,8 +487,8 @@ pub fn run() -> Result<()> {
         }
         Cmd::Branch { slug, name } => {
             let g = game(&cli, &s)?;
-            let ps = modules::providers(&s, &gid);
-            let all = ops::branches(&g, &ps, &gid);
+            let ps = modules::providers(&s, &g.module);
+            let all = ops::branches(&g, &ps, &g.module);
             let Some(slug) = slug else {
                 if cli.json {
                     let mods: Vec<_> = all.iter().map(|(i, on, b)| serde_json::json!({ "slug": i.slug, "name": i.name, "version": i.version, "branch": on, "branches": b })).collect();
@@ -517,14 +523,14 @@ pub fn run() -> Result<()> {
         }
         Cmd::Update { slug, all } => {
             let g = game(&cli, &s)?;
-            let ups = ops::updates(&g, &modules::providers(&s, &gid), &gid);
+            let ups = ops::updates(&g, &modules::providers(&s, &g.module), &g.module);
             if cli.json {
                 // What is newer, and (with a slug or --all) what came of installing it.
                 let mut out = Vec::new();
                 for (i, to) in &ups {
                     let go = *all || slug.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(&i.slug));
                     let result = go.then(|| {
-                        let p = modules::providers(&s, &gid).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
+                        let p = modules::providers(&s, &g.module).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
                         ops::install(&g, &p, &i.slug, &i.pick()).map(|_| ())
                     });
                     out.push(serde_json::json!({
@@ -543,7 +549,7 @@ pub fn run() -> Result<()> {
                 let go = *all || slug.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(&i.slug));
                 println!("{} {} → {to}{}", i.slug, i.version, if go { "" } else { "  (neoumm update <slug>)" });
                 if go {
-                    let p = modules::providers(&s, &gid).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
+                    let p = modules::providers(&s, &g.module).into_iter().find(|p| p.id == i.provider).context("provider gone")?;
                     for (name, o) in ops::install(&g, &p, &i.slug, &i.pick())? {
                         println!("  {name}: {}", show(&o));
                     }
@@ -732,4 +738,44 @@ pub fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pick_and_game_use_explicit_non_adofai_folder() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("Rhythm Doctor_Data/Managed")).unwrap();
+        std::fs::write(t.path().join("Rhythm Doctor_Data/globalgamemanagers"), b"").unwrap();
+        std::fs::write(t.path().join("Rhythm Doctor_Data/Managed/Assembly-CSharp.dll"), b"").unwrap();
+        std::fs::write(t.path().join("Rhythm Doctor.x86_64"), b"").unwrap();
+        let cli = Cli { game: Some(t.path().to_path_buf()), json: false, cli: false, cmd: Cmd::Detect };
+        let s: settings::Settings = serde_json::from_str(r#"{"schema":1}"#).unwrap();
+        assert_eq!(pick(&cli, &s), "rhythm-doctor");
+        let g = game(&cli, &s).unwrap();
+        assert_eq!(g.module, "rhythm-doctor");
+    }
+
+    #[test]
+    fn found_json_uses_empty_strings_not_nulls() {
+        let f = Found {
+            r: provider::RemoteMod {
+                provider: "modlist".into(), slug: "x".into(), name: "X".into(), version: "1.0".into(),
+                summary: String::new(), author: String::new(), downloads: 0, deps: vec![], loaders: vec![],
+                game_versions: vec![], page_url: String::new(), branches: vec![], deprecated_after: None,
+                download_url: String::new(), sha256: None,
+            },
+            compatible: true,
+            installed: String::new(),
+            branch: String::new(),
+            queued: false,
+        };
+        let v = serde_json::to_value(&f).unwrap();
+        assert_eq!(v["installed"], "");
+        assert_eq!(v["branch"], "");
+        assert_eq!(v["compatible"], true);
+        assert_eq!(v["queued"], false);
+    }
 }

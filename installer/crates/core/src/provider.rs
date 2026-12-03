@@ -259,10 +259,11 @@ pub const PAGE_SIZE: u64 = 30;
 /// request. modlist.org searches on its side; a mapped API does when its list URL has `{query}`, else the page is
 /// filtered here.
 pub fn list_page(cfg: &ProviderConfig, game: &str, query: &str, page: u64) -> Result<Page> {
+    let page = page.max(1);
     let q = query.trim();
     let mut p = match &cfg.api {
         _ if cfg.format == MODLIST => {
-            let mut url = format!("{}/api/mods?game={game}&limit={PAGE_SIZE}&page={page}&sortBy=downloads_desc", base(cfg));
+            let mut url = format!("{}/api/mods?game={}&limit={PAGE_SIZE}&page={page}&sortBy=downloads_desc", base(cfg), urlenc(game));
             if !q.is_empty() {
                 url.push_str(&format!("&search={}", urlenc(q)));
             }
@@ -276,7 +277,7 @@ pub fn list_page(cfg: &ProviderConfig, game: &str, query: &str, page: u64) -> Re
     };
     if !q.is_empty() && !cfg.api.as_ref().is_some_and(|a| a.list.contains("{query}")) {
         let q = q.to_lowercase();
-        p.mods.retain(|m| m.name.to_lowercase().contains(&q) || m.slug.contains(&q) || m.summary.to_lowercase().contains(&q));
+        p.mods.retain(|m| m.name.to_lowercase().contains(&q) || m.slug.to_lowercase().contains(&q) || m.summary.to_lowercase().contains(&q));
     }
     Ok(p)
 }
@@ -362,6 +363,7 @@ fn text(v: &Value, path: &Option<String>) -> Option<String> {
 }
 
 fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> Result<Page> {
+    let page = page.max(1);
     let f = &api.fields;
     let mut out = Vec::new();
     let n = page - 1;
@@ -415,7 +417,7 @@ fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> R
 pub fn resolve(cfg: &ProviderConfig, slug: &str, want: &Want) -> Result<(RemoteMod, Download)> {
     match &cfg.api {
         _ if cfg.format == MODLIST => {
-            modlist_download(cfg, slug, &get_json(&format!("{}/api/mods/{slug}", base(cfg)))?, want)
+            modlist_download(cfg, slug, &get_json(&format!("{}/api/mods/{}", base(cfg), urlenc(slug)))?, want)
         }
         Some(_) => {
             // A mapped list URL doesn't name the game.
@@ -453,7 +455,7 @@ fn modlist_download(cfg: &ProviderConfig, slug: &str, v: &Value, want: &Want) ->
     let m = modlist_mod(cfg, &v["mod"], ver);
     let files = ver["files"].as_array().cloned().unwrap_or_default();
     // `version` alone picks the file; `branch` (name or id) keeps it to that branch, should two share a number.
-    let mut url = format!("{}/api/mods/{slug}/download?version={}", base(cfg), urlenc(&m.version));
+    let mut url = format!("{}/api/mods/{}/download?version={}", base(cfg), urlenc(slug), urlenc(&m.version));
     if beta {
         url.push_str("&beta=true");
     } else if let Some(id) = branch.and_then(|b| b["_id"].as_str()) {
@@ -557,5 +559,33 @@ mod tests {
         assert_eq!(resolve_redirect("https://example.com/a/b", "//cdn.example.com/mod.zip"), "https://cdn.example.com/mod.zip");
         assert_eq!(resolve_redirect("https://example.com/a/b", "/files/mod.zip"), "https://example.com/files/mod.zip");
         assert_eq!(resolve_redirect("https://example.com/a/b", "https://other.org/mod.zip"), "https://other.org/mod.zip");
+    }
+
+    #[test]
+    fn page_zero_clamps_and_urls_are_encoded() {
+        let cfg = ProviderConfig {
+            id: "m".into(), name: "M".into(), format: MODLIST.into(),
+            url: "https://x".into(), enabled: true, api: None, module: String::new(),
+        };
+        let v = json!({
+            "mod": {"slug": "my mod/1", "name": "My Mod", "branches": []},
+            "latestVersion": {"version": "1.0", "files": []},
+        });
+        let (_, d) = modlist_download(&cfg, "my mod/1", &v, &Want { os: "linux", game_version: "1", branch: &Pick::Default }).unwrap();
+        assert_eq!(d.url, "https://x/api/mods/my%20mod%2F1/download?version=1.0");
+        // Verify page 0 does not underflow in mapped_page (returns network error, not panic).
+        let api = JsonApi {
+            list: "http://127.0.0.1:1/?offset={offset}&page={page}".into(),
+            items: "items".into(),
+            paging: "offset".into(),
+            page_size: 30,
+            has_more: None,
+            total: None,
+            fields: Fields {
+                slug: "s".into(), name: "n".into(), version: "v".into(), download_url: "u".into(),
+                ..Default::default()
+            },
+        };
+        assert!(mapped_page(&cfg, &api, "", 0).is_err());
     }
 }

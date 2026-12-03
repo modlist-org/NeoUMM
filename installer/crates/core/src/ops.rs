@@ -147,7 +147,7 @@ pub fn stage_file(g: &GameInstall, path: &Path) -> Result<(Installed, String)> {
     let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
     let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let ex = crate::archive::extract(&bytes, &file_name, &data_prefix(g))?;
-    let stem = file_name.split('.').next().unwrap_or(&file_name).to_string();
+    let stem = Path::new(&file_name).file_stem().and_then(|s| s.to_str()).unwrap_or(&file_name).to_string();
     // A UMM mod's Info.json (the first one): Id, DisplayName, Version.
     let info = (ex.loader == "umm")
         .then(|| ex.files.iter().find(|(f, _)| f.matches('/').count() == 2 && f.to_ascii_lowercase().ends_with("/info.json")))
@@ -229,7 +229,11 @@ fn install_rec(g: &GameInstall, cfg: &ProviderConfig, slug: &str, branch: &Pick,
 /// Moves a staged install into the game folder. An older version of the same mod is replaced; files it had that
 /// the new one doesn't are removed; a mod that was off stays off.
 pub fn apply_install(root: &Path, staged: &str, record: Installed) -> Result<Outcome> {
-    let dir = staging(root).join(staged);
+    let staged = fsx::safe_rel(staged)?;
+    if staged.contains('/') {
+        bail!("unsafe staged id: {staged}");
+    }
+    let dir = staging(root).join(&staged);
     if !dir.is_dir() {
         // Installed already, by a run that stopped before it could take the install off the queue.
         if state::load(root)?.find(&record.slug).is_some_and(|m| m.sha256 == record.sha256 && m.version == record.version) {
@@ -443,6 +447,7 @@ pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapP
     if !at_boot && g.running() {
         bail!("the game is still running");
     }
+    let _lock = pending::lock(&g.root)?;
     let mut ops = pending::load(&g.root).ops;
     let kept: Vec<Op> = if at_boot { ops.iter().filter(|o| matches!(o, Op::Runtime)).cloned().collect() } else { Vec::new() };
     ops.retain(|o| !at_boot || !matches!(o, Op::Runtime));
@@ -526,10 +531,14 @@ fn follow(tx: &Tx, f: &str) -> String {
 /// `state.lock` too; files that are gone are dropped.
 pub fn adopt_flutter(tx: &mut Tx) -> Result<()> {
     let root = tx.root().to_path_buf();
-    let mut st = state::load(&root)?;
+    let mut st = fsx::read_json::<crate::state::State>(&join(&root, state::FILE)).unwrap_or_default();
     for m in &mut st.mods {
         m.files = m.files.iter().map(|f| follow(tx, f)).collect();
     }
+    st.mods.retain(|m| {
+        m.files.is_empty()
+            || m.files.iter().any(|f| join(&root, f).is_file() || join(&root, &format!("{f}{DISABLED}")).is_file())
+    });
     let list = fsx::read_json::<Vec<serde_json::Value>>(&root.join("modlist_installed.json")).unwrap_or_default();
     for m in list {
         let slug = m["slug"].as_str().unwrap_or_default().to_lowercase();
@@ -548,7 +557,7 @@ pub fn adopt_flutter(tx: &mut Tx) -> Result<()> {
             continue;
         }
         st.mods.push(Installed {
-            loader: if files.iter().any(|f| f.ends_with("/Info.json")) { "umm" } else { "melonloader" }.into(),
+            loader: if files.iter().any(|f| f.rsplit('/').next().is_some_and(|b| b.eq_ignore_ascii_case("info.json"))) { "umm" } else { "melonloader" }.into(),
             slug: if slug == "ummbridge" { "ummcompat".into() } else { slug },
             name: m["name"].as_str().unwrap_or_default().into(),
             version: m["version"].as_str().unwrap_or_default().into(),
@@ -768,5 +777,64 @@ mod tests {
         uninstall(&g, "a").unwrap();
         assert!(!root.join("Mods/Shared/A.dll").exists());
         assert!(root.join("Mods/Shared/B.dll").is_file());
+    }
+
+    #[test]
+    fn adopt_flutter_preserves_moved_state_lock_records() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        fs::create_dir_all(root.join("Mods")).unwrap();
+        fs::write(root.join("Mods/Foo.dll"), b"dll").unwrap();
+        let mut st = crate::state::State::default();
+        st.mods.push(Installed {
+            slug: "foo".into(),
+            name: "Foo".into(),
+            version: "1.2.3".into(),
+            provider: "modlist".into(),
+            source_url: String::new(),
+            sha256: "abc".into(),
+            loader: "melonloader".into(),
+            files: vec!["Mods/Foo.dll".into()],
+            installed: String::new(),
+            branch: "beta".into(),
+            beta: true,
+        });
+        fsx::write_json(&join(root, state::FILE), &st).unwrap();
+        let mut tx = Tx::begin(root, "migrate", "move").unwrap();
+        tx.rename("Mods/Foo.dll", "Mods/Foo/Foo.dll").unwrap();
+        adopt_flutter(&mut tx).unwrap();
+        tx.commit().unwrap();
+        let after = state::load(root).unwrap();
+        let m = after.find("foo").expect("moved record must survive adopt_flutter");
+        assert_eq!(m.files, vec!["Mods/Foo/Foo.dll"]);
+        assert_eq!(m.branch, "beta");
+    }
+
+    #[test]
+    fn stage_file_preserves_multi_dot_stems() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let g = game(root);
+        let a = root.join("My.Mod.A.dll");
+        let b = root.join("My.Mod.B.dll");
+        fs::write(&a, b"MZ-a").unwrap();
+        fs::write(&b, b"MZ-b").unwrap();
+        let (ra, _) = stage_file(&g, &a).unwrap();
+        let (rb, _) = stage_file(&g, &b).unwrap();
+        assert_eq!(ra.slug, "my.mod.a");
+        assert_eq!(rb.slug, "my.mod.b");
+        assert_ne!(ra.slug, rb.slug);
+    }
+
+    #[test]
+    fn apply_install_rejects_unsafe_staged_id() {
+        let t = tempfile::tempdir().unwrap();
+        let rec = Installed {
+            slug: "x".into(), name: "X".into(), version: "1".into(), provider: LOCAL.into(),
+            source_url: String::new(), sha256: String::new(), loader: "melonloader".into(),
+            files: vec![], installed: String::new(), branch: String::new(), beta: false,
+        };
+        assert!(apply_install(t.path(), "../journal", rec.clone()).is_err());
+        assert!(apply_install(t.path(), "a/b", rec).is_err());
     }
 }

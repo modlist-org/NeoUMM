@@ -134,6 +134,18 @@ pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extract
             match first.as_str() {
                 "" if from_root => rest.to_string(),
                 "" => format!("Mods/{rest}"),
+                "BepInEx" => {
+                    if let Some((sub, tail)) = rest.split_once('/') {
+                        let sub = match sub.to_ascii_lowercase().as_str() {
+                            "plugins" => "plugins",
+                            "config" => "config",
+                            _ => sub,
+                        };
+                        format!("BepInEx/{sub}/{tail}")
+                    } else {
+                        format!("BepInEx/{rest}")
+                    }
+                }
                 _ => format!("{first}/{rest}"),
             }
         } else {
@@ -224,5 +236,14 @@ mod tests {
     fn gamename_placeholder_is_case_insensitive() {
         let e = extract(&zip(&[("__GameName___Data/a.txt", "")]), "x.zip", "MyGame").unwrap();
         assert_eq!(names(&e), ["MyGame_Data/a.txt"]);
+    }
+
+    #[test]
+    fn bepinex_capitalized_plugins_and_config_normalized() {
+        let mut e = extract(&zip(&[("BepInEx/Plugins/MyMod.dll", ""), ("BepInEx/Config/MyMod.cfg", "")]), "m.zip", "G").unwrap();
+        assert_eq!(e.loader, "bepinex");
+        assert_eq!(names(&e), ["BepInEx/config/MyMod.cfg", "BepInEx/plugins/MyMod.dll"]);
+        bepinex_into_folder(&mut e.files, "MyMod", "G");
+        assert_eq!(names(&e), ["BepInEx/config/MyMod.cfg", "Mods/MyMod/MyMod.dll"]);
     }
 }

@@ -2079,6 +2079,7 @@ dependencies = [
  "neoumm-games",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
