@@ -105,6 +105,17 @@ namespace Il2CppRuntime.Tests
                 .Invoke(null, new object[] { "{\"k\":\"first\",\"k\":\"second\"}" });
             Assert.Equal("second", anon["k"]);
 
+            // Malformed unquoted null key does not throw ArgumentNullException
+            var nullKeyDict = (Dictionary<string, int>)fromJson.MakeGenericMethod(typeof(Dictionary<string, int>))
+                .Invoke(null, new object[] { "{null:1}" });
+            Assert.NotNull(nullKeyDict);
+            Assert.Empty(nullKeyDict);
+
+            var nullKeyAnon = (Dictionary<string, object>)fromJson.MakeGenericMethod(typeof(object))
+                .Invoke(null, new object[] { "{null:1}" });
+            Assert.NotNull(nullKeyAnon);
+            Assert.Empty(nullKeyAnon);
+
             // Escapes
             var escaped = (string)fromJson.MakeGenericMethod(typeof(string))
                 .Invoke(null, new object[] { "\"a\\nb\\\"c\\\\d\\u0041\"" });

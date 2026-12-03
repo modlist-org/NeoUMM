@@ -248,6 +248,8 @@ namespace TinyJson
                     if (elems[i].Length <= 2)
                         continue;
                     string keyValue = (string)ParseValue(typeof(string), elems[i]);
+                    if (keyValue == null)
+                        continue;
                     object val = ParseValue(valueType, elems[i + 1]);
                     dictionary[keyValue] = val;
                 }
@@ -279,7 +281,10 @@ namespace TinyJson
                 {
                     if (elems[i].Length < 2)
                         continue;
-                    dict[(string)ParseValue(typeof(string), elems[i])] = ParseAnonymousValue(elems[i + 1]);
+                    string key = (string)ParseValue(typeof(string), elems[i]);
+                    if (key == null)
+                        continue;
+                    dict[key] = ParseAnonymousValue(elems[i + 1]);
                 }
                 return dict;
             }

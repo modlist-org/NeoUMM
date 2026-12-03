@@ -248,7 +248,7 @@ namespace UnityModManagerNet
                 var branch = mBranches.TryGetValue(mod.slug, out var picked) ? " --branch=" + Installer.Word(picked) : "";
                 Installer.Ask("install --provider=" + Installer.Word(mod.provider) + branch + " -- " + Installer.Word(mod.slug), (ok, text) =>
                 {
-                    mInstalls[mod.slug] = ok ? "" : text;
+                    mInstalls[mod.slug] = ok ? "" : (string.IsNullOrEmpty(text) ? "failed" : text);
                     if (!ok)
                         Logger.Error($"Installing {mod.name}: {text}");
                 });
