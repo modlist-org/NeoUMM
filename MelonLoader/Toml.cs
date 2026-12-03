@@ -693,6 +693,8 @@ namespace MelonLoader
 
             void Escape(StringBuilder sb)
             {
+                if (End)
+                    throw Error("Unterminated string");
                 var c = s[i++];
                 switch (c)
                 {

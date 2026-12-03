@@ -84,7 +84,17 @@ namespace MelonLoader
                 var renamed = Rename(module, interopNames);
                 if (renamed == 0)
                     return path;
-                module.Write(cache);
+                var tmp = cache + ".tmp." + Environment.ProcessId;
+                try
+                {
+                    module.Write(tmp);
+                    File.Move(tmp, cache, overwrite: true);
+                }
+                catch
+                {
+                    try { File.Delete(tmp); } catch (Exception) { }
+                    throw;
+                }
                 MelonLogger.Msg($"{Path.GetFileName(path)}: renamed {renamed} name(s) for NeoUMM's interop (MelonLoader's Il2CppTMPro → TMPro; a library named like an interop assembly → {ManagedPrefix}<name>).");
                 return cache;
             }

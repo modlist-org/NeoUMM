@@ -434,5 +434,36 @@ namespace BepInEx.Il2Cpp.Tests
 
             Assert.True(ran);
         }
+
+        [Fact]
+        public void PluginResolverTreatsTwoPartAndThreePartVersionsAsEqual()
+        {
+            var dep = new PluginInfo
+            {
+                Metadata = new BepInPlugin("com.test.dep", "Dep", "1.0"),
+                Dependencies = Array.Empty<BepInDependency>(),
+                Incompatibilities = Array.Empty<BepInIncompatibility>(),
+                Processes = Array.Empty<BepInProcess>(),
+            };
+            var consumer = new PluginInfo
+            {
+                Metadata = new BepInPlugin("com.test.consumer", "Consumer", "1.0.0"),
+                Dependencies = new[] { new BepInDependency("com.test.dep", ">=1.0.0") },
+                Incompatibilities = Array.Empty<BepInIncompatibility>(),
+                Processes = Array.Empty<BepInProcess>(),
+            };
+
+            var loaded = new List<string>();
+            var chainloader = new IL2CPPChainloader();
+            chainloader.Resolve(new List<PluginInfo> { consumer, dep }, info =>
+            {
+                loaded.Add(info.Metadata.GUID);
+                return true;
+            });
+
+            Assert.Equal(new[] { "com.test.dep", "com.test.consumer" }, loaded);
+            Assert.Empty(chainloader.DependencyErrors);
+            Assert.Empty(chainloader.Failed);
+        }
     }
 }

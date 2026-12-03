@@ -119,8 +119,8 @@ namespace Semver
             var bParts = b.Split('.');
             for (var i = 0; i < Math.Min(aParts.Length, bParts.Length); i++)
             {
-                var aIsNum = int.TryParse(aParts[i], out var aNum);
-                var bIsNum = int.TryParse(bParts[i], out var bNum);
+                var aIsNum = int.TryParse(aParts[i], NumberStyles.None, CultureInfo.InvariantCulture, out var aNum);
+                var bIsNum = int.TryParse(bParts[i], NumberStyles.None, CultureInfo.InvariantCulture, out var bNum);
                 var result = aIsNum && bIsNum ? aNum.CompareTo(bNum) : aIsNum ? -1 : bIsNum ? 1 : string.CompareOrdinal(aParts[i], bParts[i]);
                 if (result != 0)
                     return result;

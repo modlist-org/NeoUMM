@@ -638,6 +638,31 @@ namespace Il2CppRuntime.Tests
             }
         }
 
+        [Fact]
+        public void MelonTomlTrailingBackslashThrowsFormatException()
+        {
+            Assert.Throws<FormatException>(() => MelonLoader.Toml.Parse("a = \"foo\\"));
+            Assert.Throws<FormatException>(() => MelonLoader.Toml.Parse("a = \"\"\"foo\\"));
+        }
+
+        [Fact]
+        public void MelonSemVersionTreatsLeadingDashPrereleaseAsAlphanumeric()
+        {
+            var numeric = Semver.SemVersion.Parse("1.0.0-0");
+            var dashed = Semver.SemVersion.Parse("1.0.0--1");
+            Assert.True(numeric < dashed);
+            Assert.True(dashed > numeric);
+        }
+
+        [Fact]
+        public void MelonUtilsPlatformFlagsMatchOperatingSystem()
+        {
+            Assert.Equal(OperatingSystem.IsMacOS(), MelonLoader.MelonUtils.IsMac);
+            Assert.Equal(OperatingSystem.IsWindows(), MelonLoader.MelonUtils.IsWindows);
+            Assert.Equal(OperatingSystem.IsLinux(), MelonLoader.MelonUtils.IsUnix);
+            Assert.NotNull(MelonLoader.Utils.MelonEnvironment.GameExecutablePath);
+        }
+
         sealed class StrippedUnityAlc : AssemblyLoadContext
         {
             readonly string _il2cppDir;

@@ -566,7 +566,7 @@ namespace BepInEx
             foreach (var group in list.GroupBy(info => info.Metadata.GUID, StringComparer.InvariantCultureIgnoreCase))
             {
                 PluginInfo loaded = null;
-                foreach (var info in group.OrderByDescending(x => x.Metadata.Version))
+                foreach (var info in group.OrderByDescending(x => x.Metadata.Version, VersionComparer.Instance))
                 {
                     if (loaded != null)
                     {
@@ -627,7 +627,7 @@ namespace BepInEx
                 var missing = new List<BepInDependency>();
                 foreach (var dependency in info.Dependencies ?? Enumerable.Empty<BepInDependency>())
                 {
-                    if (!processedPlugins.TryGetValue(dependency.DependencyGUID, out var version) || version < dependency.MinimumVersion)
+                    if (!processedPlugins.TryGetValue(dependency.DependencyGUID, out var version) || CompareVersions(version, dependency.MinimumVersion) < 0)
                     {
                         if (IsHardDependency(dependency))
                             missing.Add(dependency);
@@ -664,6 +664,25 @@ namespace BepInEx
                 if (!load(info))
                     invalidPlugins.Add(guid);
             }
+        }
+
+        sealed class VersionComparer : IComparer<Version>
+        {
+            public static readonly VersionComparer Instance = new VersionComparer();
+            public int Compare(Version x, Version y) => CompareVersions(x, y);
+        }
+
+        static int CompareVersions(Version a, Version b)
+        {
+            if (ReferenceEquals(a, b)) return 0;
+            if (a == null) return -1;
+            if (b == null) return 1;
+            var c = a.Major.CompareTo(b.Major);
+            if (c != 0) return c;
+            c = a.Minor.CompareTo(b.Minor);
+            if (c != 0) return c;
+            c = Math.Max(0, a.Build).CompareTo(Math.Max(0, b.Build));
+            return c != 0 ? c : Math.Max(0, a.Revision).CompareTo(Math.Max(0, b.Revision));
         }
 
         static bool IsEmptyVersion(Version v) => v == null || (v.Major == 0 && v.Minor == 0 && v.Build <= 0 && v.Revision <= 0);

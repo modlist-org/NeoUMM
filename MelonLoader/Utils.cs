@@ -355,9 +355,15 @@ namespace MelonLoader
         public static string HashCode => "";
 
         public static PlatformID GetPlatform => Environment.OSVersion.Platform;
-        public static bool IsUnix => GetPlatform == PlatformID.Unix;
+#if IL2CPP
+        public static bool IsUnix => OperatingSystem.IsLinux();
+        public static bool IsWindows => OperatingSystem.IsWindows();
+        public static bool IsMac => OperatingSystem.IsMacOS();
+#else
         public static bool IsWindows => GetPlatform is PlatformID.Win32NT or PlatformID.Win32S or PlatformID.Win32Windows or PlatformID.WinCE;
-        public static bool IsMac => GetPlatform == PlatformID.MacOSX;
+        public static bool IsMac => GetPlatform == PlatformID.MacOSX || (GetPlatform == PlatformID.Unix && Directory.Exists("/System/Library/CoreServices"));
+        public static bool IsUnix => GetPlatform == PlatformID.Unix && !IsMac;
+#endif
 
         public static string BaseDirectory => MelonEnvironment.MelonBaseDirectory;
         public static string GameDirectory => MelonEnvironment.GameRootDirectory;
@@ -527,7 +533,22 @@ namespace MelonLoader.Utils
         public static bool IsMonoRuntime => true;
 #endif
         public static string MelonBaseDirectory => Host.BaseDirectory;
-        public static string GameExecutablePath { get; } = Process.GetCurrentProcess().MainModule.FileName;
+        public static string GameExecutablePath { get; } = ResolveGameExecutablePath();
+
+        static string ResolveGameExecutablePath()
+        {
+            var env = Environment.GetEnvironmentVariable("DOORSTOP_PROCESS_PATH");
+            if (!string.IsNullOrEmpty(env))
+                return env;
+            try
+            {
+                return Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty;
+            }
+            catch (Exception)
+            {
+                return string.Empty;
+            }
+        }
         public static string MelonLoaderDirectory => Path.Combine(MelonBaseDirectory, "MelonLoader");
         public static string GameRootDirectory => Host.GameRootDirectory;
         public static string DependenciesDirectory => Path.Combine(MelonLoaderDirectory, "Dependencies");
