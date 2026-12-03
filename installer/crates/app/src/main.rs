@@ -354,10 +354,10 @@ fn setup(s: &mut App, waker: Waker) {
         }
     });
     // The modlist.org app's settings, once: the game folder.
-    if let Some(m) = settings::import_flutter() {
-        if let Some(g) = m.game_path.and_then(|p| neoumm_cli::open(p.into()).ok()) {
-            s.settings.games.entry(g.module).or_insert(g.root.display().to_string());
-        }
+    if let Some(m) = settings::import_flutter()
+        && let Some(g) = m.game_path.and_then(|p| neoumm_cli::open(p.into()).ok())
+    {
+        s.settings.games.entry(g.module).or_insert(g.root.display().to_string());
     }
     match neoumm_cli::saved(&s.settings).and_then(Result::ok) {
         Some(g) => s.rescan(g),
@@ -455,7 +455,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
             Msg::SelfUpdated(r) => {
                 s.busy.pop();
                 match r {
-                    Ok(Some(v)) => s.notice = Some((t!("release.updated", version = v).into(), false)),
+                    Ok(Some(v)) => s.notice = Some((t!("release.updated", version = v), false)),
                     Ok(None) => {}
                     // Offline, or no release yet: nothing to tell.
                     Err(e) => eprintln!("release check: {e}"),
@@ -1526,8 +1526,10 @@ fn demo_scan() -> Scan {
         branch: String::new(),
         beta: false,
     };
-    let mut st = state::State::default();
-    st.mods = vec![inst("quartz", "Quartz", "2.1.1", "modlist", &["Mods/Quartz/Info.json"]), inst("tufreplay", "TUFReplay", "1.2.2", "tuf", &["Mods/TUFReplay/Info.json"]), inst("overlayer", "Overlayer", "5.9.1", "modlist", &["Mods/Overlayer/Overlayer.dll"])];
+    let mut st = state::State {
+        mods: vec![inst("quartz", "Quartz", "2.1.1", "modlist", &["Mods/Quartz/Info.json"]), inst("tufreplay", "TUFReplay", "1.2.2", "tuf", &["Mods/TUFReplay/Info.json"]), inst("overlayer", "Overlayer", "5.9.1", "modlist", &["Mods/Overlayer/Overlayer.dll"])],
+        ..Default::default()
+    };
     st.profiles.insert("casual".into(), state::Profile { mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into(), "Mods/JALib".into()]), ..Default::default() });
     st.profiles.insert("tournament".into(), state::Profile { mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into()]), off: vec!["Mods/Overlayer".into()], ..Default::default() });
     st.active_profile = Some("casual".into());
@@ -1611,7 +1613,8 @@ fn scene(s: &mut App, screen: Screen) {
     s.installed_modules = modules::installed();
 }
 
-const SCENES: &[(&str, fn(&mut App))] = &[
+type SceneEntry = (&'static str, fn(&mut App));
+const SCENES: &[SceneEntry] = &[
     ("wizard", |s| {
         scene_language();
         let other = GameInstall { module: "hollowknight".into(), name: "Hollow Knight".into(), official: false, appid: "367520".into(), root: "/home/user/.local/share/Steam/steamapps/common/Hollow Knight".into(), version: "1.5.78".into(), ..demo_scan().game };

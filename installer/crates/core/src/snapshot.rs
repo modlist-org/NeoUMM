@@ -171,3 +171,43 @@ pub fn gc(root: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commit_checkout_and_gc_preserve_reachable_and_prune_orphan_snapshots() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        fs::create_dir_all(root.join("Mods/A/sub")).unwrap();
+        fs::write(root.join("Mods/A/Info.json"), "{}").unwrap();
+        fs::write(root.join("Mods/A/sub/x.txt"), "v1").unwrap();
+
+        let m1 = scan(root, None).unwrap();
+        let id1 = commit(root, &m1).unwrap();
+
+        // Create a second snapshot with a different nested folder.
+        fs::remove_dir_all(root.join("Mods/A")).unwrap();
+        fs::create_dir_all(root.join("Mods/B")).unwrap();
+        fs::write(root.join("Mods/B/Info.json"), "{}").unwrap();
+        let m2 = scan(root, None).unwrap();
+        let id2 = commit(root, &m2).unwrap();
+
+        // Checkout snapshot 1 inside a transaction and save state referencing only id1.
+        let mut tx = Tx::begin(root, "profile", "switch").unwrap();
+        checkout(&mut tx, &m2, &id1).unwrap();
+        let mut st = State::default();
+        st.profiles.insert("p1".into(), state::Profile { snapshot: Some(id1.clone()), ..Default::default() });
+        tx.write(state::FILE, &state::to_bytes(&st).unwrap()).unwrap();
+        tx.commit().unwrap();
+
+        assert!(root.join("Mods/A/sub/x.txt").is_file());
+        assert!(!root.join("Mods/B").exists());
+
+        // GC should keep id1 (referenced in state) and drop id2 (unreferenced).
+        gc(root).unwrap();
+        assert!(manifest_path(root, &id1).is_file());
+        assert!(!manifest_path(root, &id2).exists());
+    }
+}

@@ -410,13 +410,16 @@ fn revert_dir(root: &Path, dir: &Path) -> Result<Transaction> {
             }
             Entry::Replace { path, backup, sha256 } => {
                 let (p, b) = (join(root, path), dir.join(backup));
-                if b.exists() {
-                    if p.exists() {
+                if b.exists() || fs::symlink_metadata(&b).is_ok() {
+                    if fs::symlink_metadata(&p).is_ok() {
                         if p.is_file() && crate::hash::sha256_file(&p)? == *sha256 {
                             fs::remove_file(&p)?;
                         } else {
                             park(path, &p)?;
                         }
+                    }
+                    if let Some(parent) = p.parent() {
+                        fs::create_dir_all(parent)?;
                     }
                     fs::rename(&b, &p).with_context(|| format!("restore {path}"))?;
                 }
@@ -606,5 +609,19 @@ mod tests {
         let done = revert(root, &a).unwrap();
         assert_eq!(done.len(), 2);
         assert_eq!(snapshot(root), before);
+    }
+
+    #[test]
+    fn revert_replace_recreates_missing_parent_dir() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        seed(root);
+        let mut tx = Tx::begin(root, "test", "t").unwrap();
+        tx.write("Mods/A/A.dll", b"a2").unwrap();
+        let id = tx.commit().unwrap().id;
+        // User deletes Mods/A after the transaction.
+        fs::remove_dir_all(root.join("Mods/A")).unwrap();
+        revert(root, &id).unwrap();
+        assert_eq!(fs::read_to_string(root.join("Mods/A/A.dll")).unwrap(), "a1");
     }
 }

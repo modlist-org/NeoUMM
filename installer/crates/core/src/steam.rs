@@ -15,6 +15,9 @@ pub fn roots() -> Vec<PathBuf> {
         }
     }
     if cfg!(windows) {
+        if let Some(p) = windows_steam_path() {
+            v.push(p);
+        }
         for var in ["ProgramFiles(x86)", "ProgramFiles"] {
             if let Ok(p) = std::env::var(var) {
                 v.push(PathBuf::from(p).join("Steam"));
@@ -30,6 +33,34 @@ pub fn roots() -> Vec<PathBuf> {
         }
     }
     out
+}
+
+#[cfg(windows)]
+fn windows_steam_path() -> Option<PathBuf> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let subkey: Vec<u16> = "Software\\Valve\\Steam".encode_utf16().chain([0]).collect();
+    let value: Vec<u16> = "SteamPath".encode_utf16().chain([0]).collect();
+    let mut len: u32 = 0;
+    // SAFETY: valid NUL-terminated UTF-16 strings; first call queries required byte size.
+    let rc = unsafe { RegGetValueW(HKEY_CURRENT_USER, subkey.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), &mut len) };
+    if rc != ERROR_SUCCESS || len < 2 {
+        return None;
+    }
+    let mut buf = vec![0u16; (len as usize).div_ceil(2)];
+    // SAFETY: `buf` has at least `len` bytes for the UTF-16 string.
+    let rc = unsafe { RegGetValueW(HKEY_CURRENT_USER, subkey.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len) };
+    if rc != ERROR_SUCCESS {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let s = String::from_utf16_lossy(&buf[..end]);
+    (!s.is_empty()).then(|| PathBuf::from(s))
+}
+
+#[cfg(not(windows))]
+fn windows_steam_path() -> Option<PathBuf> {
+    None
 }
 
 /// Every value of `"key" "value"` pairs with this key in a VDF text.

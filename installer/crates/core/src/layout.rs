@@ -65,10 +65,8 @@ pub fn scan(root: &Path) -> Vec<FoundMod> {
             if !path.is_dir() {
                 continue;
             }
-            let (info, enabled) = if path.join("Info.json").is_file() {
-                (path.join("Info.json"), true)
-            } else if path.join("Info.json.disabled").is_file() {
-                (path.join("Info.json.disabled"), false)
+            let (info, enabled) = if let Some((file, enabled)) = umm_info_file(&path) {
+                (path.join(file), enabled)
             } else {
                 if let Some(main) = melon_main(&path).filter(|_| base == "Mods") {
                     let stem = main.strip_suffix(".dll").unwrap_or(&main).to_string();
@@ -134,9 +132,21 @@ fn dir_entries(dir: &Path) -> Vec<(String, std::path::PathBuf)> {
     v
 }
 
+/// Finds `Info.json` (or `Info.json.disabled`) in `dir`, case-insensitively, returning `(filename, enabled)`.
+fn umm_info_file(dir: &Path) -> Option<(String, bool)> {
+    let entries = dir_entries(dir);
+    if let Some((n, _)) = entries.iter().find(|(n, p)| p.is_file() && n.eq_ignore_ascii_case("info.json")) {
+        return Some((n.clone(), true));
+    }
+    entries
+        .into_iter()
+        .find(|(n, p)| p.is_file() && n.to_ascii_lowercase().strip_suffix(DISABLED) == Some("info.json"))
+        .map(|(n, _)| (n, false))
+}
+
 /// Whether a folder in `Mods/` is a UMM mod (it has `Info.json`, on or off).
 pub fn is_umm_folder(dir: &Path) -> bool {
-    dir_entries(dir).iter().any(|(n, p)| p.is_file() && n.to_ascii_lowercase().strip_suffix(DISABLED).unwrap_or(&n.to_ascii_lowercase()) == "info.json")
+    umm_info_file(dir).is_some()
 }
 
 /// The main DLL of a MelonLoader mod folder (without `.disabled`): the one named like the folder, else the first.
@@ -177,7 +187,12 @@ pub fn switch_file(root: &Path, key: &str) -> String {
     }
     match melon_main(&dir) {
         Some(main) => format!("{key}/{main}"),
-        None => format!("{key}/Info.json"),
+        None => {
+            let info = umm_info_file(&dir)
+                .map(|(n, enabled)| if enabled { n } else { n.strip_suffix(DISABLED).unwrap_or(&n).to_string() })
+                .unwrap_or_else(|| "Info.json".to_string());
+            format!("{key}/{info}")
+        }
     }
 }
 
@@ -264,5 +279,17 @@ mod tests {
         assert_eq!(switch_file(r, "Mods/Quartz"), "Mods/Quartz/Info.json");
         assert_eq!(key_of("Mods/Quartz/Info.json"), Some("Mods/Quartz".into()));
         assert_eq!(key_of("Mods/X.dll.disabled"), Some("Mods/X.dll".into()));
+    }
+
+    #[test]
+    fn finds_lowercase_info_json_in_umm_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        fs::create_dir_all(r.join("Mods/Lower")).unwrap();
+        fs::write(r.join("Mods/Lower/info.json"), r#"{"Id":"Lower","DisplayName":"Lower","Version":"1.0"}"#).unwrap();
+        let mods = scan(r);
+        assert_eq!(mods.len(), 1);
+        assert_eq!((mods[0].key.as_str(), mods[0].kind, mods[0].enabled), ("Mods/Lower", ModKind::Umm, true));
+        assert_eq!(switch_file(r, "Mods/Lower"), "Mods/Lower/info.json");
     }
 }

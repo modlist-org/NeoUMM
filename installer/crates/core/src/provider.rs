@@ -185,19 +185,28 @@ pub fn fetch(url: &str) -> Result<(Vec<u8>, String)> {
         };
         if (300..400).contains(&resp.status()) {
             let loc = resp.header("location").ok_or_else(|| anyhow!("{url}: redirect without a location"))?;
-            url = if loc.starts_with('/') {
-                let origin: String = url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
-                format!("{origin}{loc}")
-            } else {
-                loc.to_string()
-            };
+            url = resolve_redirect(&url, loc);
             continue;
         }
         let mut body = Vec::new();
-        resp.into_reader().take(MAX_DOWNLOAD).read_to_end(&mut body)?;
+        resp.into_reader().take(MAX_DOWNLOAD + 1).read_to_end(&mut body)?;
+        if body.len() as u64 > MAX_DOWNLOAD {
+            bail!("{url}: download exceeds {} GiB limit", MAX_DOWNLOAD >> 30);
+        }
         return Ok((body, url));
     }
     bail!("too many redirects")
+}
+
+fn resolve_redirect(current: &str, loc: &str) -> String {
+    if loc.starts_with("//") {
+        format!("https:{loc}")
+    } else if loc.starts_with('/') {
+        let origin: String = current.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+        format!("{origin}{loc}")
+    } else {
+        loc.to_string()
+    }
 }
 
 fn cache_path(url: &str) -> Option<std::path::PathBuf> {
@@ -541,5 +550,12 @@ mod tests {
     #[test]
     fn refuses_plain_http() {
         assert!(fetch("http://example.com/x.zip").unwrap_err().to_string().contains("non-HTTPS"));
+    }
+
+    #[test]
+    fn resolves_protocol_relative_and_root_relative_redirects() {
+        assert_eq!(resolve_redirect("https://example.com/a/b", "//cdn.example.com/mod.zip"), "https://cdn.example.com/mod.zip");
+        assert_eq!(resolve_redirect("https://example.com/a/b", "/files/mod.zip"), "https://example.com/files/mod.zip");
+        assert_eq!(resolve_redirect("https://example.com/a/b", "https://other.org/mod.zip"), "https://other.org/mod.zip");
     }
 }

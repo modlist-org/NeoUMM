@@ -95,7 +95,10 @@ fn unpack(g: &GameInstall, mut ex: crate::archive::Extracted, name: &str, slug: 
             crate::archive::into_folder(&mut ex.files, &folder);
         }
     }
-    if ex.files.iter().any(|(f, _)| f.starts_with(crate::DATA_DIR) || f.starts_with("UnityModManager/")) {
+    if ex.files.iter().any(|(f, _)| {
+        let l = f.to_ascii_lowercase();
+        l == "neoumm" || l.starts_with("neoumm/") || l == "unitymodmanager" || l.starts_with("unitymodmanager/")
+    }) {
         bail!("{slug}: the archive writes into the loader's own folders");
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
@@ -298,9 +301,13 @@ fn uninstall_now(root: &Path, target: &str) -> Result<Outcome> {
     if let Some(m) = managed {
         return transact(root, "uninstall", &format!("Remove {} {}", m.name, m.version), |tx, st| {
             remove_files(tx, st, &m.files, &m.slug)?;
-            // What the mod put in its folder beside its own files (a library it unpacked) goes with it.
+            // What the mod put in its folder beside its own files (a library it unpacked) goes with it,
+            // unless another managed mod still owns files inside that folder.
             for k in m.keys().iter().filter(|k| k.starts_with("Mods/") && join(root, k).is_dir()) {
-                tx.remove(k)?;
+                let prefix = format!("{k}/");
+                if !st.mods.iter().any(|o| o.slug != m.slug && o.files.iter().any(|f| f.starts_with(&prefix))) {
+                    tx.remove(k)?;
+                }
             }
             st.mods.retain(|x| x.slug != m.slug);
             Ok(())
@@ -737,5 +744,29 @@ mod tests {
         // Fallback to game name when no _Data folder exists
         let t = tempfile::tempdir().unwrap();
         assert_eq!(data_prefix(&game(t.path())), "Test");
+    }
+
+    #[test]
+    fn unpack_rejects_loader_folders_case_insensitively() {
+        let t = tempfile::tempdir().unwrap();
+        let g = game(t.path());
+        for bad in ["neoumm/state.lock", "NeoUMM/state.lock", "unitymodmanager/UnityModManager.dll", "UnityModManager/foo.dll"] {
+            let ex = crate::archive::Extracted { loader: "melonloader".into(), files: vec![(bad.into(), b"x".to_vec())] };
+            assert!(unpack(&g, ex, "Evil", "evil").is_err(), "expected {bad} to be rejected");
+        }
+    }
+
+    #[test]
+    fn uninstall_keeps_shared_mod_folder_owned_by_another_mod() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let g = game(root);
+        let a = stage_files(root, "a", &[("Mods/Shared/A.dll", "a")]);
+        let b = stage_files(root, "b", &[("Mods/Shared/B.dll", "b")]);
+        apply_install(root, "a", a).unwrap();
+        apply_install(root, "b", b).unwrap();
+        uninstall(&g, "a").unwrap();
+        assert!(!root.join("Mods/Shared/A.dll").exists());
+        assert!(root.join("Mods/Shared/B.dll").is_file());
     }
 }

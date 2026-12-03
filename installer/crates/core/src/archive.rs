@@ -129,7 +129,7 @@ pub fn extract(bytes: &[u8], file_name: &str, game_name: &str) -> Result<Extract
                 "userlibs" => "UserLibs".to_string(),
                 "userdata" => "UserData".to_string(),
                 "bepinex" => "BepInEx".to_string(),
-                _ => first.replace("__gamename__", game_name),
+                _ => replace_ascii_ci(first, "__gamename__", game_name),
             };
             match first.as_str() {
                 "" if from_root => rest.to_string(),
@@ -149,6 +149,19 @@ fn info_id(bytes: &[u8]) -> Option<String> {
     let v: serde_json::Value = serde_json::from_slice(crate::fsx::strip_bom(bytes)).ok()?;
     let id = v.get("Id")?.as_str()?;
     safe_rel(id).ok().filter(|s| !s.contains('/'))
+}
+
+fn replace_ascii_ci(haystack: &str, needle_lower: &str, replacement: &str) -> String {
+    let lower = haystack.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut pos = 0;
+    while let Some(i) = lower[pos..].find(needle_lower) {
+        out.push_str(&haystack[pos..pos + i]);
+        out.push_str(replacement);
+        pos += i + needle_lower.len();
+    }
+    out.push_str(&haystack[pos..]);
+    out
 }
 
 #[cfg(test)]
@@ -205,5 +218,11 @@ mod tests {
         let mut e = extract(&zip(&[("libQt6Core.so.6", ""), ("platforms/libqxcb.so", ""), ("BepInEx/plugins/W.dll", ""), ("BepInEx/config/w.cfg", ""), ("Rhythm Doctor_Data/Plugins/w.so", ""), ("Rhythm Doctor_Data/StreamingAssets/a", "")]), "w.zip", "Rhythm Doctor").unwrap();
         bepinex_into_folder(&mut e.files, "W", "Rhythm Doctor");
         assert_eq!(names(&e), ["BepInEx/config/w.cfg", "Mods/W/W.dll", "Mods/W/libQt6Core.so.6", "Mods/W/platforms/libqxcb.so", "Rhythm Doctor_Data/Plugins/w.so", "Rhythm Doctor_Data/StreamingAssets/a"]);
+    }
+
+    #[test]
+    fn gamename_placeholder_is_case_insensitive() {
+        let e = extract(&zip(&[("__GameName___Data/a.txt", "")]), "x.zip", "MyGame").unwrap();
+        assert_eq!(names(&e), ["MyGame_Data/a.txt"]);
     }
 }

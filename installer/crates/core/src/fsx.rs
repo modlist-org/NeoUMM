@@ -7,18 +7,25 @@ use std::path::{Component, Path, PathBuf};
 
 /// Writes through a temporary file and a rename, so a crash leaves the old file or the new one, never half of one.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
-    {
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+    let write_res = (|| -> Result<()> {
         let mut f = fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
         f.write_all(bytes)?;
         f.sync_all()?;
+        // Replaces an existing file on Windows too (MoveFileExW with MOVEFILE_REPLACE_EXISTING).
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    // Replaces an existing file on Windows too (MoveFileExW with MOVEFILE_REPLACE_EXISTING).
-    fs::rename(&tmp, path)?;
-    Ok(())
+    write_res
 }
 
 pub fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
@@ -154,5 +161,26 @@ mod tests {
     fn dates() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_766), (2026, 11, 9));
+    }
+
+    #[test]
+    fn atomic_write_is_safe_under_concurrent_writes() {
+        let t = tempfile::tempdir().unwrap();
+        let target = t.path().join("settings.json");
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let target = target.clone();
+                s.spawn(move || {
+                    let payload = format!("{{\"worker\":{i}}}\n");
+                    for _ in 0..10 {
+                        atomic_write(&target, payload.as_bytes()).unwrap();
+                    }
+                });
+            }
+        });
+        let content = fs::read_to_string(&target).unwrap();
+        assert!(content.starts_with("{\"worker\":") && content.ends_with("}\n"));
+        // No leftover temp files.
+        assert_eq!(files_under(t.path()), vec!["settings.json"]);
     }
 }

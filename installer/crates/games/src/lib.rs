@@ -58,9 +58,21 @@ fn unity(root: &Path) -> Option<Unity> {
     }
     let mut stems: Vec<&str> = names.iter().filter_map(|n| n.strip_suffix("_Data")).filter(|s| root.join(format!("{s}_Data/globalgamemanagers")).is_file()).collect();
     stems.sort();
-    let found = |platform, s: &str| Unity { platform, data: format!("{s}_Data"), exe: s.into() };
-    let linux = stems.iter().find(|s| !cfg!(windows) && root.join(s).is_file()).map(|s| found(Platform::Linux, s));
-    linux.or_else(|| stems.iter().find(|s| root.join(format!("{s}.exe")).is_file()).map(|s| found(if cfg!(windows) { Platform::Windows } else { Platform::Proton }, s)))
+    let found = |platform, s: &str, exe: String| Unity { platform, data: format!("{s}_Data"), exe };
+    let linux = if cfg!(windows) {
+        None
+    } else {
+        stems.iter().find_map(|s| {
+            if root.join(s).is_file() {
+                Some(found(Platform::Linux, s, (*s).into()))
+            } else if root.join(format!("{s}.x86_64")).is_file() {
+                Some(found(Platform::Linux, s, format!("{s}.x86_64")))
+            } else {
+                None
+            }
+        })
+    };
+    linux.or_else(|| stems.iter().find(|s| root.join(format!("{s}.exe")).is_file()).map(|s| found(if cfg!(windows) { Platform::Windows } else { Platform::Proton }, s, (*s).into())))
 }
 
 fn data_dir(root: &Path) -> Option<String> {
@@ -171,10 +183,11 @@ fn is_il2cpp_shared_asset(rel: &str) -> bool {
 fn open_in(root: PathBuf, app: Option<steam::AppInstall>) -> Result<GameInstall> {
     let Some(Unity { platform, data, exe }) = unity(&root) else { bail!("{} is not a Unity game folder", root.display()) };
     let appid = app.as_ref().map(|a| a.appid.clone()).unwrap_or_default();
-    let official = OFFICIAL.iter().find(|o| if appid.is_empty() { plain(&exe) == plain(o.name) } else { o.appid == appid });
+    let stem = exe.strip_suffix(".x86_64").unwrap_or(&exe);
+    let official = OFFICIAL.iter().find(|o| if appid.is_empty() { plain(stem) == plain(o.name) } else { o.appid == appid });
     let (module, name) = match official {
         Some(o) => (o.id.to_string(), o.name.to_string()),
-        None => (plain(&exe), exe.clone()),
+        None => (plain(stem), stem.to_string()),
     };
     if module.is_empty() {
         bail!("{} is not a Unity game folder", root.display());
@@ -626,6 +639,7 @@ fn is_dll(f: &str) -> bool {
 /// - a file in `UserLibs/` or `Plugins/` goes to the mod whose DLL names it (`aif_native_linux-x64.so` written in the
 ///   mod, a `DllImport("potassium")` for `libpotassium.so`, an assembly reference for `System.Memory.dll`);
 /// - the rest stays, and goes with `UserLibs/` and `Plugins/` into the journal: no installed mod uses it.
+///
 /// A new folder named like one in `taken` (a UMM mod's) gets ` (MelonLoader)` added.
 fn melon_folders(r: &Path, mut taken: Vec<String>, removed: &[String]) -> MelonFolders {
     let skip = |f: &str| removed.iter().any(|p| f == p || f.starts_with(&format!("{p}/"))) || f.starts_with("Plugins/UMMBridge");
@@ -684,8 +698,7 @@ fn melon_folders(r: &Path, mut taken: Vec<String>, removed: &[String]) -> MelonF
         let folder = match existing {
             Some((n, _)) => n.clone(),
             None if files.iter().any(|f| is_dll(f) && loose.contains(f)) => {
-                let n = name_of(m["name"].as_str().or(m["slug"].as_str()).unwrap_or("Mod"), &mut taken);
-                n
+                name_of(m["name"].as_str().or(m["slug"].as_str()).unwrap_or("Mod"), &mut taken)
             }
             None => continue,
         };
@@ -791,6 +804,16 @@ mod tests {
         assert_eq!(at("ADanceOfFireAndIce"), ("adofai".into(), "A Dance of Fire and Ice".into(), true));
         assert_eq!(at("Hollow Knight"), ("hollowknight".into(), "Hollow Knight".into(), false));
         assert!(UNITY.open(tempfile::tempdir().unwrap().path().to_path_buf()).is_err());
+
+        // Linux .x86_64 Unity build is detected with clean module/name and .x86_64 process name.
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("Celeste3D_Data/Managed")).unwrap();
+        std::fs::write(t.path().join("Celeste3D_Data/globalgamemanagers"), b"").unwrap();
+        std::fs::write(t.path().join("Celeste3D_Data/Managed/Assembly-CSharp.dll"), b"").unwrap();
+        std::fs::write(t.path().join("Celeste3D.x86_64"), b"").unwrap();
+        let g = UNITY.open(t.path().to_path_buf()).unwrap();
+        assert_eq!((g.module.as_str(), g.name.as_str(), g.platform), ("celeste3d", "Celeste3D", Platform::Linux));
+        assert_eq!(g.processes, vec!["Celeste3D.x86_64"]);
     }
 
     #[test]

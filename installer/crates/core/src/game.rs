@@ -284,7 +284,7 @@ fn file_version(dll: &[u8]) -> Option<String> {
     let key = utf16("FileVersion\0");
     let at = dll.windows(key.len()).position(|w| w == key)? + key.len();
     // The value starts at the next 32-bit boundary, after padding.
-    let mut words = dll[at..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).skip_while(|c| *c == 0);
+    let mut words = dll[at..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).skip_while(|c| *c == 0);
     let v = String::from_utf16_lossy(&words.by_ref().take_while(|c| *c != 0).collect::<Vec<u16>>());
     Some(v).filter(|v| !v.is_empty())
 }
