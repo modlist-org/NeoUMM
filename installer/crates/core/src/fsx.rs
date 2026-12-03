@@ -18,6 +18,8 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         let mut f = fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
         f.write_all(bytes)?;
         f.sync_all()?;
+        // Close handle before rename: Windows rejects renaming an open file (ERROR_SHARING_VIOLATION).
+        drop(f);
         // Replaces an existing file on Windows too (MoveFileExW with MOVEFILE_REPLACE_EXISTING).
         fs::rename(&tmp, path)?;
         Ok(())
