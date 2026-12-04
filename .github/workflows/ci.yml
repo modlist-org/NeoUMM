@@ -41,6 +41,13 @@ jobs:
             fi
           done
 
+      - name: Ensure ICU for .NET
+        run: |
+          if ! PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2>/dev/null | grep 'libicuuc\.so' >/dev/null; then
+            SUDO=$([ "$(id -u)" -ne 0 ] && command -v sudo || true)
+            $SUDO apt-get update && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libicu-dev
+          fi
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
@@ -95,7 +102,9 @@ jobs:
       - name: Linux libraries
         if: runner.os == 'Linux' && !matrix.zig
         working-directory: .
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
+        run: |
+          SUDO=$([ "$(id -u)" -ne 0 ] && command -v sudo || true)
+          $SUDO apt-get update && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
