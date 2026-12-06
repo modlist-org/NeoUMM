@@ -1,31 +1,3 @@
-NeoUMM is licensed under the GNU Affero General Public License, version 3,
-with the additional permission below (AGPL-3.0 section 7). The license text
-follows it.
-
-MOD / PLUGIN LINKING EXCEPTION
-
-As a special exception to the terms and conditions of version 3 of the GNU
-Affero General Public License (AGPL-3.0), the copyright holders of this
-Program give you permission to:
-
-1. Create, compile, and distribute independent modifications, plugins, or
-   add-ons ("Mods") that interface with, link against, or call the public
-   APIs of this Program, under any license terms of your choice (including
-   proprietary, permissive, or other copyleft licenses).
-
-2. Distribute this Program alongside such Mods as a combined package,
-   provided that you comply with all requirements of AGPL-3.0 for this
-   Program itself.
-
-This exception does not apply to modified versions of this Program itself.
-If you modify the source code of this Program (other than creating an
-independent Mod via its public APIs), you must license and distribute those
-modifications under the terms of AGPL-3.0.
-
-If you modify this Program, you may extend this exception to your version of
-the Program, but you are not obligated to do so. If you do not wish to do so,
-delete this exception statement from your version.
-
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007
 
