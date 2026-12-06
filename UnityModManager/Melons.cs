@@ -144,7 +144,8 @@ namespace UnityModManagerNet
                     var ver = ReadMember(infoType, info, "Version");
                     var author = ReadMember(infoType, info, "Author");
                     var kind = melonPluginType != null && melonPluginType.IsInstanceOfType(melon) ? "kind.plugin" : "kind.mod";
-                    externalMods.Add(new ExternalMod("MelonLoader", name, ver, kind, null, string.IsNullOrEmpty(author) ? null : author));
+                    var asm = melon.GetType().GetProperty("Assembly", BindingFlags.Public | BindingFlags.Instance)?.GetValue(melon, null) as Assembly;
+                    externalMods.Add(new ExternalMod("MelonLoader", name, ver, kind, null, string.IsNullOrEmpty(author) ? null : author, null, asm));
                 }
             }
 
@@ -170,7 +171,7 @@ namespace UnityModManagerNet
                 foreach (var melon in MelonLoader.MelonBase.RegisteredMelons)
                 {
                     var kind = melon is MelonLoader.MelonPlugin ? "kind.plugin" : "kind.mod";
-                    externalMods.Add(new ExternalMod("MelonLoader", melon.Info.Name, melon.Info.Version, kind, null, string.IsNullOrEmpty(melon.Info.Author) ? null : melon.Info.Author));
+                    externalMods.Add(new ExternalMod("MelonLoader", melon.Info.Name, melon.Info.Version, kind, null, string.IsNullOrEmpty(melon.Info.Author) ? null : melon.Info.Author, null, melon.MelonAssembly?.Assembly));
                 }
             }
 #endif

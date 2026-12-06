@@ -82,8 +82,9 @@ namespace UnityModManagerNet
             // Detail shows as "Detail by Author" when there is an author, and Problem is a message key with ProblemArg
             // as its {{name}}; both are translated when drawn.
             public readonly string Loader, Name, Version, Detail, Problem, Author, ProblemArg;
+            public readonly Assembly Assembly;
 
-            public ExternalMod(string loader, string name, string version, string detail, string problem, string author = null, string problemArg = null)
+            public ExternalMod(string loader, string name, string version, string detail, string problem, string author = null, string problemArg = null, Assembly assembly = null)
             {
                 Loader = loader;
                 Name = name ?? "";
@@ -92,6 +93,7 @@ namespace UnityModManagerNet
                 Problem = problem;
                 Author = author;
                 ProblemArg = problemArg;
+                Assembly = assembly;
             }
         }
 

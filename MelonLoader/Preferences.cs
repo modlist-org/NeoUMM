@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using MelonLoader.Preferences;
 using MelonLoader.Utils;
 
@@ -147,6 +149,38 @@ namespace MelonLoader
             if (printmsg)
                 MelonLogger.Msg("MelonPreferences Saved to " + file.FilePath);
         }
+
+        // Walks the call stack once when a category is created so the in-game UI can nest it under its owning mod.
+        internal static Assembly CallingModAssembly()
+        {
+            try
+            {
+                var self = typeof(MelonPreferences).Assembly;
+                var frames = new StackTrace(false).GetFrames();
+                if (frames == null)
+                    return null;
+                Assembly fallback = null;
+                for (var i = 0; i < frames.Length; i++)
+                {
+                    var asm = frames[i].GetMethod()?.DeclaringType?.Assembly;
+                    if (asm == null || asm == self)
+                        continue;
+                    if (MelonBase._registeredMelons.Any(m => m.MelonAssembly?.Assembly == asm))
+                        return asm;
+                    if (fallback == null)
+                    {
+                        var name = asm.GetName().Name ?? "";
+                        if (!name.StartsWith("System", StringComparison.Ordinal) && name != "mscorlib" && name != "netstandard")
+                            fallback = asm;
+                    }
+                }
+                return fallback;
+            }
+            catch
+            {
+                return null;
+            }
+        }
     }
 
     public class MelonPreferences_Category
@@ -155,6 +189,7 @@ namespace MelonLoader
 
         internal PrefFile File;
         internal PrefFile FileOrDefault => File ?? MelonPreferences.DefaultFile;
+        internal Assembly OwnerAssembly;
 
         public string Identifier { get; internal set; }
         public string DisplayName { get; set; }
@@ -167,6 +202,7 @@ namespace MelonLoader
             DisplayName = display_name;
             IsHidden = is_hidden;
             IsInlined = is_inlined;
+            OwnerAssembly = MelonPreferences.CallingModAssembly();
             MelonPreferences.Categories.Add(this);
         }
 
@@ -410,6 +446,7 @@ namespace MelonLoader.Preferences
         object value;
         internal PrefFile File;
         internal PrefFile FileOrDefault => File ?? MelonPreferences.DefaultFile;
+        internal Assembly OwnerAssembly;
         internal Type ReflectedType => SystemType;
         internal object CurrentValue => value ??= Activator.CreateInstance(SystemType);
 
@@ -421,6 +458,7 @@ namespace MelonLoader.Preferences
             SystemType = type;
             Identifier = identifier;
             DisplayName = displayName;
+            OwnerAssembly = MelonPreferences.CallingModAssembly();
             Refresh();
             MelonPreferences.ReflectiveCategories.Add(this);
         }

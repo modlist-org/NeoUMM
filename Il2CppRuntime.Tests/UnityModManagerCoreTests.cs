@@ -673,5 +673,75 @@ namespace Il2CppRuntime.Tests
             var badArgs = new object[] { "not json", current, null, null };
             Assert.False((bool)parse.Invoke(null, badArgs));
         }
+
+        [Fact]
+        public void MelonPrefs_AssignCategories_MatchesByOwnerAssemblyAndNameWithOrphanFallback()
+        {
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(MelonAndHarmonyRound2Tests).TypeHandle);
+
+            var prefsUi = UmmType("UnityModManagerNet.UnityModManager+UI+MelonPrefs");
+            var extModType = UmmType("UnityModManagerNet.UnityModManager+ExternalMod");
+            var assign = prefsUi.GetMethod("AssignCategories", BindingFlags.NonPublic | BindingFlags.Static);
+            var catViewType = prefsUi.GetNestedType("CategoryView", BindingFlags.NonPublic);
+            var catIdField = catViewType.GetField("Identifier");
+            Assert.NotNull(assign);
+
+            var melonAsm = typeof(MelonLoader.MelonPreferences).Assembly;
+            var dir = Path.Combine(Path.GetTempPath(), "neoumm-assign-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            var tag = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var byAsmId = "UnrelatedSettings_" + tag;
+            var byNameId = "ADOFAI_yt_dlp_" + tag;
+            var orphanId = "OrphanCat_" + tag;
+            var prevBase = MelonLoader.Host.BaseDirectory;
+            var prevRoot = MelonLoader.Host.GameRootDirectory;
+            MelonLoader.Host.BaseDirectory = dir;
+            MelonLoader.Host.GameRootDirectory = dir;
+
+            try
+            {
+                // Created from this test assembly -> OwnerAssembly == typeof(UnityModManagerCoreTests).Assembly.
+                var asmCat = MelonLoader.MelonPreferences.CreateCategory(byAsmId, "General");
+                asmCat.CreateEntry("Flag", true);
+
+                // Clear OwnerAssembly to exercise normalized name fallback.
+                var nameCat = MelonLoader.MelonPreferences.CreateCategory(byNameId, byNameId);
+                nameCat.CreateEntry("Path", "");
+                typeof(MelonLoader.MelonPreferences_Category).GetField("OwnerAssembly", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(nameCat, null);
+
+                // Clear OwnerAssembly and use unmatched name -> orphan fallback.
+                var orphanCat = MelonLoader.MelonPreferences.CreateCategory(orphanId, orphanId);
+                orphanCat.CreateEntry("Val", 1);
+                typeof(MelonLoader.MelonPreferences_Category).GetField("OwnerAssembly", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(orphanCat, null);
+
+                var modByAsm = Activator.CreateInstance(extModType, "MelonLoader", "MyCustomMod", "1.0", "kind.mod", null, "Author", null, typeof(UnityModManagerCoreTests).Assembly);
+                var modByName = Activator.CreateInstance(extModType, "MelonLoader", byNameId, "1.3.1", "kind.mod", null, "KkitutLab", null, null);
+                var modList = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(extModType))!;
+                modList.Add(modByAsm);
+                modList.Add(modByName);
+
+                var args = new object[] { melonAsm, "", modList, null, null };
+                assign.Invoke(null, args);
+
+                var byMod = (System.Collections.IDictionary)args[3];
+                var unmatched = ((System.Collections.IList)args[4]).Cast<object>().ToList();
+
+                var asmModCats = ((System.Collections.IList)byMod[modByAsm]!).Cast<object>().ToList();
+                Assert.Contains(asmModCats, c => (string)catIdField.GetValue(c) == byAsmId);
+
+                var nameModCats = ((System.Collections.IList)byMod[modByName]!).Cast<object>().ToList();
+                Assert.Contains(nameModCats, c => (string)catIdField.GetValue(c) == byNameId);
+
+                Assert.Contains(unmatched, c => (string)catIdField.GetValue(c) == orphanId);
+                Assert.DoesNotContain(unmatched, c => (string)catIdField.GetValue(c) == byAsmId || (string)catIdField.GetValue(c) == byNameId);
+            }
+            finally
+            {
+                MelonLoader.MelonPreferences.Categories.RemoveAll(c => c.Identifier == byAsmId || c.Identifier == byNameId || c.Identifier == orphanId);
+                MelonLoader.Host.BaseDirectory = prevBase;
+                MelonLoader.Host.GameRootDirectory = prevRoot;
+                try { Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
     }
 }

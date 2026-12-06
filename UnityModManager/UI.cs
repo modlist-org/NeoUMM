@@ -634,10 +634,11 @@ namespace UnityModManagerNet
                         GUILayout.Label("UnityModManager", section);
                     DrawMod(i, mods[i], name, open == i, ref next);
                 }
+                MelonPrefs.BeginFrame(mModFilter, externalMods);
                 string loader = null;
                 foreach (var mod in externalMods)
                 {
-                    if (mModFilter.Length > 0 && (mod.Name ?? "").IndexOf(mModFilter, StringComparison.OrdinalIgnoreCase) < 0)
+                    if (mModFilter.Length > 0 && (mod.Name ?? "").IndexOf(mModFilter, StringComparison.OrdinalIgnoreCase) < 0 && !MelonPrefs.HasFor(mod))
                         continue;
                     shown++;
                     if (mod.Loader != loader)
@@ -646,7 +647,8 @@ namespace UnityModManagerNet
                         GUILayout.Box(GUIContent.none, divider);
                     DrawExternalMod(mod);
                 }
-                MelonPrefs.Draw(mModFilter, ref shown);
+                MelonPrefs.DrawUnmatched(ref shown);
+                MelonPrefs.EndFrame();
                 if (total == 0 && shown == 0)
                     GUILayout.Label(T("mods.none", "path", modsPath), muted);
                 else if (shown == 0)
@@ -752,26 +754,43 @@ namespace UnityModManagerNet
                 GUILayout.EndHorizontal();
             }
 
-            // Same row as a UMM mod, without the switch and options: MelonLoader and BepInEx have no way to turn one off.
+            // Same row as a UMM mod, without the switch: MelonLoader and BepInEx have no way to turn one off.
+            // MelonLoader mods with MelonPreferences show the same Options button and panel as UMM mods.
 #if IL2CPP
             [HideFromIl2Cpp]
 #endif
             private void DrawExternalMod(ExternalMod mod)
             {
+                var expandable = MelonPrefs.HasFor(mod);
+                var open = expandable && MelonPrefs.IsOpen(mod);
+                var expanded = expandable && MelonPrefs.IsNextOpen(mod);
+
                 GUILayout.BeginHorizontal(row);
                 // The switch's own slot, margins included, so the name lines up with UMM mods.
                 if (!forbidDisableMods)
                     GUILayoutUtility.GetRect(GUIContent.none, toggleSwitch);
                 GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(mod.Name, mod.Problem == null ? modName : modNameOff, GUILayout.ExpandWidth(false));
+                var nameStyle = mod.Problem == null ? modName : modNameOff;
+                if (!expandable)
+                    GUILayout.Label(mod.Name, nameStyle, GUILayout.ExpandWidth(false));
+                else if (GUILayout.Button(mod.Name, nameStyle, GUILayout.ExpandWidth(false)))
+                    expanded = !expanded;
                 GUILayout.Label(mod.Version, inlineMuted, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
                 GUILayout.Label(RowText(null, LanguageKey(), mod), detail);
                 GUILayout.EndVertical();
                 if (mod.Problem != null)
                     IconLabel(Icon.Error, T("mods.failed"), inlineDanger, GUILayout.ExpandWidth(false));
+                if (expandable)
+                    expanded = IconToggle(expanded, Icon.Options, T("mods.options"), chip, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
+
+                if (expandable)
+                    MelonPrefs.SetNextOpen(mod, expanded);
+
+                if (open)
+                    MelonPrefs.DrawModPanel(mod);
             }
 
             private bool mLogModListOpen;

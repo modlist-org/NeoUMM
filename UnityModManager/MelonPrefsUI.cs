@@ -27,13 +27,14 @@ namespace UnityModManagerNet
                     public readonly MethodInfo SaveAll;
 
                     public readonly PropertyInfo CatId, CatDisplayName, CatHidden, CatFile;
-                    public readonly FieldInfo CatEntries;
+                    public readonly FieldInfo CatEntries, CatOwner;
                     public readonly MethodInfo CatSave, CatLoad;
 
                     public readonly PropertyInfo EntryId, EntryDisplayName, EntryDesc, EntryHidden, EntryValue, EntryDefault, EntryValidator;
                     public readonly MethodInfo EntryType, EntryReset;
 
                     public readonly PropertyInfo RefCatId, RefCatDisplayName, RefCatType, RefCatValue, RefCatFile;
+                    public readonly FieldInfo RefCatOwner;
                     public readonly MethodInfo RefCatSave, RefCatLoad;
 
                     public readonly FieldInfo FilePath;
@@ -64,6 +65,7 @@ namespace UnityModManagerNet
                         CatHidden = cat?.GetProperty("IsHidden", AnyInstance);
                         CatFile = cat?.GetProperty("FileOrDefault", AnyInstance);
                         CatEntries = cat?.GetField("Entries", AnyInstance);
+                        CatOwner = cat?.GetField("OwnerAssembly", AnyInstance);
                         CatSave = cat?.GetMethod("SaveToFile", AnyInstance, null, new[] { typeof(bool) }, null);
                         CatLoad = cat?.GetMethod("LoadFromFile", AnyInstance, null, new[] { typeof(bool) }, null);
 
@@ -82,6 +84,7 @@ namespace UnityModManagerNet
                         RefCatType = refCat?.GetProperty("ReflectedType", AnyInstance);
                         RefCatValue = refCat?.GetProperty("CurrentValue", AnyInstance);
                         RefCatFile = refCat?.GetProperty("FileOrDefault", AnyInstance);
+                        RefCatOwner = refCat?.GetField("OwnerAssembly", AnyInstance);
                         RefCatSave = refCat?.GetMethod("SaveToFile", AnyInstance, null, new[] { typeof(bool) }, null);
                         RefCatLoad = refCat?.GetMethod("LoadFromFile", AnyInstance, null, new[] { typeof(bool) }, null);
 
@@ -107,6 +110,7 @@ namespace UnityModManagerNet
                     public string DisplayName;
                     public string FileName;
                     public bool IsReflective;
+                    public Assembly OwnerAssembly;
                     public object Raw;
                     public List<EntryView> Entries = new List<EntryView>();
                 }
@@ -133,8 +137,11 @@ namespace UnityModManagerNet
                 }
 
                 static Api cachedApi;
-                static string openCategoryKey;
-                static List<CategoryView> frameCategories;
+                static string openKey;
+                static string frameOpenKey;
+                static string frameNextKey;
+                static Dictionary<ExternalMod, List<CategoryView>> frameByMod;
+                static List<CategoryView> frameUnmatched;
                 static readonly Dictionary<string, Draft> drafts = new Dictionary<string, Draft>();
                 static readonly Dictionary<string, KeyBinding> keyBindings = new Dictionary<string, KeyBinding>();
 
@@ -223,6 +230,7 @@ namespace UnityModManagerNet
                                 Identifier = id,
                                 DisplayName = name,
                                 FileName = GetFileName(api, api.CatFile?.GetValue(cat, null)),
+                                OwnerAssembly = api.CatOwner?.GetValue(cat) as Assembly,
                                 Raw = cat,
                                 Entries = entries,
                             });
@@ -277,6 +285,7 @@ namespace UnityModManagerNet
                                 DisplayName = name,
                                 FileName = GetFileName(api, api.RefCatFile?.GetValue(cat, null)),
                                 IsReflective = true,
+                                OwnerAssembly = api.RefCatOwner?.GetValue(cat) as Assembly,
                                 Raw = cat,
                                 Entries = entries,
                             });
@@ -295,41 +304,177 @@ namespace UnityModManagerNet
                 static bool Contains(string haystack, string needle)
                     => !string.IsNullOrEmpty(haystack) && haystack.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
 
-                internal static void Draw(string filter, ref int shown)
+                static string Normalize(string text)
                 {
+                    if (string.IsNullOrEmpty(text))
+                        return "";
+                    var chars = new char[text.Length];
+                    var len = 0;
+                    for (var i = 0; i < text.Length; i++)
+                    {
+                        var c = text[i];
+                        if (char.IsLetterOrDigit(c))
+                            chars[len++] = char.ToLowerInvariant(c);
+                    }
+                    return new string(chars, 0, len);
+                }
+
+                static string ModKey(ExternalMod mod) => "m:" + (mod.Name ?? "") + "\0" + (mod.Assembly?.FullName ?? "");
+
+                static ExternalMod FindOwner(CategoryView cat, IList<ExternalMod> mods)
+                {
+                    if (mods == null || mods.Count == 0)
+                        return null;
+                    if (cat.OwnerAssembly != null)
+                    {
+                        for (var i = 0; i < mods.Count; i++)
+                            if (mods[i].Loader == "MelonLoader" && mods[i].Assembly == cat.OwnerAssembly)
+                                return mods[i];
+                    }
+                    var catId = Normalize(cat.Identifier);
+                    var catName = Normalize(cat.DisplayName);
+                    if (catId.Length == 0 && catName.Length == 0)
+                        return null;
+                    for (var i = 0; i < mods.Count; i++)
+                    {
+                        var m = mods[i];
+                        if (m.Loader != "MelonLoader")
+                            continue;
+                        var modName = Normalize(m.Name);
+                        var asmName = Normalize(m.Assembly?.GetName().Name);
+                        if ((modName.Length > 0 && (modName == catId || modName == catName))
+                            || (asmName.Length > 0 && (asmName == catId || asmName == catName)))
+                            return m;
+                    }
+                    return null;
+                }
+
+                static CategoryView FilterCategory(CategoryView cat, string filter)
+                {
+                    if (string.IsNullOrEmpty(filter) || Contains(cat.DisplayName, filter) || Contains(cat.Identifier, filter))
+                        return cat;
+                    var matched = new List<EntryView>();
+                    for (var i = 0; i < cat.Entries.Count; i++)
+                    {
+                        var e = cat.Entries[i];
+                        if (Contains(e.DisplayName, filter) || Contains(e.Identifier, filter))
+                            matched.Add(e);
+                    }
+                    if (matched.Count == 0)
+                        return null;
+                    return new CategoryView
+                    {
+                        Key = cat.Key,
+                        Identifier = cat.Identifier,
+                        DisplayName = cat.DisplayName,
+                        FileName = cat.FileName,
+                        IsReflective = cat.IsReflective,
+                        OwnerAssembly = cat.OwnerAssembly,
+                        Raw = cat.Raw,
+                        Entries = matched,
+                    };
+                }
+
+                internal static void AssignCategories(Assembly asm, string filter, IList<ExternalMod> mods, out Dictionary<ExternalMod, List<CategoryView>> byMod, out List<CategoryView> unmatched)
+                {
+                    byMod = new Dictionary<ExternalMod, List<CategoryView>>();
+                    unmatched = new List<CategoryView>();
+                    var all = ReadCategories(asm, null);
+                    var hasFilter = !string.IsNullOrEmpty(filter);
+
+                    for (var i = 0; i < all.Count; i++)
+                    {
+                        var cat = all[i];
+                        var owner = FindOwner(cat, mods);
+                        if (owner != null)
+                        {
+                            var keep = !hasFilter || Contains(owner.Name, filter) ? cat : FilterCategory(cat, filter);
+                            if (keep == null)
+                                continue;
+                            if (!byMod.TryGetValue(owner, out var list))
+                                byMod[owner] = list = new List<CategoryView>();
+                            list.Add(keep);
+                        }
+                        else
+                        {
+                            var keep = hasFilter ? FilterCategory(cat, filter) : cat;
+                            if (keep != null)
+                                unmatched.Add(keep);
+                        }
+                    }
+                }
+
+                internal static void BeginFrame(string filter, IList<ExternalMod> mods)
+                {
+                    frameOpenKey = openKey;
+                    frameNextKey = openKey;
                     if (!Melons.Started)
+                    {
+                        frameByMod = null;
+                        frameUnmatched = null;
                         return;
+                    }
                     var api = GetApi(Melons.LoadedAssembly);
                     if (api == null)
+                    {
+                        frameByMod = null;
+                        frameUnmatched = null;
                         return;
-
+                    }
                     // Snapshot on Layout so mid-frame entry changes never shift control counts during Repaint.
-                    if (Event.current.type == EventType.Layout || frameCategories == null)
-                        frameCategories = ReadCategories(api.Assembly, filter);
+                    if (Event.current.type == EventType.Layout || frameByMod == null)
+                        AssignCategories(api.Assembly, filter, mods, out frameByMod, out frameUnmatched);
+                }
 
-                    if (frameCategories.Count == 0)
+                internal static bool HasFor(ExternalMod mod)
+                    => mod != null && frameByMod != null && frameByMod.TryGetValue(mod, out var list) && list.Count > 0;
+
+                internal static bool IsOpen(ExternalMod mod) => frameOpenKey == ModKey(mod);
+
+                internal static bool IsNextOpen(ExternalMod mod) => frameNextKey == ModKey(mod);
+
+                internal static void SetNextOpen(ExternalMod mod, bool expanded)
+                {
+                    var key = ModKey(mod);
+                    if (expanded != (frameNextKey == key))
+                        frameNextKey = expanded ? key : null;
+                }
+
+                internal static void DrawModPanel(ExternalMod mod)
+                {
+                    var api = GetApi(Melons.LoadedAssembly);
+                    if (api == null || frameByMod == null || !frameByMod.TryGetValue(mod, out var cats) || cats.Count == 0)
+                        return;
+                    DrawPanel(api, cats);
+                }
+
+                internal static void DrawUnmatched(ref int shown)
+                {
+                    var api = GetApi(Melons.LoadedAssembly);
+                    if (api == null || frameUnmatched == null || frameUnmatched.Count == 0)
                         return;
 
                     GUILayout.Label("MelonPreferences", section);
-                    var open = openCategoryKey;
-                    var next = open;
-
-                    for (var i = 0; i < frameCategories.Count; i++)
+                    for (var i = 0; i < frameUnmatched.Count; i++)
                     {
-                        var cat = frameCategories[i];
+                        var cat = frameUnmatched[i];
                         shown++;
                         if (i > 0)
                             GUILayout.Box(GUIContent.none, divider);
-                        DrawCategory(api, cat, open == cat.Key, ref next);
+                        DrawOrphanCategory(api, cat);
                     }
-
-                    if (next != open)
-                        openCategoryKey = next;
                 }
 
-                static void DrawCategory(Api api, CategoryView cat, bool open, ref string next)
+                internal static void EndFrame()
                 {
-                    var expanded = next == cat.Key;
+                    if (frameNextKey != frameOpenKey)
+                        openKey = frameNextKey;
+                }
+
+                static void DrawOrphanCategory(Api api, CategoryView cat)
+                {
+                    var open = frameOpenKey == cat.Key;
+                    var expanded = frameNextKey == cat.Key;
 
                     GUILayout.BeginHorizontal(row);
                     if (!forbidDisableMods)
@@ -344,42 +489,74 @@ namespace UnityModManagerNet
                     expanded = IconToggle(expanded, Icon.Options, T("mods.options"), chip, GUILayout.ExpandWidth(false));
                     GUILayout.EndHorizontal();
 
-                    if (expanded != (next == cat.Key))
-                        next = expanded ? cat.Key : null;
+                    if (expanded != (frameNextKey == cat.Key))
+                        frameNextKey = expanded ? cat.Key : null;
 
-                    if (!open)
-                        return;
+                    if (open)
+                        DrawPanel(api, new List<CategoryView> { cat });
+                }
 
+                static void DrawPanel(Api api, List<CategoryView> cats)
+                {
                     GUILayout.BeginHorizontal();
                     if (!forbidDisableMods)
                         GUILayout.Space(toggleSwitch.fixedWidth + toggleSwitch.margin.right);
                     GUILayout.BeginVertical(panel);
 
-                    for (var i = 0; i < cat.Entries.Count; i++)
-                        DrawEntry(api, cat.Entries[i]);
+                    var hasStandard = false;
+                    var files = new List<string>();
+                    for (var c = 0; c < cats.Count; c++)
+                    {
+                        var cat = cats[c];
+                        if (!cat.IsReflective)
+                            hasStandard = true;
+                        if (!string.IsNullOrEmpty(cat.FileName) && !files.Contains(cat.FileName))
+                            files.Add(cat.FileName);
+                        if (cats.Count > 1)
+                        {
+                            if (c > 0)
+                            {
+                                GUILayout.Space(Scale(6));
+                                GUILayout.Box(GUIContent.none, divider);
+                                GUILayout.Space(Scale(6));
+                            }
+                            GUILayout.Label(cat.DisplayName, bold);
+                        }
+                        for (var i = 0; i < cat.Entries.Count; i++)
+                            DrawEntry(api, cat.Entries[i]);
+                    }
 
                     GUILayout.Space(Scale(6));
                     GUILayout.BeginHorizontal();
                     if (IconButton(Icon.Save, T("save"), primary, GUILayout.ExpandWidth(false)))
                     {
-                        InvokeCategory(cat.IsReflective ? api.RefCatSave : api.CatSave, cat.Raw, true);
+                        for (var c = 0; c < cats.Count; c++)
+                            InvokeCategory(cats[c].IsReflective ? api.RefCatSave : api.CatSave, cats[c].Raw, true);
                     }
                     if (IconButton(Icon.Reload, T("mods.reload"), button, GUILayout.ExpandWidth(false)))
                     {
-                        InvokeCategory(cat.IsReflective ? api.RefCatLoad : api.CatLoad, cat.Raw, true);
-                        ClearDrafts(cat.Key);
-                    }
-                    if (!cat.IsReflective && IconButton(Icon.Reload, T("melon_prefs.reset_all"), button, GUILayout.ExpandWidth(false)))
-                    {
-                        for (var i = 0; i < cat.Entries.Count; i++)
+                        for (var c = 0; c < cats.Count; c++)
                         {
-                            try { api.EntryReset?.Invoke(cat.Entries[i].RawEntry, null); } catch { }
+                            InvokeCategory(cats[c].IsReflective ? api.RefCatLoad : api.CatLoad, cats[c].Raw, true);
+                            ClearDrafts(cats[c].Key);
                         }
-                        ClearDrafts(cat.Key);
+                    }
+                    if (hasStandard && IconButton(Icon.Reload, T("melon_prefs.reset_all"), button, GUILayout.ExpandWidth(false)))
+                    {
+                        for (var c = 0; c < cats.Count; c++)
+                        {
+                            if (cats[c].IsReflective)
+                                continue;
+                            for (var i = 0; i < cats[c].Entries.Count; i++)
+                            {
+                                try { api.EntryReset?.Invoke(cats[c].Entries[i].RawEntry, null); } catch { }
+                            }
+                            ClearDrafts(cats[c].Key);
+                        }
                     }
                     GUILayout.FlexibleSpace();
-                    if (!string.IsNullOrEmpty(cat.FileName))
-                        GUILayout.Label(cat.FileName, inlineMuted, GUILayout.ExpandWidth(false));
+                    if (files.Count > 0)
+                        GUILayout.Label(string.Join(", ", files.ToArray()), inlineMuted, GUILayout.ExpandWidth(false));
                     GUILayout.EndHorizontal();
 
                     GUILayout.EndVertical();
