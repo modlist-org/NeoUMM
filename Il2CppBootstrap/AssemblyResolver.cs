@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -12,12 +13,14 @@ namespace NeoUMM.Il2Cpp.Bootstrap
     internal sealed class AssemblyResolver
     {
         private readonly Dictionary<string, string>[] _dirIndices;
+        private readonly ConcurrentDictionary<string, Assembly> _loadedCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly string? _gameAssemblyPath;
         private readonly BootstrapLog? _log;
         private readonly ThreadLocal<HashSet<string>> _inProgress = new(() => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         private readonly object _nativeLock = new();
         private IntPtr _gameAssemblyHandle;
         private int _installed;
+        private int _loadedCacheSeeded;
 
         public AssemblyResolver(string il2cppDir, string interopDir, BootstrapLog? log = null, string? gameAssemblyPath = null)
         {
@@ -175,12 +178,41 @@ namespace NeoUMM.Il2Cpp.Bootstrap
         private IntPtr ResolveDllImport(string libraryName, Assembly assembly, DllImportSearchPath? searchPath) =>
             ResolveUnmanagedLibrary(libraryName);
 
-        private Assembly? Resolve(AssemblyLoadContext alc, AssemblyName assemblyName)
+        private void EnsureLoadedCacheSeeded(AssemblyLoadContext alc)
+        {
+            if (Interlocked.CompareExchange(ref _loadedCacheSeeded, 1, 0) != 0)
+                return;
+
+            // Hook before enumerating so assemblies loaded concurrently during seeding are not missed.
+            AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
+            foreach (var loaded in alc.Assemblies)
+                CacheLoadedAssembly(loaded);
+        }
+
+        private void OnAssemblyLoad(object? sender, AssemblyLoadEventArgs args)
+        {
+            if (args.LoadedAssembly != null)
+                CacheLoadedAssembly(args.LoadedAssembly);
+        }
+
+        private void CacheLoadedAssembly(Assembly assembly)
+        {
+            var name = assembly.GetName().Name;
+            if (!string.IsNullOrEmpty(name))
+                _loadedCache.TryAdd(name, assembly);
+        }
+
+        internal Assembly? Resolve(AssemblyLoadContext alc, AssemblyName assemblyName)
         {
             var simpleName = assemblyName.Name;
             if (string.IsNullOrEmpty(simpleName) ||
                 simpleName.EndsWith(".resources", StringComparison.OrdinalIgnoreCase))
                 return null;
+
+            EnsureLoadedCacheSeeded(alc);
+
+            if (_loadedCache.TryGetValue(simpleName, out var cached))
+                return cached;
 
             var active = _inProgress.Value!;
             if (!active.Add(simpleName))
@@ -188,18 +220,14 @@ namespace NeoUMM.Il2Cpp.Bootstrap
 
             try
             {
-                // Return already-loaded assembly by simple name (handles stub v0.0.0.0 vs generated version differences).
-                foreach (var loaded in alc.Assemblies)
-                {
-                    if (string.Equals(loaded.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase))
-                        return loaded;
-                }
-
                 var path = FindAssemblyPath(simpleName);
                 if (path == null)
                     return null;
 
-                return alc.LoadFromAssemblyPath(path);
+                var loadedAssembly = alc.LoadFromAssemblyPath(path);
+                _loadedCache[simpleName] = loadedAssembly;
+                CacheLoadedAssembly(loadedAssembly);
+                return loadedAssembly;
             }
             catch (Exception ex)
             {

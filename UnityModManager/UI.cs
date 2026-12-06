@@ -303,13 +303,13 @@ namespace UnityModManagerNet
                 bool anyRendered = false;
                 if (mPopupList.Count > 0)
                 {
-                    var toRemove = new List<PopupWindow>(0);
+                    mPopupToRemove.Clear();
                     foreach (var item in mPopupList)
                     {
                         item.DestroyCounter.Add(Time.frameCount);
                         if (item.DestroyCounter.Count > 1)
                         {
-                            toRemove.Add(item);
+                            mPopupToRemove.Add(item);
                             continue;
                         }
                         if (item.Opened && !anyRendered)
@@ -318,7 +318,7 @@ namespace UnityModManagerNet
                             anyRendered = true;
                         }
                     }
-                    foreach (var item in toRemove)
+                    foreach (var item in mPopupToRemove)
                     {
                         mPopupList.Remove(item);
                     }
@@ -1097,6 +1097,27 @@ namespace UnityModManagerNet
 
             private static int LanguageKey() => CurrentLanguage.GetHashCode();
 
+            private static readonly List<PopupWindow> mPopupToRemove = new List<PopupWindow>();
+            private static Dictionary<string, ModEntry> modByIdCache;
+            private static int modByIdCount = -1;
+
+            private static ModEntry GetModById(string id)
+            {
+                if (modByIdCache == null || modByIdCount != modEntries.Count)
+                {
+                    modByIdCache ??= new Dictionary<string, ModEntry>(modEntries.Count, StringComparer.Ordinal);
+                    modByIdCache.Clear();
+                    for (var i = 0; i < modEntries.Count; i++)
+                    {
+                        var entry = modEntries[i];
+                        if (entry?.Info?.Id != null && !modByIdCache.ContainsKey(entry.Info.Id))
+                            modByIdCache[entry.Info.Id] = entry;
+                    }
+                    modByIdCount = modEntries.Count;
+                }
+                return id != null && modByIdCache.TryGetValue(id, out var found) ? found : null;
+            }
+
             private static int DetailsKey(ModEntry mod)
             {
                 unchecked
@@ -1104,11 +1125,7 @@ namespace UnityModManagerNet
                     var key = LanguageKey() * 31 + (mod.CustomRequirements?.GetHashCode() ?? 0);
                     foreach (var item in mod.Requirements)
                     {
-                        // FindMod's lambda would allocate on every frame.
-                        ModEntry found = null;
-                        for (var i = 0; i < modEntries.Count && found == null; i++)
-                            if (modEntries[i].Info.Id == item.Key)
-                                found = modEntries[i];
+                        var found = GetModById(item.Key);
                         key = key * 31 + (found == null ? 1 : found.Active ? 2 : 3);
                         key = key * 31 + (found?.Version?.GetHashCode() ?? 0);
                     }

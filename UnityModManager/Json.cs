@@ -26,17 +26,25 @@ namespace TinyJson
     // - Parsing of abstract classes or interfaces is NOT supported and will throw an exception.
     public static class JSONParser
     {
-        [ThreadStatic] static Stack<List<string>> splitArrayPool;
+        struct Slice
+        {
+            public int Start;
+            public int Length;
+
+            public Slice(int start, int length)
+            {
+                Start = start;
+                Length = length;
+            }
+        }
+
+        [ThreadStatic] static Stack<List<Slice>> splitArrayPool;
         [ThreadStatic] static StringBuilder stringBuilder;
         [ThreadStatic] static Dictionary<Type, Dictionary<string, FieldInfo>> fieldInfoCache;
         [ThreadStatic] static Dictionary<Type, Dictionary<string, PropertyInfo>> propertyInfoCache;
 
-        public static T FromJson<T>(this string json)
+        static void EnsureThreadStatics()
         {
-            if (string.IsNullOrEmpty(json))
-                return default(T);
-
-            // Initialize, if needed, the ThreadStatic variables
             if (propertyInfoCache == null)
                 propertyInfoCache = new Dictionary<Type, Dictionary<string, PropertyInfo>>();
             if (fieldInfoCache == null)
@@ -44,64 +52,78 @@ namespace TinyJson
             if (stringBuilder == null)
                 stringBuilder = new StringBuilder();
             if (splitArrayPool == null)
-                splitArrayPool = new Stack<List<string>>();
+                splitArrayPool = new Stack<List<Slice>>();
+        }
 
-            //Remove all whitespace not within strings to make parsing simpler
-            stringBuilder.Length = 0;
-            for (int i = 0; i < json.Length; i++)
-            {
-                char c = json[i];
-                if (c == '"')
-                {
-                    i = AppendUntilStringEnd(true, i, json);
-                    continue;
-                }
-                if (char.IsWhiteSpace(c))
-                    continue;
+        public static T FromJson<T>(this string json)
+        {
+            if (string.IsNullOrEmpty(json))
+                return default(T);
 
-                stringBuilder.Append(c);
-            }
+            EnsureThreadStatics();
 
-            //Parse the thing!
-            var result = ParseValue(typeof(T), stringBuilder.ToString());
+            var slice = TrimSlice(json, 0, json.Length);
+            if (slice.Length == 0)
+                return default(T);
+
+            var result = ParseValue(typeof(T), json, slice.Start, slice.Length);
             return result == null ? default(T) : (T)result;
         }
 
-        static int AppendUntilStringEnd(bool appendEscapeCharacter, int startIdx, string json)
+        static Slice TrimSlice(string json, int start, int length)
         {
-            stringBuilder.Append(json[startIdx]);
-            for (int i = startIdx + 1; i < json.Length; i++)
-            {
-                if (json[i] == '\\')
-                {
-                    if (i + 1 == json.Length)
-                        break;
-                    if (appendEscapeCharacter)
-                        stringBuilder.Append(json[i]);
-                    stringBuilder.Append(json[i + 1]);
-                    i++;//Skip next character as it is escaped
-                }
-                else if (json[i] == '"')
-                {
-                    stringBuilder.Append(json[i]);
-                    return i;
-                }
-                else
-                    stringBuilder.Append(json[i]);
-            }
-            return json.Length - 1;
+            int end = start + length;
+            while (start < end && char.IsWhiteSpace(json[start]))
+                start++;
+            while (end > start && char.IsWhiteSpace(json[end - 1]))
+                end--;
+            return new Slice(start, end - start);
         }
 
-        //Splits { <value>:<value>, <value>:<value> } and [ <value>, <value> ] into a list of <value> strings
-        static List<string> Split(string json)
+        static bool EqualsLiteral(string json, int start, int length, string literal)
         {
-            List<string> splitArray = splitArrayPool.Count > 0 ? splitArrayPool.Pop() : new List<string>();
+            if (length != literal.Length)
+                return false;
+            return string.CompareOrdinal(json, start, literal, 0, length) == 0;
+        }
+
+        static int SkipString(string json, int startIdx, int end)
+        {
+            for (int i = startIdx + 1; i < end; i++)
+            {
+                char c = json[i];
+                if (c == '\\')
+                {
+                    if (i + 1 >= end)
+                        break;
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    return i;
+                }
+            }
+            return end - 1;
+        }
+
+        //Splits { <value>:<value>, <value>:<value> } and [ <value>, <value> ] into a list of <value> slices
+        static List<Slice> Split(string json, int start, int length)
+        {
+            List<Slice> splitArray = splitArrayPool.Count > 0 ? splitArrayPool.Pop() : new List<Slice>();
             splitArray.Clear();
-            if (json.Length == 2)
+            if (length <= 2)
                 return splitArray;
+
+            int innerStart = start + 1;
+            int innerEnd = start + length - 1;
+            while (innerStart < innerEnd && char.IsWhiteSpace(json[innerStart]))
+                innerStart++;
+            if (innerStart >= innerEnd)
+                return splitArray;
+
             int parseDepth = 0;
-            stringBuilder.Length = 0;
-            for (int i = 1; i < json.Length - 1; i++)
+            int elemStart = innerStart;
+            for (int i = innerStart; i < innerEnd; i++)
             {
                 switch (json[i])
                 {
@@ -114,82 +136,105 @@ namespace TinyJson
                         parseDepth--;
                         break;
                     case '"':
-                        i = AppendUntilStringEnd(true, i, json);
-                        continue;
+                        i = SkipString(json, i, innerEnd);
+                        break;
                     case ',':
                     case ':':
                         if (parseDepth == 0)
                         {
-                            splitArray.Add(stringBuilder.ToString());
-                            stringBuilder.Length = 0;
-                            continue;
+                            splitArray.Add(TrimSlice(json, elemStart, i - elemStart));
+                            elemStart = i + 1;
                         }
                         break;
                 }
-
-                stringBuilder.Append(json[i]);
             }
 
-            splitArray.Add(stringBuilder.ToString());
-
+            splitArray.Add(TrimSlice(json, elemStart, innerEnd - elemStart));
             return splitArray;
+        }
+
+        static string ParseString(string json, int start, int length)
+        {
+            if (length == 0 || EqualsLiteral(json, start, length, "null"))
+                return null;
+            if (length <= 2)
+                return string.Empty;
+            int contentStart = start + 1;
+            int contentLen = length - 2;
+            int firstEscape = json.IndexOf('\\', contentStart, contentLen);
+            if (firstEscape < 0)
+                return json.Substring(contentStart, contentLen);
+
+            stringBuilder.Length = 0;
+            if (firstEscape > contentStart)
+                stringBuilder.Append(json, contentStart, firstEscape - contentStart);
+
+            int end = start + length - 1;
+            for (int i = firstEscape; i < end; ++i)
+            {
+                if (json[i] == '\\' && i + 1 < end)
+                {
+                    int j = "\"\\nrtbf/".IndexOf(json[i + 1]);
+                    if (j >= 0)
+                    {
+                        stringBuilder.Append("\"\\\n\r\t\b\f/"[j]);
+                        ++i;
+                        continue;
+                    }
+                    if (json[i + 1] == 'u' && i + 5 < end)
+                    {
+                        UInt32 c = 0;
+                        if (UInt32.TryParse(json.Substring(i + 2, 4), System.Globalization.NumberStyles.AllowHexSpecifier, null, out c))
+                        {
+                            stringBuilder.Append((char)c);
+                            i += 5;
+                            continue;
+                        }
+                    }
+                }
+                stringBuilder.Append(json[i]);
+            }
+            return stringBuilder.ToString();
         }
 
         internal static object ParseValue(Type type, string json)
         {
-            if (string.IsNullOrEmpty(json) || json == "null")
+            if (string.IsNullOrEmpty(json))
+                return null;
+            EnsureThreadStatics();
+            var slice = TrimSlice(json, 0, json.Length);
+            return ParseValue(type, json, slice.Start, slice.Length);
+        }
+
+        static object ParseValue(Type type, string json, int start, int length)
+        {
+            if (length == 0 || EqualsLiteral(json, start, length, "null"))
             {
                 return null;
             }
             if (type == typeof(string))
             {
-                if (json.Length <= 2)
-                    return string.Empty;
-                StringBuilder parseStringBuilder = new StringBuilder(json.Length);
-                for (int i = 1; i < json.Length - 1; ++i)
-                {
-                    if (json[i] == '\\' && i + 1 < json.Length - 1)
-                    {
-                        int j = "\"\\nrtbf/".IndexOf(json[i + 1]);
-                        if (j >= 0)
-                        {
-                            parseStringBuilder.Append("\"\\\n\r\t\b\f/"[j]);
-                            ++i;
-                            continue;
-                        }
-                        if (json[i + 1] == 'u' && i + 5 < json.Length - 1)
-                        {
-                            UInt32 c = 0;
-                            if (UInt32.TryParse(json.Substring(i + 2, 4), System.Globalization.NumberStyles.AllowHexSpecifier, null, out c))
-                            {
-                                parseStringBuilder.Append((char)c);
-                                i += 5;
-                                continue;
-                            }
-                        }
-                    }
-                    parseStringBuilder.Append(json[i]);
-                }
-                return parseStringBuilder.ToString();
+                return ParseString(json, start, length);
             }
             if (type.IsPrimitive)
             {
-                var result = Convert.ChangeType(json, type, System.Globalization.CultureInfo.InvariantCulture);
+                var result = Convert.ChangeType(json.Substring(start, length), type, System.Globalization.CultureInfo.InvariantCulture);
                 return result;
             }
             if (type == typeof(decimal))
             {
                 decimal result;
-                decimal.TryParse(json, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out result);
+                decimal.TryParse(json.Substring(start, length), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out result);
                 return result;
             }
             if (type.IsEnum)
             {
-                if (json[0] == '"')
-                    json = json.Substring(1, json.Length - 2);
+                string enumText = (json[start] == '"' && length >= 2)
+                    ? json.Substring(start + 1, length - 2)
+                    : json.Substring(start, length);
                 try
                 {
-                    return Enum.Parse(type, json, false);
+                    return Enum.Parse(type, enumText, false);
                 }
                 catch
                 {
@@ -199,28 +244,40 @@ namespace TinyJson
             if (type.IsArray)
             {
                 Type arrayType = type.GetElementType();
-                if (json[0] != '[' || json[json.Length - 1] != ']')
+                if (json[start] != '[' || json[start + length - 1] != ']')
                     return null;
 
-                List<string> elems = Split(json);
-                Array newArray = Array.CreateInstance(arrayType, elems.Count);
-                for (int i = 0; i < elems.Count; i++)
-                    newArray.SetValue(ParseValue(arrayType, elems[i]), i);
-                splitArrayPool.Push(elems);
-                return newArray;
+                List<Slice> elems = Split(json, start, length);
+                try
+                {
+                    Array newArray = Array.CreateInstance(arrayType, elems.Count);
+                    for (int i = 0; i < elems.Count; i++)
+                        newArray.SetValue(ParseValue(arrayType, json, elems[i].Start, elems[i].Length), i);
+                    return newArray;
+                }
+                finally
+                {
+                    splitArrayPool.Push(elems);
+                }
             }
             if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
             {
                 Type listType = type.GetGenericArguments()[0];
-                if (json[0] != '[' || json[json.Length - 1] != ']')
+                if (json[start] != '[' || json[start + length - 1] != ']')
                     return null;
 
-                List<string> elems = Split(json);
-                var list = (IList)type.GetConstructor(new Type[] { typeof(int) }).Invoke(new object[] { elems.Count });
-                for (int i = 0; i < elems.Count; i++)
-                    list.Add(ParseValue(listType, elems[i]));
-                splitArrayPool.Push(elems);
-                return list;
+                List<Slice> elems = Split(json, start, length);
+                try
+                {
+                    var list = (IList)type.GetConstructor(new Type[] { typeof(int) }).Invoke(new object[] { elems.Count });
+                    for (int i = 0; i < elems.Count; i++)
+                        list.Add(ParseValue(listType, json, elems[i].Start, elems[i].Length));
+                    return list;
+                }
+                finally
+                {
+                    splitArrayPool.Push(elems);
+                }
             }
             if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Dictionary<,>))
             {
@@ -235,89 +292,113 @@ namespace TinyJson
                 if (keyType != typeof(string))
                     return null;
                 //Must be a valid dictionary element
-                if (json[0] != '{' || json[json.Length - 1] != '}')
+                if (json[start] != '{' || json[start + length - 1] != '}')
                     return null;
                 //The list is split into key/value pairs only, this means the split must be divisible by 2 to be valid JSON
-                List<string> elems = Split(json);
-                if (elems.Count % 2 != 0)
-                    return null;
-
-                var dictionary = (IDictionary)type.GetConstructor(new Type[] { typeof(int) }).Invoke(new object[] { elems.Count / 2 });
-                for (int i = 0; i < elems.Count; i += 2)
+                List<Slice> elems = Split(json, start, length);
+                try
                 {
-                    if (elems[i].Length <= 2)
-                        continue;
-                    string keyValue = (string)ParseValue(typeof(string), elems[i]);
-                    if (keyValue == null)
-                        continue;
-                    object val = ParseValue(valueType, elems[i + 1]);
-                    dictionary[keyValue] = val;
+                    if (elems.Count % 2 != 0)
+                        return null;
+
+                    var dictionary = (IDictionary)type.GetConstructor(new Type[] { typeof(int) }).Invoke(new object[] { elems.Count / 2 });
+                    for (int i = 0; i < elems.Count; i += 2)
+                    {
+                        if (elems[i].Length <= 2)
+                            continue;
+                        string keyValue = ParseString(json, elems[i].Start, elems[i].Length);
+                        if (keyValue == null)
+                            continue;
+                        object val = ParseValue(valueType, json, elems[i + 1].Start, elems[i + 1].Length);
+                        dictionary[keyValue] = val;
+                    }
+                    return dictionary;
                 }
-                return dictionary;
+                finally
+                {
+                    splitArrayPool.Push(elems);
+                }
             }
             if (type == typeof(object))
             {
-                return ParseAnonymousValue(json);
+                return ParseAnonymousValue(json, start, length);
             }
-            if (json[0] == '{' && json[json.Length - 1] == '}')
+            if (json[start] == '{' && json[start + length - 1] == '}')
             {
-                return ParseObject(type, json);
+                return ParseObject(type, json, start, length);
             }
 
             return null;
         }
 
-        static object ParseAnonymousValue(string json)
+        static object ParseAnonymousValue(string json, int start, int length)
         {
-            if (json.Length == 0)
+            if (length == 0)
                 return null;
-            if (json[0] == '{' && json[json.Length - 1] == '}')
+            char first = json[start];
+            char last = json[start + length - 1];
+            if (first == '{' && last == '}')
             {
-                List<string> elems = Split(json);
-                if (elems.Count % 2 != 0)
-                    return null;
-                var dict = new Dictionary<string, object>(elems.Count / 2);
-                for (int i = 0; i < elems.Count; i += 2)
+                List<Slice> elems = Split(json, start, length);
+                try
                 {
-                    if (elems[i].Length < 2)
-                        continue;
-                    string key = (string)ParseValue(typeof(string), elems[i]);
-                    if (key == null)
-                        continue;
-                    dict[key] = ParseAnonymousValue(elems[i + 1]);
+                    if (elems.Count % 2 != 0)
+                        return null;
+                    var dict = new Dictionary<string, object>(elems.Count / 2);
+                    for (int i = 0; i < elems.Count; i += 2)
+                    {
+                        if (elems[i].Length < 2)
+                            continue;
+                        string key = ParseString(json, elems[i].Start, elems[i].Length);
+                        if (key == null)
+                            continue;
+                        dict[key] = ParseAnonymousValue(json, elems[i + 1].Start, elems[i + 1].Length);
+                    }
+                    return dict;
                 }
-                return dict;
+                finally
+                {
+                    splitArrayPool.Push(elems);
+                }
             }
-            if (json[0] == '[' && json[json.Length - 1] == ']')
+            if (first == '[' && last == ']')
             {
-                List<string> items = Split(json);
-                var finalList = new List<object>(items.Count);
-                for (int i = 0; i < items.Count; i++)
-                    finalList.Add(ParseAnonymousValue(items[i]));
-                return finalList;
+                List<Slice> items = Split(json, start, length);
+                try
+                {
+                    var finalList = new List<object>(items.Count);
+                    for (int i = 0; i < items.Count; i++)
+                        finalList.Add(ParseAnonymousValue(json, items[i].Start, items[i].Length));
+                    return finalList;
+                }
+                finally
+                {
+                    splitArrayPool.Push(items);
+                }
             }
-            if (json[0] == '"' && json[json.Length - 1] == '"')
+            if (first == '"' && last == '"')
             {
-                return ParseValue(typeof(string), json);
+                return ParseString(json, start, length);
             }
-            if (char.IsDigit(json[0]) || json[0] == '-')
+            if (char.IsDigit(first) || first == '-')
             {
-                if (json.Contains("."))
+                string numStr = json.Substring(start, length);
+                if (json.IndexOf('.', start, length) >= 0)
                 {
                     double result;
-                    double.TryParse(json, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out result);
+                    double.TryParse(numStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out result);
                     return result;
                 }
                 else
                 {
                     int result;
-                    int.TryParse(json, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out result);
+                    int.TryParse(numStr, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out result);
                     return result;
                 }
             }
-            if (json == "true")
+            if (EqualsLiteral(json, start, length, "true"))
                 return true;
-            if (json == "false")
+            if (EqualsLiteral(json, start, length, "false"))
                 return false;
             // handles json == "null" as well as invalid JSON
             return null;
@@ -337,44 +418,51 @@ namespace TinyJson
             return nameToMember;
         }
 
-        static object ParseObject(Type type, string json)
+        static object ParseObject(Type type, string json, int start, int length)
         {
             object instance = FormatterServices.GetUninitializedObject(type);
 
             //The list is split into key/value pairs only, this means the split must be divisible by 2 to be valid JSON
-            List<string> elems = Split(json);
-            if (elems.Count % 2 != 0)
+            List<Slice> elems = Split(json, start, length);
+            try
+            {
+                if (elems.Count % 2 != 0)
+                    return instance;
+
+                Dictionary<string, FieldInfo> nameToField;
+                Dictionary<string, PropertyInfo> nameToProperty;
+                if (!fieldInfoCache.TryGetValue(type, out nameToField))
+                {
+                    nameToField = CreateMemberNameDictionary(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.FlattenHierarchy));
+                    fieldInfoCache.Add(type, nameToField);
+                }
+                if (!propertyInfoCache.TryGetValue(type, out nameToProperty))
+                {
+                    nameToProperty = CreateMemberNameDictionary(type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.FlattenHierarchy));
+                    propertyInfoCache.Add(type, nameToProperty);
+                }
+
+                for (int i = 0; i < elems.Count; i += 2)
+                {
+                    if (elems[i].Length <= 2)
+                        continue;
+                    string key = json.Substring(elems[i].Start + 1, elems[i].Length - 2);
+                    Slice val = elems[i + 1];
+
+                    FieldInfo fieldInfo;
+                    PropertyInfo propertyInfo;
+                    if (nameToField.TryGetValue(key, out fieldInfo))
+                        fieldInfo.SetValue(instance, ParseValue(fieldInfo.FieldType, json, val.Start, val.Length));
+                    else if (nameToProperty.TryGetValue(key, out propertyInfo))
+                        propertyInfo.SetValue(instance, ParseValue(propertyInfo.PropertyType, json, val.Start, val.Length), null);
+                }
+
                 return instance;
-
-            Dictionary<string, FieldInfo> nameToField;
-            Dictionary<string, PropertyInfo> nameToProperty;
-            if (!fieldInfoCache.TryGetValue(type, out nameToField))
-            {
-                nameToField = CreateMemberNameDictionary(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.FlattenHierarchy));
-                fieldInfoCache.Add(type, nameToField);
             }
-            if (!propertyInfoCache.TryGetValue(type, out nameToProperty))
+            finally
             {
-                nameToProperty = CreateMemberNameDictionary(type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.FlattenHierarchy));
-                propertyInfoCache.Add(type, nameToProperty);
+                splitArrayPool.Push(elems);
             }
-
-            for (int i = 0; i < elems.Count; i += 2)
-            {
-                if (elems[i].Length <= 2)
-                    continue;
-                string key = elems[i].Substring(1, elems[i].Length - 2);
-                string value = elems[i + 1];
-
-                FieldInfo fieldInfo;
-                PropertyInfo propertyInfo;
-                if (nameToField.TryGetValue(key, out fieldInfo))
-                    fieldInfo.SetValue(instance, ParseValue(fieldInfo.FieldType, value));
-                else if (nameToProperty.TryGetValue(key, out propertyInfo))
-                    propertyInfo.SetValue(instance, ParseValue(propertyInfo.PropertyType, value), null);
-            }
-
-            return instance;
         }
     }
 

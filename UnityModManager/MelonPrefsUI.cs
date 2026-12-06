@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace UnityModManagerNet
@@ -142,6 +143,12 @@ namespace UnityModManagerNet
                 static string frameNextKey;
                 static Dictionary<ExternalMod, List<CategoryView>> frameByMod;
                 static List<CategoryView> frameUnmatched;
+                static Assembly cachedFrameAsm;
+                static int cachedFrameCatsFingerprint;
+                static int cachedFrameModsFingerprint;
+                static string cachedFrameFilter;
+                static List<CategoryView> cachedAllCategories;
+                static readonly List<CategoryView> singleCatScratch = new List<CategoryView>(1);
                 static readonly Dictionary<string, Draft> drafts = new Dictionary<string, Draft>();
                 static readonly Dictionary<string, KeyBinding> keyBindings = new Dictionary<string, KeyBinding>();
 
@@ -321,32 +328,85 @@ namespace UnityModManagerNet
 
                 static string ModKey(ExternalMod mod) => "m:" + (mod.Name ?? "") + "\0" + (mod.Assembly?.FullName ?? "");
 
-                static ExternalMod FindOwner(CategoryView cat, IList<ExternalMod> mods)
+                static void BuildOwnerMaps(IList<ExternalMod> mods, out Dictionary<Assembly, ExternalMod> byAssembly, out Dictionary<string, ExternalMod> byName)
                 {
+                    byAssembly = null;
+                    byName = null;
                     if (mods == null || mods.Count == 0)
-                        return null;
-                    if (cat.OwnerAssembly != null)
-                    {
-                        for (var i = 0; i < mods.Count; i++)
-                            if (mods[i].Loader == "MelonLoader" && mods[i].Assembly == cat.OwnerAssembly)
-                                return mods[i];
-                    }
-                    var catId = Normalize(cat.Identifier);
-                    var catName = Normalize(cat.DisplayName);
-                    if (catId.Length == 0 && catName.Length == 0)
-                        return null;
+                        return;
+                    byAssembly = new Dictionary<Assembly, ExternalMod>();
+                    byName = new Dictionary<string, ExternalMod>(StringComparer.Ordinal);
                     for (var i = 0; i < mods.Count; i++)
                     {
                         var m = mods[i];
                         if (m.Loader != "MelonLoader")
                             continue;
+                        if (m.Assembly != null && !byAssembly.ContainsKey(m.Assembly))
+                            byAssembly[m.Assembly] = m;
                         var modName = Normalize(m.Name);
+                        if (modName.Length > 0 && !byName.ContainsKey(modName))
+                            byName[modName] = m;
                         var asmName = Normalize(m.Assembly?.GetName().Name);
-                        if ((modName.Length > 0 && (modName == catId || modName == catName))
-                            || (asmName.Length > 0 && (asmName == catId || asmName == catName)))
-                            return m;
+                        if (asmName.Length > 0 && !byName.ContainsKey(asmName))
+                            byName[asmName] = m;
                     }
+                }
+
+                static ExternalMod FindOwner(CategoryView cat, Dictionary<Assembly, ExternalMod> byAssembly, Dictionary<string, ExternalMod> byName)
+                {
+                    if (byAssembly == null)
+                        return null;
+                    if (cat.OwnerAssembly != null && byAssembly.TryGetValue(cat.OwnerAssembly, out var asmOwner))
+                        return asmOwner;
+                    var catId = Normalize(cat.Identifier);
+                    if (catId.Length > 0 && byName.TryGetValue(catId, out var idOwner))
+                        return idOwner;
+                    var catName = Normalize(cat.DisplayName);
+                    if (catName.Length > 0 && byName.TryGetValue(catName, out var nameOwner))
+                        return nameOwner;
                     return null;
+                }
+
+                static int ComputeCategoriesFingerprint(Api api)
+                {
+                    unchecked
+                    {
+                        var h = 17;
+                        if (api.Categories.GetValue(null) is IList cats)
+                        {
+                            h = h * 31 + cats.Count;
+                            for (var i = 0; i < cats.Count; i++)
+                            {
+                                var cat = cats[i];
+                                h = h * 31 + (cat != null ? RuntimeHelpers.GetHashCode(cat) : 0);
+                                if (cat != null && api.CatEntries.GetValue(cat) is IList entries)
+                                    h = h * 31 + entries.Count;
+                            }
+                        }
+                        if (api.ReflectiveCategories?.GetValue(null) is IList refCats)
+                        {
+                            h = h * 31 + refCats.Count;
+                            for (var i = 0; i < refCats.Count; i++)
+                            {
+                                var cat = refCats[i];
+                                h = h * 31 + (cat != null ? RuntimeHelpers.GetHashCode(cat) : 0);
+                            }
+                        }
+                        return h;
+                    }
+                }
+
+                static int ComputeModsFingerprint(IList<ExternalMod> mods)
+                {
+                    if (mods == null)
+                        return 0;
+                    unchecked
+                    {
+                        var h = mods.Count;
+                        for (var i = 0; i < mods.Count; i++)
+                            h = h * 31 + (mods[i] != null ? RuntimeHelpers.GetHashCode(mods[i]) : 0);
+                        return h;
+                    }
                 }
 
                 static CategoryView FilterCategory(CategoryView cat, string filter)
@@ -377,15 +437,20 @@ namespace UnityModManagerNet
 
                 internal static void AssignCategories(Assembly asm, string filter, IList<ExternalMod> mods, out Dictionary<ExternalMod, List<CategoryView>> byMod, out List<CategoryView> unmatched)
                 {
+                    AssignFromCategories(ReadCategories(asm, null), filter, mods, out byMod, out unmatched);
+                }
+
+                static void AssignFromCategories(List<CategoryView> all, string filter, IList<ExternalMod> mods, out Dictionary<ExternalMod, List<CategoryView>> byMod, out List<CategoryView> unmatched)
+                {
                     byMod = new Dictionary<ExternalMod, List<CategoryView>>();
                     unmatched = new List<CategoryView>();
-                    var all = ReadCategories(asm, null);
                     var hasFilter = !string.IsNullOrEmpty(filter);
+                    BuildOwnerMaps(mods, out var byAssembly, out var byName);
 
                     for (var i = 0; i < all.Count; i++)
                     {
                         var cat = all[i];
-                        var owner = FindOwner(cat, mods);
+                        var owner = FindOwner(cat, byAssembly, byName);
                         if (owner != null)
                         {
                             var keep = !hasFilter || Contains(owner.Name, filter) ? cat : FilterCategory(cat, filter);
@@ -423,7 +488,25 @@ namespace UnityModManagerNet
                     }
                     // Snapshot on Layout so mid-frame entry changes never shift control counts during Repaint.
                     if (Event.current.type == EventType.Layout || frameByMod == null)
-                        AssignCategories(api.Assembly, filter, mods, out frameByMod, out frameUnmatched);
+                    {
+                        var catsFp = ComputeCategoriesFingerprint(api);
+                        var modsFp = ComputeModsFingerprint(mods);
+                        if (frameByMod != null
+                            && cachedFrameAsm == api.Assembly
+                            && cachedFrameCatsFingerprint == catsFp
+                            && cachedFrameModsFingerprint == modsFp
+                            && string.Equals(cachedFrameFilter, filter, StringComparison.Ordinal))
+                        {
+                            return;
+                        }
+                        if (cachedAllCategories == null || cachedFrameAsm != api.Assembly || cachedFrameCatsFingerprint != catsFp)
+                            cachedAllCategories = ReadCategories(api.Assembly, null);
+                        AssignFromCategories(cachedAllCategories, filter, mods, out frameByMod, out frameUnmatched);
+                        cachedFrameAsm = api.Assembly;
+                        cachedFrameCatsFingerprint = catsFp;
+                        cachedFrameModsFingerprint = modsFp;
+                        cachedFrameFilter = filter;
+                    }
                 }
 
                 internal static bool HasFor(ExternalMod mod)
@@ -493,7 +576,11 @@ namespace UnityModManagerNet
                         frameNextKey = expanded ? cat.Key : null;
 
                     if (open)
-                        DrawPanel(api, new List<CategoryView> { cat });
+                    {
+                        singleCatScratch.Clear();
+                        singleCatScratch.Add(cat);
+                        DrawPanel(api, singleCatScratch);
+                    }
                 }
 
                 static void DrawPanel(Api api, List<CategoryView> cats)

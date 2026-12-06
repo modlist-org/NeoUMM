@@ -265,6 +265,9 @@ namespace UnityModManagerNet
                 }
             }
 
+            static readonly Regex RequirementVersionRegex = new Regex(@"(.*)-(\d+\.\d+\.\d+).*");
+            static readonly string[] CachedCommandLineArgs = Environment.GetCommandLineArgs();
+
             public ModEntry(ModInfo info, string path)
             {
                 Info = info;
@@ -276,10 +279,9 @@ namespace UnityModManagerNet
 
                 if (info.Requirements != null && info.Requirements.Length > 0)
                 {
-                    var regex = new Regex(@"(.*)-(\d+\.\d+\.\d+).*");
                     foreach (var id in info.Requirements)
                     {
-                        var match = regex.Match(id);
+                        var match = RequirementVersionRegex.Match(id);
                         if (match.Success)
                         {
                             Requirements[match.Groups[1].Value] = ParseVersion(match.Groups[2].Value);
@@ -417,7 +419,7 @@ namespace UnityModManagerNet
                 string pdbPath = System.IO.Path.ChangeExtension(assemblyPath, ".pdb");
 
                 var replacedAssemblyPath = string.Empty;
-                var commandArgs = Environment.GetCommandLineArgs();
+                var commandArgs = CachedCommandLineArgs;
                 var idx = Array.IndexOf(commandArgs, $"--umm-{Info.Id}-assembly-path");
                 if (idx != -1 && commandArgs.Length > idx + 1)
                 {

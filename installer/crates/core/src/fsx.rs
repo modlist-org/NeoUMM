@@ -7,6 +7,16 @@ use std::path::{Component, Path, PathBuf};
 
 /// Writes through a temporary file and a rename, so a crash leaves the old file or the new one, never half of one.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    atomic_write_impl(path, bytes, true)
+}
+
+/// Same as [`atomic_write`] without a per-file `sync_all`, for batched writes where durability is enforced at the
+/// transaction/journal boundary.
+pub fn atomic_write_nosync(path: &Path, bytes: &[u8]) -> Result<()> {
+    atomic_write_impl(path, bytes, false)
+}
+
+fn atomic_write_impl(path: &Path, bytes: &[u8], sync: bool) -> Result<()> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -17,7 +27,9 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let write_res = (|| -> Result<()> {
         let mut f = fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
         f.write_all(bytes)?;
-        f.sync_all()?;
+        if sync {
+            f.sync_all()?;
+        }
         // Close handle before rename: Windows rejects renaming an open file (ERROR_SHARING_VIOLATION).
         drop(f);
         // Replaces an existing file on Windows too (MoveFileExW with MOVEFILE_REPLACE_EXISTING).

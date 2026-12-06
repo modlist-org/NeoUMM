@@ -14,6 +14,7 @@
     <ProjectReference Include="..\MelonLoader\MelonLoader.csproj" SetTargetFramework="TargetFramework=net6.0" />
     <ProjectReference Include="..\Harmony\ILManipulators\ILManipulators.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\UnityModManager\UnityModManager.csproj" SetTargetFramework="TargetFramework=net6.0" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\BepInEx\BepInEx.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Il2CppStubs\UnityEngine.IMGUIModule\UnityEngine.IMGUIModule.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Il2CppStubs\UnityEngine.TextRenderingModule\UnityEngine.TextRenderingModule.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
@@ -34,6 +35,8 @@
     <AssemblyMetadata Include="RefLibsDir" Value="$(PkgIl2CppInterop_ReferenceLibs)/lib/net6.0" />
     <AssemblyMetadata Include="IlManipulatorsDir" Value="$(MSBuildProjectDirectory)/../Harmony/ILManipulators/bin/$(Configuration)/net35" />
     <AssemblyMetadata Include="HarmonyFatDir" Value="$(MSBuildProjectDirectory)/../Harmony/Harmony/bin/ReleaseFat/net35" />
+    <AssemblyMetadata Include="BepInExNet35Dir" Value="$(MSBuildProjectDirectory)/../BepInEx/bin/$(Configuration)/net35" />
+    <AssemblyMetadata Include="LibDir" Value="$(MSBuildProjectDirectory)/../lib" />
   </ItemGroup>
 
 </Project>

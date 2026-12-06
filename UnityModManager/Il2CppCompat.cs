@@ -145,6 +145,7 @@ namespace UnityModManagerNet
         }
 
         static readonly Dictionary<MethodBase, MethodInfo> redirects = new Dictionary<MethodBase, MethodInfo>();
+        static readonly Dictionary<(Module, int), MethodInfo> redirectsByToken = new Dictionary<(Module, int), MethodInfo>();
 
         static int Redirect(MethodInfo original, string replacement)
         {
@@ -161,7 +162,9 @@ namespace UnityModManagerNet
                 {
                 }
 
-                redirects[original] = Own(replacement);
+                var target = Own(replacement);
+                redirects[original] = target;
+                redirectsByToken[(original.Module, original.MetadataToken)] = target;
                 return 1;
             }
             catch (Exception e)
@@ -175,16 +178,10 @@ namespace UnityModManagerNet
         {
             foreach (var code in instructions)
             {
-                if (code.operand is MethodBase called)
+                if (code.operand is MethodBase called && redirectsByToken.TryGetValue((called.Module, called.MetadataToken), out var target))
                 {
-                    foreach (var redirect in redirects)
-                    {
-                        if (redirect.Key.MetadataToken == called.MetadataToken && redirect.Key.Module == called.Module)
-                        {
-                            code.opcode = OpCodes.Call;
-                            code.operand = redirect.Value;
-                        }
-                    }
+                    code.opcode = OpCodes.Call;
+                    code.operand = target;
                 }
                 yield return code;
             }
@@ -267,13 +264,14 @@ namespace UnityModManagerNet
                 types = e.Types.Where(t => t != null).ToArray();
             }
             var transpiler = new HarmonyMethod(Own(nameof(RedirectTranspiler)));
+            var tokenCacheByModule = new Dictionary<Module, Dictionary<int, bool>>();
             foreach (var type in types)
             {
                 if (type == typeof(Il2CppCompat) || type.ContainsGenericParameters)
                     continue;
                 foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))
                 {
-                    if (method.IsAbstract || method.ContainsGenericParameters || redirects.ContainsKey(method) || !CallsRedirected(method))
+                    if (method.IsAbstract || method.ContainsGenericParameters || redirects.ContainsKey(method) || !CallsRedirected(method, tokenCacheByModule))
                         continue;
                     try
                     {
@@ -287,7 +285,7 @@ namespace UnityModManagerNet
             }
         }
 
-        static bool CallsRedirected(MethodInfo method)
+        static bool CallsRedirected(MethodInfo method, Dictionary<Module, Dictionary<int, bool>> tokenCacheByModule)
         {
             byte[] il;
             try
@@ -300,6 +298,9 @@ namespace UnityModManagerNet
             }
             if (il == null)
                 return false;
+            var module = method.Module;
+            if (!tokenCacheByModule.TryGetValue(module, out var tokenCache))
+                tokenCacheByModule[module] = tokenCache = new Dictionary<int, bool>();
             for (int i = 0; i < il.Length;)
             {
                 short value = il[i++];
@@ -327,15 +328,22 @@ namespace UnityModManagerNet
                         i += 4 + 4 * BitConverter.ToInt32(il, i);
                         break;
                     case OperandType.InlineMethod:
-                        // Generated bodies call even their own module through member references, so tokens are resolved.
-                        try
+                        var token = BitConverter.ToInt32(il, i);
+                        if (!tokenCache.TryGetValue(token, out var isRedirected))
                         {
-                            if (method.Module.ResolveMethod(BitConverter.ToInt32(il, i)) is MethodInfo called && redirects.ContainsKey(called))
-                                return true;
+                            // Generated bodies call even their own module through member references, so tokens are resolved.
+                            try
+                            {
+                                isRedirected = module.ResolveMethod(token) is MethodInfo called && redirects.ContainsKey(called);
+                            }
+                            catch (Exception)
+                            {
+                                isRedirected = false;
+                            }
+                            tokenCache[token] = isRedirected;
                         }
-                        catch (Exception)
-                        {
-                        }
+                        if (isRedirected)
+                            return true;
                         i += 4;
                         break;
                     default:

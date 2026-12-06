@@ -36,6 +36,9 @@ namespace UnityModManagerNet
 
         internal static object KeyControlZero = new object();
         private object m_KeyControl;
+        private Func<bool> m_IsPressed;
+        private Func<bool> m_WasPressedThisFrame;
+        private Func<bool> m_WasReleasedThisFrame;
         internal object KeyControl
         {
             get
@@ -48,6 +51,12 @@ namespace UnityModManagerNet
                     if (LegacyToInputSystemMap.TryGetValue(keyCode.ToString(), out var name))
                     {
                         m_KeyControl = keyControlFromStringPI.GetValue(keyboard, new object[] { name });
+                        if (m_KeyControl != null)
+                        {
+                            m_IsPressed = CreateBoolGetter(isPressedPI, m_KeyControl);
+                            m_WasPressedThisFrame = CreateBoolGetter(wasPressedThisFramePI, m_KeyControl);
+                            m_WasReleasedThisFrame = CreateBoolGetter(wasReleasedThisFramePI, m_KeyControl);
+                        }
                     }
                 }
                 if (m_KeyControl == null)
@@ -89,7 +98,27 @@ namespace UnityModManagerNet
         static object keyControlCtrl;
         static object keyControlShift;
         static object keyControlAlt;
+        static Func<bool> ctrlIsPressed;
+        static Func<bool> shiftIsPressed;
+        static Func<bool> altIsPressed;
         internal static object keyControlEscape;
+
+        static Func<bool> CreateBoolGetter(PropertyInfo pi, object target)
+        {
+            if (pi == null || target == null)
+                return null;
+            var getter = pi.GetGetMethod(true);
+            if (getter == null)
+                return null;
+            try
+            {
+                return (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), target, getter);
+            }
+            catch
+            {
+                return () => (bool)pi.GetValue(target, null);
+            }
+        }
 
         internal static string[] KeysCode;
         internal static string[] KeysName;
@@ -217,6 +246,10 @@ namespace UnityModManagerNet
                         if (keyControlEscape == null)
                             UnityModManager.Logger.Error("Value keyControlEscape is null.");
 
+                        ctrlIsPressed = CreateBoolGetter(isPressedPI, keyControlCtrl);
+                        shiftIsPressed = CreateBoolGetter(isPressedPI, keyControlShift);
+                        altIsPressed = CreateBoolGetter(isPressedPI, keyControlAlt);
+
                         hasErrors = hasErrors || keyControlCtrl == null || keyControlShift == null || keyControlAlt == null;
                     }
                     else
@@ -225,6 +258,9 @@ namespace UnityModManagerNet
                         keyControlShift = null;
                         keyControlAlt = null;
                         keyControlEscape = null;
+                        ctrlIsPressed = null;
+                        shiftIsPressed = null;
+                        altIsPressed = null;
                     }
                 }
             }
@@ -234,7 +270,7 @@ namespace UnityModManagerNet
         {
             if (LegacyInputDisabled)
             {
-                return !hasErrors && keyControlCtrl != null && (bool)isPressedPI.GetValue(keyControlCtrl, null);
+                return !hasErrors && ctrlIsPressed != null && ctrlIsPressed();
             }
             else
             {
@@ -246,7 +282,7 @@ namespace UnityModManagerNet
         {
             if (LegacyInputDisabled)
             {
-                return !hasErrors && keyControlShift != null && (bool)isPressedPI.GetValue(keyControlShift, null);
+                return !hasErrors && shiftIsPressed != null && shiftIsPressed();
             }
             else
             {
@@ -258,7 +294,7 @@ namespace UnityModManagerNet
         {
             if (LegacyInputDisabled)
             {
-                return !hasErrors && keyControlAlt != null && (bool)isPressedPI.GetValue(keyControlAlt, null);
+                return !hasErrors && altIsPressed != null && altIsPressed();
             }
             else
             {
@@ -277,6 +313,9 @@ namespace UnityModManagerNet
             modifiers = modifier;
             m_Index = -1;
             m_KeyControl = null;
+            m_IsPressed = null;
+            m_WasPressedThisFrame = null;
+            m_WasReleasedThisFrame = null;
         }
 
         private bool CheckModifierKeys()
@@ -292,7 +331,7 @@ namespace UnityModManagerNet
             var b = keyCode != KeyCode.None && CheckModifierKeys();
             if (LegacyInputDisabled)
             {
-                return !hasErrors && b && KeyControl != KeyControlZero && (bool)isPressedPI.GetValue(KeyControl, null);
+                return !hasErrors && b && KeyControl != KeyControlZero && m_IsPressed != null && m_IsPressed();
             }
             else
             {
@@ -308,7 +347,7 @@ namespace UnityModManagerNet
             var b = keyCode != KeyCode.None && CheckModifierKeys();
             if (LegacyInputDisabled)
             {
-                return !hasErrors && b && KeyControl != KeyControlZero && (bool)wasPressedThisFramePI.GetValue(KeyControl, null);
+                return !hasErrors && b && KeyControl != KeyControlZero && m_WasPressedThisFrame != null && m_WasPressedThisFrame();
             }
             else
             {
@@ -324,7 +363,7 @@ namespace UnityModManagerNet
             var b = keyCode != KeyCode.None && CheckModifierKeys();
             if (LegacyInputDisabled)
             {
-                return !hasErrors && b && KeyControl != KeyControlZero && (bool)wasReleasedThisFramePI.GetValue(KeyControl, null);
+                return !hasErrors && b && KeyControl != KeyControlZero && m_WasReleasedThisFrame != null && m_WasReleasedThisFrame();
             }
             else
             {

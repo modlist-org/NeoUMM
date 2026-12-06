@@ -259,13 +259,23 @@ namespace MelonLoader
 
         private protected virtual void UnregisterInternal() { }
 
+        bool IsOverridden(string methodName)
+        {
+            var method = GetType().GetMethod(methodName, BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null);
+            return method != null && method.DeclaringType != typeof(MelonBase);
+        }
+
         private protected virtual void RegisterCallbacks()
         {
             MelonEvents.OnApplicationQuit.Subscribe(OnApplicationQuit, Priority);
-            MelonEvents.OnUpdate.Subscribe(OnUpdate, Priority);
-            MelonEvents.OnLateUpdate.Subscribe(OnLateUpdate, Priority);
-            MelonEvents.OnGUI.Subscribe(OnGUI, Priority);
-            MelonEvents.OnFixedUpdate.Subscribe(OnFixedUpdate, Priority);
+            if (IsOverridden(nameof(OnUpdate)))
+                MelonEvents.OnUpdate.Subscribe(OnUpdate, Priority);
+            if (IsOverridden(nameof(OnLateUpdate)))
+                MelonEvents.OnLateUpdate.Subscribe(OnLateUpdate, Priority);
+            if (IsOverridden(nameof(OnGUI)))
+                MelonEvents.OnGUI.Subscribe(OnGUI, Priority);
+            if (IsOverridden(nameof(OnFixedUpdate)))
+                MelonEvents.OnFixedUpdate.Subscribe(OnFixedUpdate, Priority);
             MelonEvents.OnApplicationLateStart.Subscribe(OnApplicationLateStart, Priority);
             MelonPreferences.OnPreferencesLoaded.Subscribe(PrefsLoaded, Priority);
             MelonPreferences.OnPreferencesSaved.Subscribe(PrefsSaved, Priority);
@@ -500,6 +510,10 @@ namespace MelonLoader
         public static readonly MelonEvent<Assembly> OnAssemblyResolving = new MelonEvent<Assembly>();
 
         internal static List<MelonAssembly> loadedAssemblies = new List<MelonAssembly>();
+        internal static readonly Dictionary<Assembly, MelonAssembly> loadedByAssembly = new Dictionary<Assembly, MelonAssembly>();
+
+        internal static MelonAssembly FindByAssembly(Assembly assembly)
+            => assembly != null && loadedByAssembly.TryGetValue(assembly, out var ma) ? ma : null;
 
         public static ReadOnlyCollection<MelonAssembly> LoadedAssemblies => loadedAssemblies.AsReadOnly();
 
@@ -539,7 +553,7 @@ namespace MelonLoader
             if (obj is MelonBase melon)
                 return melon.MelonAssembly;
             var assembly = member.DeclaringType?.Assembly;
-            return loadedAssemblies.Find(x => x.Assembly == assembly);
+            return FindByAssembly(assembly);
         }
 
         public static MelonAssembly LoadMelonAssembly(string path, bool loadMelons = true)
@@ -600,6 +614,7 @@ namespace MelonLoader
             OnAssemblyResolving.Invoke(assembly);
             melonAssembly = new MelonAssembly(assembly, path);
             loadedAssemblies.Add(melonAssembly);
+            loadedByAssembly[assembly] = melonAssembly;
             if (loadMelons)
                 melonAssembly.LoadMelons();
             return melonAssembly;

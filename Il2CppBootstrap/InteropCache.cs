@@ -13,7 +13,8 @@ namespace NeoUMM.Il2Cpp.Bootstrap
 
         /// <summary>
         /// Computes a deterministic SHA-256 fingerprint combining GameAssembly (length, UTC mtime,
-        /// header+tail bytes), global-metadata.dat (full SHA-256), Unity version, and generator stamp.
+        /// header+tail bytes), global-metadata.dat (length, UTC mtime, header+middle+tail bytes),
+        /// Unity version, and generator stamp.
         /// </summary>
         public static string ComputeHash(
             string gameAssemblyPath,
@@ -36,8 +37,8 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             AppendUtf8(sha, unityVersion);
             AppendUtf8(sha, $"|asm_len={asmInfo.Length}|asm_mtime={asmInfo.LastWriteTimeUtc.Ticks}|asm_sample=");
             AppendFileHeaderAndTail(sha, gameAssemblyPath, asmInfo.Length);
-            AppendUtf8(sha, $"|meta_len={metaInfo.Length}|meta_sha=");
-            AppendFullFile(sha, globalMetadataPath);
+            AppendUtf8(sha, $"|meta_len={metaInfo.Length}|meta_mtime={metaInfo.LastWriteTimeUtc.Ticks}|meta_sample=");
+            AppendFileHeadMidTail(sha, globalMetadataPath, metaInfo.Length);
 
             return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
         }
@@ -129,10 +130,21 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             AppendExact(sha, fs, buffer, HeaderSampleBytes);
         }
 
-        private static void AppendFullFile(IncrementalHash sha, string path)
+        private static void AppendFileHeadMidTail(IncrementalHash sha, string path, long length)
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            AppendStream(sha, fs);
+            if (length <= HeaderSampleBytes * 3L)
+            {
+                AppendStream(sha, fs);
+                return;
+            }
+
+            var buffer = new byte[HeaderSampleBytes];
+            AppendExact(sha, fs, buffer, HeaderSampleBytes);
+            fs.Seek((length - HeaderSampleBytes) / 2, SeekOrigin.Begin);
+            AppendExact(sha, fs, buffer, HeaderSampleBytes);
+            fs.Seek(-HeaderSampleBytes, SeekOrigin.End);
+            AppendExact(sha, fs, buffer, HeaderSampleBytes);
         }
 
         private static void AppendStream(IncrementalHash sha, Stream stream)

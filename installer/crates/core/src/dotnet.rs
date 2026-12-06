@@ -273,9 +273,33 @@ pub fn stamp(spec: &Release) -> String {
 
 /// Whether `dir` holds a complete cached runtime for `spec`.
 pub fn is_cache_ready(dir: &Path, spec: &Release) -> bool {
-    fs::read_to_string(dir.join(READY_FILE)).is_ok_and(|s| s.trim() == stamp(spec))
+    fs::read_to_string(dir.join(READY_FILE))
+        .is_ok_and(|s| s.lines().next().map(str::trim) == Some(stamp(spec).as_str()))
         && dir.join(spec.rid.coreclr_filename()).is_file()
         && dir.join("System.Private.CoreLib.dll").is_file()
+}
+
+fn write_ready(dir: &Path, spec: &Release, entries: &[(String, u64, String)]) -> Result<()> {
+    let mut out = format!("{}\n", stamp(spec));
+    for (rel, size, sha256) in entries {
+        out.push_str(&format!("{size} {sha256} {rel}\n"));
+    }
+    fsx::atomic_write(&dir.join(READY_FILE), out.as_bytes())
+}
+
+fn read_ready_hashes(dir: &Path) -> std::collections::HashMap<String, (u64, String)> {
+    let mut map = std::collections::HashMap::new();
+    let Ok(text) = fs::read_to_string(dir.join(READY_FILE)) else { return map };
+    for line in text.lines().skip(1) {
+        let mut parts = line.splitn(3, ' ');
+        if let (Some(sz), Some(sha), Some(rel)) = (parts.next(), parts.next(), parts.next())
+            && let Ok(size) = sz.parse::<u64>()
+            && sha.len() == 64
+        {
+            map.insert(rel.to_string(), (size, sha.to_string()));
+        }
+    }
+    map
 }
 
 /// Whether a game folder already has the expected CoreCLR runtime installed in `NeoUMM/dotnet/`.
@@ -316,11 +340,11 @@ pub fn ensure_cached_with(cache_root: &Path, spec: &Release, fetch: impl FnOnce(
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp)?;
     let work = (|| -> Result<()> {
-        extract_runtime_archive(&bytes, spec, &tmp)?;
+        let entries = extract_runtime_archive(&bytes, spec, &tmp)?;
         if !tmp.join(spec.rid.coreclr_filename()).is_file() || !tmp.join("System.Private.CoreLib.dll").is_file() {
             bail!(".NET {} runtime archive ({}) is missing {} or System.Private.CoreLib.dll", spec.version, spec.rid.as_str(), spec.rid.coreclr_filename());
         }
-        fsx::atomic_write(&tmp.join(READY_FILE), format!("{}\n", stamp(spec)).as_bytes())?;
+        write_ready(&tmp, spec, &entries)?;
         if target.exists() {
             fs::remove_dir_all(&target)?;
         }
@@ -351,22 +375,37 @@ pub fn install_from_cache_in_tx(tx: &mut Tx, cache_dir: &Path, spec: &Release) -
     if join(tx.root(), GAME_DIR).exists() {
         tx.remove(GAME_DIR)?;
     }
+    let cached = read_ready_hashes(cache_dir);
     let mut items = Vec::new();
+    let mut fresh = Vec::new();
+    let mut upgraded = false;
     for rel in fsx::files_under(cache_dir) {
         if rel == READY_FILE {
             continue;
         }
         let src = join(cache_dir, &rel);
-        let sha256 = hash::sha256_file(&src)?;
+        let size = fs::metadata(&src).with_context(|| format!("stat {}", src.display()))?.len();
+        let sha256 = match cached.get(&rel) {
+            Some((cached_size, cached_sha)) if *cached_size == size => cached_sha.clone(),
+            _ => {
+                upgraded = true;
+                hash::sha256_file(&src)?
+            }
+        };
+        fresh.push((rel.clone(), size, sha256.clone()));
         items.push((format!("{GAME_DIR}/{rel}"), src, sha256));
+    }
+    if upgraded {
+        let _ = write_ready(cache_dir, spec, &fresh);
     }
     tx.create_many(&items)?;
     tx.write(STAMP_FILE, format!("{}\n", stamp(spec)).as_bytes())?;
     Ok(())
 }
 
-/// Extracts `shared/Microsoft.NETCore.App/<ver>/` from a `.zip` or `.tar.gz` runtime archive into `dest`.
-fn extract_runtime_archive(bytes: &[u8], spec: &Release, dest: &Path) -> Result<()> {
+/// Extracts `shared/Microsoft.NETCore.App/<ver>/` from a `.zip` or `.tar.gz` runtime archive into `dest`,
+/// returning `(rel, size, sha256)` for each extracted file.
+fn extract_runtime_archive(bytes: &[u8], spec: &Release, dest: &Path) -> Result<Vec<(String, u64, String)>> {
     let prefix = format!("shared/Microsoft.NETCore.App/{}/", spec.version);
     if spec.rid.is_zip() {
         extract_zip(bytes, &prefix, dest, MAX_UNPACKED)
@@ -385,9 +424,10 @@ fn strip_runtime_prefix(raw_name: &str, prefix: &str) -> Result<Option<String>> 
     Ok(Some(fsx::safe_rel(rest)?))
 }
 
-fn extract_zip(bytes: &[u8], prefix: &str, dest: &Path, max_unpacked: u64) -> Result<()> {
+fn extract_zip(bytes: &[u8], prefix: &str, dest: &Path, max_unpacked: u64) -> Result<Vec<(String, u64, String)>> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("open .NET runtime zip")?;
     let mut left = max_unpacked;
+    let mut entries = Vec::new();
     for i in 0..zip.len() {
         let f = zip.by_index(i)?;
         if f.is_dir() {
@@ -401,12 +441,13 @@ fn extract_zip(bytes: &[u8], prefix: &str, dest: &Path, max_unpacked: u64) -> Re
         }
         left -= n;
         let out = join(dest, &rel);
-        fsx::atomic_write(&out, &buf)?;
+        fsx::atomic_write_nosync(&out, &buf)?;
+        entries.push((rel, n, hash::sha256_bytes(&buf)));
     }
-    Ok(())
+    Ok(entries)
 }
 
-fn extract_tar_gz(bytes: &[u8], prefix: &str, dest: &Path, max_unpacked: u64) -> Result<()> {
+fn extract_tar_gz(bytes: &[u8], prefix: &str, dest: &Path, max_unpacked: u64) -> Result<Vec<(String, u64, String)>> {
     let mut gz = GzDecoder::new(std::io::Cursor::new(bytes));
     let mut tar = Vec::new();
     let total = (&mut gz).take(max_unpacked + 1).read_to_end(&mut tar).context("decompress .NET runtime tar.gz")? as u64;
@@ -417,10 +458,11 @@ fn extract_tar_gz(bytes: &[u8], prefix: &str, dest: &Path, max_unpacked: u64) ->
 }
 
 /// Minimal POSIX ustar / GNU LongName / PAX extended header tar extractor for Microsoft's `.tar.gz` runtime archives.
-fn extract_tar(tar: &[u8], prefix: &str, dest: &Path) -> Result<()> {
+fn extract_tar(tar: &[u8], prefix: &str, dest: &Path) -> Result<Vec<(String, u64, String)>> {
     let mut pos = 0usize;
     let mut next_long_name: Option<String> = None;
     let mut next_pax_path: Option<String> = None;
+    let mut entries = Vec::new();
     while pos.checked_add(512).is_some_and(|end| end <= tar.len()) {
         let hdr = &tar[pos..pos + 512];
         pos += 512;
@@ -471,7 +513,7 @@ fn extract_tar(tar: &[u8], prefix: &str, dest: &Path) -> Result<()> {
         }
         let Some(rel) = strip_runtime_prefix(&name, prefix)? else { continue };
         let out = join(dest, &rel);
-        fsx::atomic_write(&out, data)?;
+        fsx::atomic_write_nosync(&out, data)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -481,8 +523,9 @@ fn extract_tar(tar: &[u8], prefix: &str, dest: &Path) -> Result<()> {
             }
         }
         let _ = mode;
+        entries.push((rel, data.len() as u64, hash::sha256_bytes(data)));
     }
-    Ok(())
+    Ok(entries)
 }
 
 fn cstr(field: &[u8]) -> String {
@@ -886,5 +929,40 @@ mod tests {
             assert!(is_cache_ready(&dir, &spec));
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn ready_hash_cache_hits_falls_back_and_upgrades() {
+        let cache = tempfile::tempdir().unwrap();
+        let spec = Rid::WinX64.release();
+        fs::write(cache.path().join("coreclr.dll"), b"coreclr-bytes").unwrap();
+        fs::write(cache.path().join("System.Private.CoreLib.dll"), b"corelib-bytes").unwrap();
+        // Legacy `.ready` with stamp only (no hashes).
+        fs::write(cache.path().join(READY_FILE), format!("{}\n", stamp(&spec))).unwrap();
+        assert!(is_cache_ready(cache.path(), &spec));
+        assert!(read_ready_hashes(cache.path()).is_empty());
+
+        // First install falls back to hashing and upgrades `.ready` with per-file hashes.
+        let g1 = tempfile::tempdir().unwrap();
+        let mut tx = Tx::begin(g1.path(), "migrate", "legacy").unwrap();
+        install_from_cache_in_tx(&mut tx, cache.path(), &spec).unwrap();
+        tx.commit().unwrap();
+        let hashes = read_ready_hashes(cache.path());
+        assert_eq!(hashes.len(), 2);
+        assert_eq!(hashes["coreclr.dll"], (13, hash::sha256_bytes(b"coreclr-bytes")));
+
+        // Tamper with cached size for coreclr.dll -> size mismatch triggers re-hash and repairs `.ready`.
+        let bogus_sha = "0".repeat(64);
+        fs::write(
+            cache.path().join(READY_FILE),
+            format!("{}\n999 {bogus_sha} coreclr.dll\n13 {} System.Private.CoreLib.dll\n", stamp(&spec), hashes["System.Private.CoreLib.dll"].1),
+        )
+        .unwrap();
+        let g2 = tempfile::tempdir().unwrap();
+        let mut tx2 = Tx::begin(g2.path(), "migrate", "mismatch").unwrap();
+        install_from_cache_in_tx(&mut tx2, cache.path(), &spec).unwrap();
+        tx2.commit().unwrap();
+        let repaired = read_ready_hashes(cache.path());
+        assert_eq!(repaired["coreclr.dll"], (13, hash::sha256_bytes(b"coreclr-bytes")));
     }
 }

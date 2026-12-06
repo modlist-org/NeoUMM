@@ -222,8 +222,9 @@ pub fn apply_migration(g: &GameInstall, plan: &MigrationPlan, boot: &BootstrapPl
 }
 
 pub fn install_runtime_in(tx: &mut Tx, boot: &BootstrapPlan) -> Result<()> {
-    for (rel, bytes, exec) in &boot.files {
-        tx.write(rel, bytes)?;
+    let writes: Vec<(&str, &[u8])> = boot.files.iter().map(|(rel, bytes, _)| (rel.as_str(), bytes.as_ref())).collect();
+    tx.write_many(&writes)?;
+    for (rel, _, exec) in &boot.files {
         if *exec {
             tx.set_executable(rel)?;
         }

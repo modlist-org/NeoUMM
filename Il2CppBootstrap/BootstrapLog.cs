@@ -8,7 +8,8 @@ namespace NeoUMM.Il2Cpp.Bootstrap
     internal sealed class BootstrapLog : ILogger, IDisposable
     {
         private readonly object _sync = new();
-        private readonly StreamWriter? _writer;
+        private StreamWriter? _writer;
+        private bool _disposed;
 
         public string? LogPath { get; }
 
@@ -25,8 +26,9 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                 var stream = new FileStream(LogPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
                 _writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
                 {
-                    AutoFlush = true,
+                    AutoFlush = false,
                 };
+                AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
             }
             catch (Exception ex)
             {
@@ -45,6 +47,7 @@ namespace NeoUMM.Il2Cpp.Bootstrap
         public void Write(string level, string source, string message)
         {
             var line = $"[{DateTime.Now:HH:mm:ss.fff}] [{source}] [{level}] {message}";
+            var flushNow = !string.Equals(level, "Info", StringComparison.OrdinalIgnoreCase);
             lock (_sync)
             {
                 if (_writer != null)
@@ -52,6 +55,8 @@ namespace NeoUMM.Il2Cpp.Bootstrap
                     try
                     {
                         _writer.WriteLine(line);
+                        if (flushNow)
+                            _writer.Flush();
                         return;
                     }
                     catch
@@ -62,6 +67,24 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             }
             WriteStderr(line);
         }
+
+        public void Flush()
+        {
+            lock (_sync)
+            {
+                if (_writer == null)
+                    return;
+                try
+                {
+                    _writer.Flush();
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private void OnProcessExit(object? sender, EventArgs e) => Flush();
 
         private static void WriteStderr(string line)
         {
@@ -107,7 +130,19 @@ namespace NeoUMM.Il2Cpp.Bootstrap
         {
             lock (_sync)
             {
+                if (_disposed)
+                    return;
+                _disposed = true;
+                AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+                try
+                {
+                    _writer?.Flush();
+                }
+                catch
+                {
+                }
                 _writer?.Dispose();
+                _writer = null;
             }
         }
 

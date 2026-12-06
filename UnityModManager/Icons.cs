@@ -40,9 +40,17 @@ namespace UnityModManagerNet
             static Font iconFont;
             static bool iconFontTried;
             static GUIStyle iconStyle;
+            static GUIContent iconContentScratch;
             // Each style with room for an icon before its text; styles are rebuilt on a scale change.
             static Dictionary<GUIStyle, GUIStyle> iconRoom;
             static Dictionary<GUIStyle, GUIStyle> chevronRoom;
+
+            static GUIContent ScratchContent(string text)
+            {
+                iconContentScratch ??= new GUIContent();
+                iconContentScratch.text = text ?? "";
+                return iconContentScratch;
+            }
 
             // Whatever the text font; Unity versions that can't load font files show no icons.
             static void LoadIconFont()
@@ -97,7 +105,7 @@ namespace UnityModManagerNet
             {
                 if (iconFont == null)
                     return GUILayout.Button(text, style, options);
-                var content = new GUIContent(text);
+                var content = ScratchContent(text);
                 var room = WithIcon(style);
                 var rect = GUILayoutUtility.GetRect(content, room, options);
                 var clicked = GUI.Button(rect, content, room);
@@ -109,7 +117,7 @@ namespace UnityModManagerNet
             {
                 if (iconFont == null || icon == null)
                     return GUILayout.Toggle(value, text, style, options);
-                var content = new GUIContent(text);
+                var content = ScratchContent(text);
                 var room = WithIcon(style);
                 var rect = GUILayoutUtility.GetRect(content, room, options);
                 var result = GUI.Toggle(rect, value, content, room);
@@ -130,7 +138,7 @@ namespace UnityModManagerNet
                     room.padding = RectOffset(p.left, p.right + IconSize(style) + IconGap, p.top, p.bottom);
                     chevronRoom[style] = room;
                 }
-                var content = new GUIContent(text);
+                var content = ScratchContent(text);
                 var rect = GUILayoutUtility.GetRect(content, room, options);
                 var clicked = GUI.Button(rect, content, room);
                 var hover = GUI.enabled && rect.Contains(Event.current.mousePosition);
@@ -145,7 +153,7 @@ namespace UnityModManagerNet
                     GUILayout.Label(text, style, options);
                     return;
                 }
-                var content = new GUIContent(text);
+                var content = ScratchContent(text);
                 var room = WithIcon(style);
                 var rect = GUILayoutUtility.GetRect(content, room, options);
                 GUI.Label(rect, content, room);

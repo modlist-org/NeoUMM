@@ -188,7 +188,9 @@ namespace BepInEx.Bootstrap
         // kind: 0 message, 1 warning, 2 error; section: the log source's name.
         internal static Action<int, string, string> Sink;
 
-        static readonly List<string> searchDirectories = new List<string>();
+        static readonly Dictionary<string, string> dllIndex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, Assembly> loadedCache = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
+        static readonly object resolveLock = new object();
 
         internal static void Start(string bepinRoot, string gameRoot, string managed, List<string> modFolders, Func<string, bool> isPlugin, Action<int, string, string> sink)
         {
@@ -213,13 +215,43 @@ namespace BepInEx.Bootstrap
             foreach (var dir in new[] { Paths.BepInExAssemblyDirectory, Paths.PatcherPluginPath }.Concat(modFolders))
                 if (Directory.Exists(dir))
                 {
-                    searchDirectories.Add(dir);
-                    searchDirectories.AddRange(Directory.GetDirectories(dir, "*", SearchOption.AllDirectories));
+                    IndexDirectory(dir);
+                    foreach (var sub in Directory.GetDirectories(dir, "*", SearchOption.AllDirectories))
+                        IndexDirectory(sub);
                 }
+            lock (resolveLock)
+            {
+                foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
+                    CacheAssembly(a);
+            }
+            AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
             AppDomain.CurrentDomain.AssemblyResolve += Resolve;
 
             ThreadingHelper.Initialize();
             Chainloader.Run();
+        }
+
+        static void IndexDirectory(string dir)
+        {
+            foreach (var file in Directory.GetFiles(dir, "*.dll"))
+            {
+                var key = Path.GetFileNameWithoutExtension(file);
+                if (!dllIndex.ContainsKey(key))
+                    dllIndex[key] = file;
+            }
+        }
+
+        static void CacheAssembly(Assembly assembly)
+        {
+            var name = assembly?.GetName().Name;
+            if (!string.IsNullOrEmpty(name) && !loadedCache.ContainsKey(name))
+                loadedCache[name] = assembly;
+        }
+
+        static void OnAssemblyLoad(object sender, AssemblyLoadEventArgs args)
+        {
+            lock (resolveLock)
+                CacheAssembly(args.LoadedAssembly);
         }
 
         static Assembly Resolve(object sender, ResolveEventArgs args)
@@ -227,17 +259,19 @@ namespace BepInEx.Bootstrap
             var name = new AssemblyName(args.Name).Name;
             if (name == "BepInEx")
                 return typeof(Host).Assembly;
-            var loaded = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == name);
-            if (loaded != null)
-                return loaded;
-            foreach (var dir in searchDirectories)
+            lock (resolveLock)
             {
-                var path = Path.Combine(dir, name + ".dll");
-                if (!File.Exists(path))
-                    continue;
+                if (loadedCache.TryGetValue(name, out var loaded))
+                    return loaded;
+            }
+            if (dllIndex.TryGetValue(name, out var path))
+            {
                 try
                 {
-                    return Assembly.LoadFile(path);
+                    var asm = Assembly.LoadFile(path);
+                    lock (resolveLock)
+                        loadedCache[name] = asm;
+                    return asm;
                 }
                 catch (Exception)
                 {

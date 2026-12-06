@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
@@ -28,20 +31,39 @@ namespace NeoUMM.Il2Cpp.Bootstrap
         /// <summary>Rewrites the Unity interop assemblies in <paramref name="dir"/>; returns (fixed, skipped, zeroed-locals) method counts.</summary>
         public static (int Fixed, int Skipped, int ZeroedLocals) FixDirectory(string dir)
         {
+            var files = Directory.GetFiles(dir, "UnityEngine*.dll");
+            if (files.Length == 0)
+                return (0, 0, 0);
+
+            Array.Sort(files, StringComparer.Ordinal);
             int fixedCount = 0, skipped = 0, zeroed = 0;
-            using var resolver = new InMemoryResolver(dir);
-            foreach (var path in Directory.GetFiles(dir, "UnityEngine*.dll"))
-            {
-                using var module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(path)), new ReaderParameters { AssemblyResolver = resolver });
-                var (f, s, z) = FixModule(module);
-                f += RestoreConstructors(module);
-                skipped += s;
-                if (f == 0 && z == 0)
-                    continue;
-                module.Write(path);
-                fixedCount += f;
-                zeroed += z;
-            }
+            // Preload all UnityEngine*.dll bytes keyed by filename before parallel writes so no thread reads a file being rewritten.
+            var rawBytes = new ConcurrentDictionary<string, byte[]?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in files)
+                rawBytes[Path.GetFileName(path)] = File.ReadAllBytes(path);
+
+            // Each worker thread keeps its own Cecil AssemblyDefinition cache (Cecil's lazy metadata reads are not thread-safe)
+            // while sharing raw file bytes to avoid duplicate disk reads.
+            Parallel.ForEach(
+                files,
+                () => new InMemoryResolver(dir, rawBytes),
+                (path, _, resolver) =>
+                {
+                    var bytes = rawBytes[Path.GetFileName(path)]!;
+                    using var module = ModuleDefinition.ReadModule(new MemoryStream(bytes), new ReaderParameters { AssemblyResolver = resolver });
+                    var (f, s, z) = FixModule(module);
+                    f += RestoreConstructors(module);
+                    Interlocked.Add(ref skipped, s);
+                    if (f != 0 || z != 0)
+                    {
+                        module.Write(path);
+                        Interlocked.Add(ref fixedCount, f);
+                        Interlocked.Add(ref zeroed, z);
+                    }
+                    return resolver;
+                },
+                resolver => resolver.Dispose());
+
             return (fixedCount, skipped, zeroed);
         }
 
@@ -712,31 +734,45 @@ namespace NeoUMM.Il2Cpp.Bootstrap
         private sealed class InMemoryResolver : DefaultAssemblyResolver
         {
             private readonly string _dir;
-            private readonly Dictionary<string, AssemblyDefinition> _cache = new();
+            private readonly ConcurrentDictionary<string, byte[]?> _rawBytes;
+            private readonly object _sync = new();
+            private readonly Dictionary<string, AssemblyDefinition> _cache = new(StringComparer.OrdinalIgnoreCase);
 
-            public InMemoryResolver(string dir)
+            public InMemoryResolver(string dir, ConcurrentDictionary<string, byte[]?>? rawBytes = null)
             {
                 _dir = dir;
+                _rawBytes = rawBytes ?? new ConcurrentDictionary<string, byte[]?>(StringComparer.OrdinalIgnoreCase);
                 AddSearchDirectory(dir);
             }
 
             public override AssemblyDefinition Resolve(AssemblyNameReference name)
             {
-                if (_cache.TryGetValue(name.Name, out var cached))
-                    return cached;
-                var path = Path.Combine(_dir, name.Name + ".dll");
-                if (!File.Exists(path))
-                    return base.Resolve(name);
-                var assembly = AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(path)), new ReaderParameters { AssemblyResolver = this });
-                _cache[name.Name] = assembly;
-                return assembly;
+                lock (_sync)
+                {
+                    if (_cache.TryGetValue(name.Name, out var cached))
+                        return cached;
+                    var fileName = name.Name + ".dll";
+                    var bytes = _rawBytes.GetOrAdd(fileName, fn =>
+                    {
+                        var path = Path.Combine(_dir, fn);
+                        return File.Exists(path) ? File.ReadAllBytes(path) : null;
+                    });
+                    if (bytes == null)
+                        return base.Resolve(name);
+                    var assembly = AssemblyDefinition.ReadAssembly(new MemoryStream(bytes), new ReaderParameters { AssemblyResolver = this });
+                    _cache[name.Name] = assembly;
+                    return assembly;
+                }
             }
 
             protected override void Dispose(bool disposing)
             {
-                foreach (var assembly in _cache.Values)
-                    assembly.Dispose();
-                _cache.Clear();
+                lock (_sync)
+                {
+                    foreach (var assembly in _cache.Values)
+                        assembly.Dispose();
+                    _cache.Clear();
+                }
                 base.Dispose(disposing);
             }
         }

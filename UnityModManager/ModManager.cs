@@ -526,9 +526,85 @@ namespace UnityModManagerNet
             return true;
         }
 
+        static readonly object loadedAssembliesLock = new object();
+        static Dictionary<string, Assembly> loadedByFullName;
+        static Dictionary<string, Assembly> loadedBySimpleName;
+
+        static void EnsureLoadedAssemblyCache()
+        {
+            if (loadedByFullName != null)
+                return;
+            lock (loadedAssembliesLock)
+            {
+                if (loadedByFullName != null)
+                    return;
+                var byFull = new Dictionary<string, Assembly>(StringComparer.Ordinal);
+                var bySimple = new Dictionary<string, Assembly>(StringComparer.Ordinal);
+                AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoaded;
+                foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
+                    IndexLoadedAssembly(byFull, bySimple, a);
+                loadedBySimpleName = bySimple;
+                loadedByFullName = byFull;
+            }
+        }
+
+        static void OnAssemblyLoaded(object sender, AssemblyLoadEventArgs args)
+        {
+            var a = args?.LoadedAssembly;
+            if (a == null)
+                return;
+            lock (loadedAssembliesLock)
+            {
+                if (loadedByFullName != null && loadedBySimpleName != null)
+                    IndexLoadedAssembly(loadedByFullName, loadedBySimpleName, a);
+            }
+        }
+
+        static void IndexLoadedAssembly(Dictionary<string, Assembly> byFull, Dictionary<string, Assembly> bySimple, Assembly a)
+        {
+            if (a == null)
+                return;
+            var full = a.FullName;
+            if (!string.IsNullOrEmpty(full) && !byFull.ContainsKey(full))
+                byFull[full] = a;
+            var simple = GetSimpleAssemblyName(full) ?? a.GetName().Name;
+            if (!string.IsNullOrEmpty(simple) && !bySimple.ContainsKey(simple))
+                bySimple[simple] = a;
+        }
+
+        static string GetSimpleAssemblyName(string fullName)
+        {
+            if (string.IsNullOrEmpty(fullName))
+                return null;
+            var comma = fullName.IndexOf(',');
+            return comma >= 0 ? fullName.Substring(0, comma) : fullName;
+        }
+
+        internal static Assembly FindLoadedAssemblyByFullName(string fullName)
+        {
+            if (string.IsNullOrEmpty(fullName))
+                return null;
+            EnsureLoadedAssemblyCache();
+            lock (loadedAssembliesLock)
+            {
+                return loadedByFullName.TryGetValue(fullName, out var asm) ? asm : null;
+            }
+        }
+
+        internal static Assembly FindLoadedAssemblyByName(string simpleName)
+        {
+            if (string.IsNullOrEmpty(simpleName))
+                return null;
+            EnsureLoadedAssemblyCache();
+            lock (loadedAssembliesLock)
+            {
+                return loadedBySimpleName.TryGetValue(simpleName, out var asm) ? asm : null;
+            }
+        }
+
         private static Assembly CurrentDomain_AssemblyResolve(object sender, ResolveEventArgs args)
         {
-            var assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.FullName == args.Name);
+            var assembly = FindLoadedAssemblyByFullName(args.Name);
             if (assembly != null)
             {
                 return assembly;
@@ -538,14 +614,14 @@ namespace UnityModManagerNet
             if (args.Name.StartsWith("MelonLoader,"))
             {
                 // Mods built for any MelonLoader version get the one already loaded, which is MelonLoader itself when installed.
-                assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "MelonLoader");
+                assembly = FindLoadedAssemblyByName("MelonLoader");
                 if (assembly != null)
                     return assembly;
                 filename = "MelonLoader.dll";
             }
             else if (args.Name.StartsWith("BepInEx,"))
             {
-                assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "BepInEx");
+                assembly = FindLoadedAssemblyByName("BepInEx");
                 if (assembly != null)
                     return assembly;
                 filename = "BepInEx.dll";
@@ -562,10 +638,10 @@ namespace UnityModManagerNet
             {
                 // HarmonyX IL manipulators: the runner and the MonoMod.Utils/Mono.Cecil that HarmonyX mods compile against.
                 // Any version already loaded serves every mod, so they all share one set of types.
-                var name = args.Name.Split(',')[0];
+                var name = GetSimpleAssemblyName(args.Name);
                 if (name == "0Harmony.ILManipulators" || name == "MonoMod.Utils" || name == "Mono.Cecil")
                 {
-                    assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == name);
+                    assembly = FindLoadedAssemblyByName(name);
                     if (assembly != null)
                         return assembly;
                     filename = name + ".dll";

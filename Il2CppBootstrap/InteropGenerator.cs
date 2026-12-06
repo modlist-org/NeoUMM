@@ -30,10 +30,12 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             if (InteropCache.IsCacheValid(layout.InteropDir, hash))
             {
                 log.Info($"Interop cache hit ({hash[..12]}{(haveLibs ? ", unstripped" : ", stripped")}) at '{layout.InteropDir}'.");
+                log.Flush();
                 return;
             }
 
             log.Info($"Interop cache miss ({hash[..12]}); generating interop assemblies for Unity {unityVersion.RawString}...");
+            log.Flush();
             var sw = Stopwatch.StartNew();
 
             var parent = Path.GetDirectoryName(Path.GetFullPath(layout.InteropDir)) ?? layout.GameRoot;
@@ -66,6 +68,7 @@ namespace NeoUMM.Il2Cpp.Bootstrap
 
                 var assemblies = new AsmResolverDllOutputFormatEmpty().BuildAssemblies(appContext);
                 log.Info($"Cpp2IL extracted {assemblies.Count} dummy assemblies in {sw.ElapsedMilliseconds} ms.");
+                log.Flush();
 
                 var genOptions = new GeneratorOptions
                 {
@@ -105,6 +108,7 @@ namespace NeoUMM.Il2Cpp.Bootstrap
 
                 InteropCache.CommitStagingDirectory(stagingDir, layout.InteropDir, hash);
                 log.Info($"Interop generation complete in {sw.ElapsedMilliseconds} ms -> '{layout.InteropDir}'.");
+                log.Flush();
             }
             catch
             {
@@ -113,6 +117,7 @@ namespace NeoUMM.Il2Cpp.Bootstrap
             }
             finally
             {
+                log.Flush();
                 Cpp2IlLogger.InfoLog -= OnCpp2IlInfo;
                 Cpp2IlLogger.WarningLog -= OnCpp2IlWarn;
                 Cpp2IlLogger.ErrorLog -= OnCpp2IlError;

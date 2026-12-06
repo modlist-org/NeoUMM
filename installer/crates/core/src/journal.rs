@@ -239,10 +239,87 @@ impl Tx {
                 todo.push((rel, backup));
             }
         }
+        if todo.is_empty() {
+            return Ok(());
+        }
         // A revert skips entries whose backup isn't there, so logging them all first is safe.
         self.save()?;
         for (rel, backup) in todo {
             fs::rename(join(&self.root, &rel), join(&self.dir, &backup)).with_context(|| format!("remove {rel}"))?;
+        }
+        Ok(())
+    }
+
+    /// Writes many files at once: one journal write for all of them, and no per-file `fsync` inside the loop.
+    /// Identical files (matching sha256) are skipped, just like [`Tx::write`].
+    pub fn write_many(&mut self, items: &[(&str, &[u8])]) -> Result<()> {
+        enum Op<'a> {
+            Create(String, &'a [u8]),
+            Replace(String, String, &'a [u8]),
+            ReplaceDir(String, String, &'a [u8]),
+        }
+        let mut dirs = std::collections::BTreeSet::new();
+        let mut planned = Vec::with_capacity(items.len());
+        let mut entries = Vec::with_capacity(items.len());
+        let base_idx = self.record.entries.len();
+        let mut extra_entries = 0usize;
+        for &(raw_rel, bytes) in items {
+            let rel = fsx::safe_rel(raw_rel)?;
+            let path = join(&self.root, &rel);
+            let sha256 = crate::hash::sha256_bytes(bytes);
+            if path.is_dir() {
+                let backup = format!("files/{}", base_idx + extra_entries);
+                entries.push(Entry::Remove { path: rel.clone(), backup: backup.clone() });
+                extra_entries += 1;
+                entries.push(Entry::Create { path: rel.clone(), sha256 });
+                extra_entries += 1;
+                planned.push(Op::ReplaceDir(rel, backup, bytes));
+            } else if path.exists() {
+                if crate::hash::sha256_file(&path)? == sha256 {
+                    continue;
+                }
+                let backup = format!("files/{}", base_idx + extra_entries);
+                entries.push(Entry::Replace { path: rel.clone(), backup: backup.clone(), sha256 });
+                extra_entries += 1;
+                planned.push(Op::Replace(rel, backup, bytes));
+            } else {
+                let mut cur = Path::new(&rel).parent();
+                while let Some(p) = cur.filter(|p| !p.as_os_str().is_empty()) {
+                    let rel_p = p.to_string_lossy().replace('\\', "/");
+                    if join(&self.root, &rel_p).is_dir() || !dirs.insert(rel_p) {
+                        break;
+                    }
+                    cur = p.parent();
+                }
+                entries.push(Entry::Create { path: rel.clone(), sha256 });
+                extra_entries += 1;
+                planned.push(Op::Create(rel, bytes));
+            }
+        }
+        if planned.is_empty() {
+            return Ok(());
+        }
+        // Parents first (shorter paths sort first within a branch), then file entries.
+        for d in &dirs {
+            self.record.entries.push(Entry::MkDir { path: d.clone() });
+        }
+        self.record.entries.extend(entries);
+        // Journal is durably synced before any filesystem mutation; revert skips entries whose change never happened.
+        self.save()?;
+        for d in &dirs {
+            fs::create_dir_all(join(&self.root, d))?;
+        }
+        for op in planned {
+            match op {
+                Op::Create(rel, bytes) => {
+                    fsx::atomic_write_nosync(&join(&self.root, &rel), bytes).with_context(|| format!("write {rel}"))?;
+                }
+                Op::Replace(rel, backup, bytes) | Op::ReplaceDir(rel, backup, bytes) => {
+                    let path = join(&self.root, &rel);
+                    fs::rename(&path, join(&self.dir, &backup)).with_context(|| format!("back up {rel}"))?;
+                    fsx::atomic_write_nosync(&path, bytes).with_context(|| format!("write {rel}"))?;
+                }
+            }
         }
         Ok(())
     }
@@ -611,5 +688,69 @@ mod tests {
         fs::remove_dir_all(root.join("Mods/A")).unwrap();
         revert(root, &id).unwrap();
         assert_eq!(fs::read_to_string(root.join("Mods/A/A.dll")).unwrap(), "a1");
+    }
+
+    #[test]
+    fn write_many_rollback_and_crash_safety() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        seed(root);
+        let before = snapshot(root);
+
+        // 1) Create, replace, identical-skip, and dir-replace in one batch, then revert.
+        let mut tx = Tx::begin(root, "test", "batch").unwrap();
+        tx.write_many(&[
+            ("winhttp.dll", b"new proxy"),
+            ("Mods/A/A.dll", b"a1"), // identical: skipped
+            ("Mods/New/Sub/F.dll", b"created"),
+            ("UMMMods/B", b"now a file"), // replaces directory
+        ])
+        .unwrap();
+        let id = tx.commit().unwrap().id;
+        assert_eq!(fs::read(root.join("winhttp.dll")).unwrap(), b"new proxy");
+        assert_eq!(fs::read(root.join("Mods/New/Sub/F.dll")).unwrap(), b"created");
+        assert_eq!(fs::read(root.join("UMMMods/B")).unwrap(), b"now a file");
+        let reverted = revert(root, &id).unwrap();
+        assert!(reverted[0].conflicts.is_empty());
+        assert_eq!(snapshot(root), before);
+
+        // 2) Simulated crash: transaction left open after write_many is cleanly recovered.
+        {
+            let mut tx = Tx::begin(root, "test", "crash").unwrap();
+            tx.write_many(&[("winhttp.dll", b"crashed"), ("Mods/Crash/X.dll", b"x")]).unwrap();
+        }
+        assert_eq!(recover(root).unwrap().len(), 1);
+        assert_eq!(snapshot(root), before);
+    }
+
+    #[test]
+    fn write_many_benchmark_200_files() {
+        let n = 200usize;
+        let files: Vec<(String, Vec<u8>)> = (0..n).map(|i| (format!("Mods/Bench/f_{i:03}.dll"), vec![i as u8; 1024])).collect();
+
+        let t1 = tempfile::tempdir().unwrap();
+        let start_single = std::time::Instant::now();
+        {
+            let mut tx = Tx::begin(t1.path(), "bench", "single").unwrap();
+            for (rel, data) in &files {
+                tx.write(rel, data).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let dur_single = start_single.elapsed();
+
+        let t2 = tempfile::tempdir().unwrap();
+        let refs: Vec<(&str, &[u8])> = files.iter().map(|(r, d)| (r.as_str(), d.as_slice())).collect();
+        let start_batch = std::time::Instant::now();
+        {
+            let mut tx = Tx::begin(t2.path(), "bench", "batch").unwrap();
+            tx.write_many(&refs).unwrap();
+            tx.commit().unwrap();
+        }
+        let dur_batch = start_batch.elapsed();
+
+        let speedup = dur_single.as_secs_f64() / dur_batch.as_secs_f64().max(1e-9);
+        eprintln!("Tx::write ({n} files): {dur_single:?} vs Tx::write_many: {dur_batch:?} ({speedup:.2}x)");
+        assert!(dur_batch < dur_single, "expected write_many ({dur_batch:?}) < write loop ({dur_single:?})");
     }
 }

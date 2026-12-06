@@ -47,7 +47,7 @@ namespace UnityModManagerNet
                     var baseDirectory = Path.GetFullPath(gameRoot);
                     if (!HasMelons(modsPath))
                         return;
-                    if (AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "MelonLoader"))
+                    if (FindLoadedAssemblyByName("MelonLoader") != null)
                     {
                         Logger.Log("MelonLoader is installed, so it loads the MelonLoader mods.");
                         return;

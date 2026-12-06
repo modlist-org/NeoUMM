@@ -404,19 +404,59 @@ namespace MelonLoader
         public static void SetConsoleTitle(string title) { }
         public static string GetFileProductName(string filepath) => FileVersionInfo.GetVersionInfo(filepath).ProductName;
 
-        public static MelonBase GetMelonFromStackTrace() => GetMelonFromStackTrace(new StackTrace(), true);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static MelonBase GetMelonFromStackTrace() => GetMelonFromStackTraceFast(1);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static MelonBase GetMelonFromStackTraceFast(int skip)
+        {
+            if (MelonAssembly.loadedByAssembly.Count == 0)
+                return null;
+            var ours = typeof(MelonUtils).Assembly;
+            var nextSkip = skip;
+            for (var probe = 0; probe < 2; probe++)
+            {
+                var method = new StackFrame(nextSkip, false).GetMethod();
+                if (method == null)
+                    return null;
+                nextSkip++;
+                var assembly = method.DeclaringType?.Assembly;
+                if (assembly == null || assembly == ours)
+                    continue;
+                var ma = MelonAssembly.FindByAssembly(assembly);
+                if (ma != null && ma.LoadedMelons.Count > 0)
+                    return ma.LoadedMelons[0];
+                break;
+            }
+            var frames = new StackTrace(nextSkip, false).GetFrames();
+            if (frames == null)
+                return null;
+            for (var i = 0; i < frames.Length; i++)
+            {
+                var assembly = frames[i].GetMethod()?.DeclaringType?.Assembly;
+                if (assembly == null || assembly == ours)
+                    continue;
+                var ma = MelonAssembly.FindByAssembly(assembly);
+                if (ma != null && ma.LoadedMelons.Count > 0)
+                    return ma.LoadedMelons[0];
+            }
+            return null;
+        }
 
         public static MelonBase GetMelonFromStackTrace(StackTrace st, bool allFrames = false)
         {
-            if (MelonAssembly.loadedAssemblies.Count == 0)
+            if (MelonAssembly.loadedByAssembly.Count == 0)
                 return null;
-            var frames = st.GetFrames() ?? new StackFrame[0];
-            foreach (var frame in allFrames ? frames : frames.Take(3))
+            var frames = st.GetFrames();
+            if (frames == null)
+                return null;
+            var limit = allFrames ? frames.Length : Math.Min(3, frames.Length);
+            for (var i = 0; i < limit; i++)
             {
-                var assembly = frame.GetMethod()?.DeclaringType?.Assembly;
-                var melons = assembly == null ? null : MelonAssembly.loadedAssemblies.Find(x => x.Assembly == assembly)?.LoadedMelons;
-                if (melons != null && melons.Count > 0)
-                    return melons[0];
+                var assembly = frames[i].GetMethod()?.DeclaringType?.Assembly;
+                var ma = assembly == null ? null : MelonAssembly.FindByAssembly(assembly);
+                if (ma != null && ma.LoadedMelons.Count > 0)
+                    return ma.LoadedMelons[0];
             }
             return null;
         }

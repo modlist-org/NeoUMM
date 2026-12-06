@@ -64,12 +64,13 @@ namespace MelonLoader
         }
 
         // Static calls name the melon whose code called them, as MelonLoader does.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static void SendMsg(ColorARGB sectionColor, ColorARGB textColor, string section, string txt)
         {
             txt ??= "null";
             if (section == null)
             {
-                var melon = MelonUtils.GetMelonFromStackTrace();
+                var melon = MelonUtils.GetMelonFromStackTraceFast(2);
                 if (melon?.Info != null)
                 {
                     section = melon.Info.Name;
@@ -81,18 +82,20 @@ namespace MelonLoader
             MsgDrawingCallbackHandler?.Invoke(sectionColor, textColor, section, txt);
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static void SendWarning(string section, string txt)
         {
             txt ??= "null";
-            section ??= MelonUtils.GetMelonFromStackTrace()?.Info?.Name;
+            section ??= MelonUtils.GetMelonFromStackTraceFast(2)?.Info?.Name;
             Host.Log(1, section, txt);
             WarningCallbackHandler?.Invoke(section, txt);
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static void SendError(string section, string txt)
         {
             txt ??= "null";
-            section ??= MelonUtils.GetMelonFromStackTrace()?.Info?.Name;
+            section ??= MelonUtils.GetMelonFromStackTraceFast(2)?.Info?.Name;
             Host.Log(2, section, txt);
             ErrorCallbackHandler?.Invoke(section, txt);
         }

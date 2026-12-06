@@ -103,8 +103,41 @@ pub fn scan(root: &Path) -> Vec<FoundMod> {
 }
 
 /// A DLL that names BepInEx's plugin attribute (the in-game loader's test too).
+/// Streams in 64 KB chunks with overlap so multi-MB DLLs are not read into RAM at once.
 fn is_bepinex_plugin(dll: &Path) -> bool {
-    fs::read(dll).is_ok_and(|b| b.windows(12).any(|w| w == b"BepInPlugin\0"))
+    const NEEDLE: &[u8] = b"BepInPlugin\0";
+    const OVERLAP: usize = NEEDLE.len() - 1;
+    let Ok(mut f) = fs::File::open(dll) else { return false };
+    let mut buf = vec![0u8; 64 * 1024 + OVERLAP];
+    let mut carry = 0usize;
+    loop {
+        let Ok(n) = std::io::Read::read(&mut f, &mut buf[carry..]) else { return false };
+        if n == 0 {
+            return false;
+        }
+        let end = carry + n;
+        if find_bytes(&buf[..end], NEEDLE) {
+            return true;
+        }
+        carry = end.min(OVERLAP);
+        buf.copy_within(end - carry..end, 0);
+    }
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else { return true };
+    let mut i = 0;
+    while i + needle.len() <= haystack.len() {
+        let Some(pos) = haystack[i..=haystack.len() - needle.len()].iter().position(|&b| b == first) else {
+            return false;
+        };
+        i += pos;
+        if haystack[i + 1..i + needle.len()] == *rest {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn push_dll(out: &mut Vec<FoundMod>, rel: &str, kind: ModKind) {
@@ -326,5 +359,22 @@ mod tests {
         fs::write(r.join("Mods/....dll"), "x").unwrap();
         let mods = scan(r);
         assert!(duplicates(&mods).is_empty(), "{:?}", duplicates(&mods));
+    }
+
+    #[test]
+    fn is_bepinex_plugin_streams_across_chunk_boundary() {
+        let t = tempfile::tempdir().unwrap();
+        // Straddle the 64 KB chunk boundary (65536 + 11 buffer).
+        let mut data = vec![b'A'; 130_000];
+        let boundary = 64 * 1024 + 5;
+        data[boundary..boundary + 12].copy_from_slice(b"BepInPlugin\0");
+        let p = t.path().join("straddle.dll");
+        fs::write(&p, &data).unwrap();
+        assert!(is_bepinex_plugin(&p));
+
+        // Absent in a >128 KB file.
+        let p_no = t.path().join("plain.dll");
+        fs::write(&p_no, vec![b'B'; 130_000]).unwrap();
+        assert!(!is_bepinex_plugin(&p_no));
     }
 }

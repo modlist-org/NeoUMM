@@ -162,9 +162,7 @@ namespace UnityModManagerNet
 
                     if (history.Count >= historyCapacity * 2)
                     {
-                        var result = history.Skip(historyCapacity).ToArray();
-                        history.Clear();
-                        history.AddRange(result);
+                        history.RemoveRange(0, history.Count - historyCapacity);
                     }
                 }
             }
@@ -198,23 +196,39 @@ namespace UnityModManagerNet
                     WriteBuffersLocked();
             }
 
+            private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
+            private static StreamWriter logWriter;
+
+            static void CloseLogWriterLocked()
+            {
+                if (logWriter != null)
+                {
+                    try { logWriter.Dispose(); } catch { }
+                    logWriter = null;
+                }
+            }
+
             static void WriteBuffersLocked()
             {
                 try
                 {
                     if (buffer.Count > 0 && !hasErrors)
                     {
-                        using (StreamWriter writer = File.AppendText(filepath))
+                        if (logWriter == null)
                         {
-                            foreach (var str in buffer)
-                            {
-                                writer.WriteLine(str);
-                            }
+                            var fs = new FileStream(filepath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                            logWriter = new StreamWriter(fs, Utf8NoBom);
                         }
+                        for (var i = 0; i < buffer.Count; i++)
+                        {
+                            logWriter.WriteLine(buffer[i]);
+                        }
+                        logWriter.Flush();
                     }
                 }
                 catch (UnauthorizedAccessException e)
                 {
+                    CloseLogWriterLocked();
                     hasErrors = true;
                     Console.WriteLine(PrefixException + e.ToString());
                     Console.WriteLine(Prefix + "Uncheck the read-only box from the UnityModManager folder.");
@@ -223,6 +237,7 @@ namespace UnityModManagerNet
                 }
                 catch (Exception e)
                 {
+                    CloseLogWriterLocked();
                     Console.WriteLine(PrefixException + e.ToString());
                     history.Add(PrefixException + e.ToString());
                 }
@@ -237,6 +252,7 @@ namespace UnityModManagerNet
                 {
                     buffer.Clear();
                     history.Clear();
+                    CloseLogWriterLocked();
                     if (File.Exists(filepath) && !hasErrors)
                     {
                         try

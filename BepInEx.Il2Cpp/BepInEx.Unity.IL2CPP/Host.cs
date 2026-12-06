@@ -18,7 +18,9 @@ namespace BepInEx.Unity.IL2CPP
     public static class Host
     {
         static Action<int, string, string> sink;
-        static readonly List<string> searchDirectories = new List<string>();
+        static readonly Dictionary<string, string> dllIndex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, Assembly> loadedCache = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
+        static readonly object resolveLock = new object();
         static bool resolverHooked;
         static NeoUmmLogListener logListener;
 
@@ -53,7 +55,7 @@ namespace BepInEx.Unity.IL2CPP
             foreach (var dir in folders)
                 Native.Prepare(dir);
 
-            searchDirectories.Clear();
+            dllIndex.Clear();
             var roots = new[] { Paths.BepInExAssemblyDirectory, Paths.PatcherPluginPath }
                 .Concat(folders)
                 .Concat(string.IsNullOrEmpty(interopDir) ? Array.Empty<string>() : new[] { interopDir });
@@ -61,13 +63,22 @@ namespace BepInEx.Unity.IL2CPP
             {
                 if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
                     continue;
-                searchDirectories.Add(dir);
-                searchDirectories.AddRange(Directory.GetDirectories(dir, "*", SearchOption.AllDirectories));
+                IndexDirectory(dir);
+                foreach (var sub in Directory.GetDirectories(dir, "*", SearchOption.AllDirectories))
+                    IndexDirectory(sub);
+            }
+
+            lock (resolveLock)
+            {
+                loadedCache.Clear();
+                foreach (var a in AssemblyLoadContext.Default.Assemblies)
+                    CacheAssembly(a);
             }
 
             if (!resolverHooked)
             {
                 resolverHooked = true;
+                AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
                 AssemblyLoadContext.Default.Resolving += ResolveAssembly;
             }
 
@@ -96,6 +107,29 @@ namespace BepInEx.Unity.IL2CPP
                 .ToArray();
         }
 
+        static void IndexDirectory(string dir)
+        {
+            foreach (var file in Directory.GetFiles(dir, "*.dll"))
+            {
+                var key = Path.GetFileNameWithoutExtension(file);
+                if (!dllIndex.ContainsKey(key))
+                    dllIndex[key] = file;
+            }
+        }
+
+        static void CacheAssembly(Assembly assembly)
+        {
+            var name = assembly?.GetName().Name;
+            if (!string.IsNullOrEmpty(name) && !loadedCache.ContainsKey(name))
+                loadedCache[name] = assembly;
+        }
+
+        static void OnAssemblyLoad(object sender, AssemblyLoadEventArgs args)
+        {
+            lock (resolveLock)
+                CacheAssembly(args.LoadedAssembly);
+        }
+
         static Assembly ResolveAssembly(AssemblyLoadContext context, AssemblyName assemblyName)
         {
             var name = assemblyName.Name;
@@ -106,20 +140,20 @@ namespace BepInEx.Unity.IL2CPP
             if (name == "BepInEx.Unity.IL2CPP")
                 return typeof(BasePlugin).Assembly;
 
-            foreach (var loaded in context.Assemblies)
+            lock (resolveLock)
             {
-                if (string.Equals(loaded.GetName().Name, name, StringComparison.OrdinalIgnoreCase))
-                    return loaded;
+                if (loadedCache.TryGetValue(name, out var cached))
+                    return cached;
             }
 
-            foreach (var dir in searchDirectories)
+            if (dllIndex.TryGetValue(name, out var path))
             {
-                var path = Path.Combine(dir, name + ".dll");
-                if (!File.Exists(path))
-                    continue;
                 try
                 {
-                    return context.LoadFromAssemblyPath(Path.GetFullPath(path));
+                    var asm = context.LoadFromAssemblyPath(Path.GetFullPath(path));
+                    lock (resolveLock)
+                        loadedCache[name] = asm;
+                    return asm;
                 }
                 catch (Exception)
                 {

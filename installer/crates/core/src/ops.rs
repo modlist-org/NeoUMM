@@ -249,11 +249,15 @@ pub fn apply_install(root: &Path, staged: &str, record: Installed) -> Result<Out
             let gone: Vec<String> = old.files.iter().filter(|f| !record.files.contains(f)).cloned().collect();
             remove_files(tx, st, &gone, &old.slug)?;
         }
-        for f in &record.files {
-            let bytes = fs::read(join(&dir, f)).with_context(|| format!("read staged {f}"))?;
-            tx.remove(&format!("{f}{DISABLED}"))?;
-            tx.write(f, &bytes)?;
-        }
+        let disabled: Vec<String> = record.files.iter().map(|f| format!("{f}{DISABLED}")).collect();
+        tx.remove_many(&disabled)?;
+        let staged: Vec<(&str, Vec<u8>)> = record
+            .files
+            .iter()
+            .map(|f| Ok((f.as_str(), fs::read(join(&dir, f)).with_context(|| format!("read staged {f}"))?)))
+            .collect::<Result<_>>()?;
+        let writes: Vec<(&str, &[u8])> = staged.iter().map(|(f, b)| (*f, b.as_slice())).collect();
+        tx.write_many(&writes)?;
         for k in record.keys().iter().filter(|k| was_off.contains(k)) {
             toggle_in(tx, k, false)?;
         }

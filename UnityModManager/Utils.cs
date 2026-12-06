@@ -28,8 +28,7 @@ namespace UnityModManagerNet
             }
         }
 
-        // First digit run rather than leading digits, so "v1.2" still reads as 1.2.
-        static readonly Regex VersionDigits = new Regex(@"\d+");
+        static readonly Regex NexusUrlRegex = new Regex(@"https:\/\/www\.nexusmods\.com\/(\w+)\/mods\/(\d+)", RegexOptions.IgnoreCase);
 
         public static Version ParseVersion(string str)
         {
@@ -37,20 +36,71 @@ namespace UnityModManagerNet
                 return new Version();
 
             // Pre-release and build suffixes ("1.0.0-rc1", "1.0.0+abc") are not part of the number.
-            var end = str.IndexOfAny(new[] { '-', '+' });
-            var array = (end == -1 ? str : str.Substring(0, end)).Split('.');
-            var parts = new int[4];
-            var count = Math.Min(Math.Max(array.Length, 2), 4);
-            for (int i = 0; i < array.Length && i < 4; i++)
+            var end = str.Length;
+            for (var i = 0; i < str.Length; i++)
             {
-                int.TryParse(VersionDigits.Match(array[i]).Value, out parts[i]);
+                if (str[i] == '-' || str[i] == '+')
+                {
+                    end = i;
+                    break;
+                }
             }
 
-            switch (count)
+            int p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+            var segCount = 0;
+            var pos = 0;
+            while (pos <= end)
             {
-                case 2: return new Version(parts[0], parts[1]);
-                case 3: return new Version(parts[0], parts[1], parts[2]);
-                default: return new Version(parts[0], parts[1], parts[2], parts[3]);
+                var dot = pos;
+                while (dot < end && str[dot] != '.')
+                    dot++;
+
+                if (segCount < 4)
+                {
+                    // First digit run in segment, so "v1.2" still reads as 1.2.
+                    var val = 0;
+                    var inDigits = false;
+                    var overflow = false;
+                    for (var i = pos; i < dot; i++)
+                    {
+                        var c = str[i];
+                        if (c >= '0' && c <= '9')
+                        {
+                            inDigits = true;
+                            var d = c - '0';
+                            if (val > (int.MaxValue - d) / 10)
+                            {
+                                overflow = true;
+                                break;
+                            }
+                            val = val * 10 + d;
+                        }
+                        else if (inDigits)
+                        {
+                            break;
+                        }
+                    }
+                    if (overflow)
+                        val = 0;
+                    switch (segCount)
+                    {
+                        case 0: p0 = val; break;
+                        case 1: p1 = val; break;
+                        case 2: p2 = val; break;
+                        case 3: p3 = val; break;
+                    }
+                }
+                segCount++;
+                if (dot >= end)
+                    break;
+                pos = dot + 1;
+            }
+
+            switch (segCount <= 2 ? 2 : segCount >= 4 ? 4 : segCount)
+            {
+                case 2: return new Version(p0, p1);
+                case 3: return new Version(p0, p1, p2);
+                default: return new Version(p0, p1, p2, p3);
             }
         }
 
@@ -60,9 +110,8 @@ namespace UnityModManagerNet
             id = null;
             if (string.IsNullOrEmpty(url))
                 return false;
-            var regex = new Regex(@"https:\/\/www\.nexusmods\.com\/(\w+)\/mods\/(\d+)", RegexOptions.IgnoreCase);
-            var matches = regex.Matches(url);
-            foreach (Match match in matches)
+            var match = NexusUrlRegex.Match(url);
+            if (match.Success)
             {
                 game = match.Groups[1].Value;
                 id = match.Groups[2].Value;

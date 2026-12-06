@@ -40,13 +40,9 @@ namespace UnityModManagerNet
                     if (modFolders.Count == 0)
                         return;
 #if IL2CPP
-                    if (AppDomain.CurrentDomain.GetAssemblies().Any(a =>
-                    {
-                        var n = a.GetName().Name;
-                        return n == "BepInEx" || n == "BepInEx.Unity.IL2CPP";
-                    }))
+                    if (FindLoadedAssemblyByName("BepInEx") != null || FindLoadedAssemblyByName("BepInEx.Unity.IL2CPP") != null)
 #else
-                    if (AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "BepInEx"))
+                    if (FindLoadedAssemblyByName("BepInEx") != null)
 #endif
                     {
                         Logger.Log("BepInEx is installed, so it loads the BepInEx plugins.");
@@ -82,7 +78,10 @@ namespace UnityModManagerNet
                 {
                     var name = Path.GetFileName(dir);
                     if (name.StartsWith("~") || name.StartsWith(".") || name == "Broken" || name == "Retired" || name == "Disabled"
-                        || Directory.GetFiles(dir).Any(f => { var n = Path.GetFileName(f).ToLowerInvariant(); return n == "info.json" || n == "info.json.disabled"; }))
+                        || File.Exists(Path.Combine(dir, "Info.json"))
+                        || File.Exists(Path.Combine(dir, "info.json"))
+                        || File.Exists(Path.Combine(dir, "Info.json.disabled"))
+                        || File.Exists(Path.Combine(dir, "info.json.disabled")))
                         continue;
                     if (Directory.GetFiles(dir, "*.dll", SearchOption.AllDirectories).Any(IsPlugin))
                         modFolders.Add(dir);
@@ -97,7 +96,29 @@ namespace UnityModManagerNet
             {
                 try
                 {
-                    return Contains(File.ReadAllBytes(dll), marker);
+                    using (var fs = new FileStream(dll, FileMode.Open, FileAccess.Read, FileShare.Read, 65536))
+                    {
+                        var buffer = new byte[65536];
+                        var read = fs.Read(buffer, 0, buffer.Length);
+                        if (read < marker.Length)
+                            return false;
+                        if (IsNativePe(buffer, read))
+                            return false;
+                        if (IndexOf(buffer, read, marker) >= 0)
+                            return true;
+
+                        var overlap = marker.Length - 1;
+                        while (true)
+                        {
+                            Buffer.BlockCopy(buffer, read - overlap, buffer, 0, overlap);
+                            var n = fs.Read(buffer, overlap, buffer.Length - overlap);
+                            if (n <= 0)
+                                return false;
+                            read = overlap + n;
+                            if (IndexOf(buffer, read, marker) >= 0)
+                                return true;
+                        }
+                    }
                 }
                 catch
                 {
@@ -105,17 +126,55 @@ namespace UnityModManagerNet
                 }
             }
 
-            static bool Contains(byte[] data, byte[] pattern)
+            // Returns true only when the buffer holds a valid PE header whose CLR data directory is empty (native DLL).
+            static bool IsNativePe(byte[] data, int length)
             {
-                for (var i = 0; i + pattern.Length <= data.Length; i++)
+                if (length < 0x40 || data[0] != (byte)'M' || data[1] != (byte)'Z')
+                    return false;
+                var peOffset = BitConverter.ToInt32(data, 0x3C);
+                if (peOffset < 0 || peOffset + 24 + 2 > length)
+                    return false;
+                if (data[peOffset] != (byte)'P' || data[peOffset + 1] != (byte)'E' || data[peOffset + 2] != 0 || data[peOffset + 3] != 0)
+                    return false;
+                var optOffset = peOffset + 24;
+                var magic = BitConverter.ToUInt16(data, optOffset);
+                int clrDirOffset;
+                if (magic == 0x10B) // PE32
+                    clrDirOffset = optOffset + 208;
+                else if (magic == 0x20B) // PE32+
+                    clrDirOffset = optOffset + 224;
+                else
+                    return false;
+                if (clrDirOffset + 8 > length)
+                    return false;
+                var clrRva = BitConverter.ToUInt32(data, clrDirOffset);
+                var clrSize = BitConverter.ToUInt32(data, clrDirOffset + 4);
+                return clrRva == 0 || clrSize == 0;
+            }
+
+            static int IndexOf(byte[] data, int length, byte[] pattern)
+            {
+#if NET6_0_OR_GREATER
+                return data.AsSpan(0, length).IndexOf(pattern);
+#else
+                var first = pattern[0];
+                var patLen = pattern.Length;
+                var limit = length - patLen;
+                var pos = 0;
+                while (pos <= limit)
                 {
-                    var j = 0;
-                    while (j < pattern.Length && data[i + j] == pattern[j])
+                    var idx = Array.IndexOf(data, first, pos, limit - pos + 1);
+                    if (idx < 0)
+                        return -1;
+                    var j = 1;
+                    while (j < patLen && data[idx + j] == pattern[j])
                         j++;
-                    if (j == pattern.Length)
-                        return true;
+                    if (j == patLen)
+                        return idx;
+                    pos = idx + 1;
                 }
-                return false;
+                return -1;
+#endif
             }
 
 #if IL2CPP

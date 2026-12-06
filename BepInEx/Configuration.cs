@@ -23,6 +23,7 @@ namespace BepInEx.Configuration
     {
         readonly BepInPlugin _ownerMetadata;
         readonly object _ioLock = new object();
+        bool _suppressSave;
 
         protected Dictionary<ConfigDefinition, ConfigEntryBase> Entries { get; } = new Dictionary<ConfigDefinition, ConfigEntryBase>();
         Dictionary<ConfigDefinition, string> OrphanedEntries { get; } = new Dictionary<ConfigDefinition, string>();
@@ -159,6 +160,13 @@ namespace BepInEx.Configuration
             Raise(ConfigReloaded, h => h(this, EventArgs.Empty));
         }
 
+        struct SaveItem
+        {
+            public ConfigDefinition Key;
+            public ConfigEntryBase Entry;
+            public string Value;
+        }
+
         public void Save()
         {
             lock (_ioLock)
@@ -166,8 +174,19 @@ namespace BepInEx.Configuration
                 var directory = Path.GetDirectoryName(ConfigFilePath);
                 if (directory != null)
                     Directory.CreateDirectory(directory);
-                var all = Entries.Select(x => new { x.Key, entry = x.Value, value = x.Value.GetSerializedValue() })
-                    .Concat(OrphanedEntries.Select(x => new { x.Key, entry = (ConfigEntryBase)null, value = x.Value })).ToList();
+                var sections = new SortedDictionary<string, List<SaveItem>>(Comparer<string>.Default);
+                foreach (var kv in Entries)
+                {
+                    if (!sections.TryGetValue(kv.Key.Section, out var list))
+                        sections[kv.Key.Section] = list = new List<SaveItem>();
+                    list.Add(new SaveItem { Key = kv.Key, Entry = kv.Value, Value = kv.Value.GetSerializedValue() });
+                }
+                foreach (var kv in OrphanedEntries)
+                {
+                    if (!sections.TryGetValue(kv.Key.Section, out var list))
+                        sections[kv.Key.Section] = list = new List<SaveItem>();
+                    list.Add(new SaveItem { Key = kv.Key, Entry = null, Value = kv.Value });
+                }
                 // Written to a temp file first so a throwing converter or a crash cannot truncate the real config.
                 var tmp = ConfigFilePath + ".tmp";
                 try
@@ -179,14 +198,16 @@ namespace BepInEx.Configuration
                         writer.WriteLine("## Plugin GUID: " + _ownerMetadata.GUID);
                         writer.WriteLine();
                     }
-                    foreach (var section in all.GroupBy(x => x.Key.Section).OrderBy(x => x.Key))
+                    foreach (var section in sections)
                     {
                         writer.WriteLine("[" + section.Key + "]");
-                        foreach (var item in section)
+                        var items = section.Value;
+                        for (var i = 0; i < items.Count; i++)
                         {
+                            var item = items[i];
                             writer.WriteLine();
-                            item.entry?.WriteDescription(writer);
-                            writer.WriteLine(item.Key.Key + " = " + item.value);
+                            item.Entry?.WriteDescription(writer);
+                            writer.WriteLine(item.Key.Key + " = " + item.Value);
                         }
                         writer.WriteLine();
                     }
@@ -232,14 +253,27 @@ namespace BepInEx.Configuration
             {
                 if (Entries.TryGetValue(configDefinition, out var existing))
                     return (ConfigEntry<T>)existing;
-                var entry = new ConfigEntry<T>(this, configDefinition, defaultValue, configDescription);
-                Entries[configDefinition] = entry;
-                if (OrphanedEntries.TryGetValue(configDefinition, out var value))
+                var prevSuppress = _suppressSave;
+                _suppressSave = true;
+                ConfigEntry<T> entry;
+                bool wasOrphan;
+                string orphanValue = null;
+                try
                 {
-                    entry.SetSerializedValue(value);
-                    OrphanedEntries.Remove(configDefinition);
+                    entry = new ConfigEntry<T>(this, configDefinition, defaultValue, configDescription);
+                    Entries[configDefinition] = entry;
+                    wasOrphan = OrphanedEntries.TryGetValue(configDefinition, out orphanValue);
+                    if (wasOrphan)
+                    {
+                        entry.SetSerializedValue(orphanValue);
+                        OrphanedEntries.Remove(configDefinition);
+                    }
                 }
-                if (SaveOnConfigSet)
+                finally
+                {
+                    _suppressSave = prevSuppress;
+                }
+                if (SaveOnConfigSet && !_suppressSave && (!wasOrphan || !string.Equals(entry.GetSerializedValue(), orphanValue, StringComparison.Ordinal)))
                     Save();
                 return entry;
             }
@@ -276,7 +310,7 @@ namespace BepInEx.Configuration
         {
             if (changedEntryBase == null)
                 throw new ArgumentNullException(nameof(changedEntryBase));
-            if (SaveOnConfigSet)
+            if (SaveOnConfigSet && !_suppressSave)
                 Save();
             var args = new SettingChangedEventArgs(changedEntryBase);
             Raise(SettingChanged, h => h(sender, args));
@@ -836,11 +870,33 @@ namespace BepInEx.Configuration
         bool ModifierKeyTest()
         {
             var allKeys = _allKeys;
+            var input = UnityInput.Current;
             var mainKey = MainKey;
-            if (!allKeys.All(c => c == mainKey || UnityInput.Current.GetKey(c)))
-                return false;
-            _modifierBlockKeyCodes ??= UnityInput.Current.SupportedKeyCodes.Except(new[] { KeyCode.Mouse0, KeyCode.Mouse1, KeyCode.Mouse2, KeyCode.Mouse3, KeyCode.Mouse4, KeyCode.Mouse5, KeyCode.Mouse6, KeyCode.None }).ToArray();
-            return _modifierBlockKeyCodes.All(c => !UnityInput.Current.GetKey(c) || allKeys.Contains(c));
+            for (var i = 0; i < allKeys.Length; i++)
+            {
+                var c = allKeys[i];
+                if (c != mainKey && !input.GetKey(c))
+                    return false;
+            }
+            var blockKeys = _modifierBlockKeyCodes ??= input.SupportedKeyCodes.Except(new[] { KeyCode.Mouse0, KeyCode.Mouse1, KeyCode.Mouse2, KeyCode.Mouse3, KeyCode.Mouse4, KeyCode.Mouse5, KeyCode.Mouse6, KeyCode.None }).ToArray();
+            for (var i = 0; i < blockKeys.Length; i++)
+            {
+                var c = blockKeys[i];
+                if (!input.GetKey(c))
+                    continue;
+                var allowed = false;
+                for (var j = 0; j < allKeys.Length; j++)
+                {
+                    if (allKeys[j] == c)
+                    {
+                        allowed = true;
+                        break;
+                    }
+                }
+                if (!allowed)
+                    return false;
+            }
+            return true;
         }
 
         public override string ToString() => MainKey == KeyCode.None ? "Not set" : string.Join(" + ", _allKeys.Select(c => c.ToString()).ToArray());

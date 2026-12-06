@@ -28,9 +28,22 @@ namespace MelonLoader
         internal static Action<int, string, string> Sink;
         internal static HostComponent component;
 
-        static readonly List<string> searchDirectories = new List<string>();
+        static readonly Dictionary<string, string> dllIndex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+#if IL2CPP
+        static readonly Dictionary<string, string> managedDllIndex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+#endif
         static List<string> modFolders = new List<string>();
+        static List<CandidateMelon> discoveredMelons;
         internal static string ModsDirectory;
+
+        sealed class CandidateMelon
+        {
+            public string Path;
+            public Assembly Assembly;
+            public Type SystemType;
+        }
+
+        static readonly byte[] melonInfoMarker = System.Text.Encoding.ASCII.GetBytes("MelonInfoAttribute");
         // BepInEx plugins' folders in Mods/, found by NeoUMM (NeoUMM's BepInEx loads them).
         static ICollection<string> bepInExFolders = new string[0];
 
@@ -206,11 +219,17 @@ namespace MelonLoader
                     MelonLogger.Warning($"{Path.GetFileName(old)}/ is not loaded: NeoUMM loads MelonLoader plugins, mods and their libraries from the mod's own folder in Mods/ (the NeoUMM installer moves them there).");
             var mods = ModFolders(MelonEnvironment.ModsDirectory);
             modFolders = mods;
-            searchDirectories.AddRange(mods);
-            // Where an installed MelonLoader keeps the libraries mods use (Mono.Cecil, Newtonsoft.Json, Tomlet, MonoMod).
-            searchDirectories.Add(MelonEnvironment.OurRuntimeDirectory);
+            discoveredMelons = null;
+            dllIndex.Clear();
 #if IL2CPP
-            searchDirectories.Add(MelonEnvironment.Il2CppAssembliesDirectory);
+            managedDllIndex.Clear();
+#endif
+            foreach (var dir in mods)
+                IndexDirectory(dir, includeInManaged: true);
+            // Where an installed MelonLoader keeps the libraries mods use (Mono.Cecil, Newtonsoft.Json, Tomlet, MonoMod).
+            IndexDirectory(MelonEnvironment.OurRuntimeDirectory, includeInManaged: true);
+#if IL2CPP
+            IndexDirectory(MelonEnvironment.Il2CppAssembliesDirectory, includeInManaged: false);
             AssemblyLoadContext.Default.Resolving += ResolveContext;
 #else
             AppDomain.CurrentDomain.AssemblyResolve += Resolve;
@@ -247,7 +266,68 @@ namespace MelonLoader
             MelonLogger.Msg($"{MelonTypeBase<MelonPlugin>.RegisteredMelons.Count} plugin(s), {MelonTypeBase<MelonMod>.RegisteredMelons.Count} mod(s) loaded.");
         }
 
-        static List<T> LoadMelons<T>(List<string> directories) where T : MelonBase
+        static void IndexDirectory(string dir, bool includeInManaged)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                return;
+            foreach (var file in Directory.GetFiles(dir, "*.dll"))
+            {
+                var key = Path.GetFileNameWithoutExtension(file);
+                if (!dllIndex.ContainsKey(key))
+                    dllIndex[key] = file;
+#if IL2CPP
+                if (includeInManaged && !managedDllIndex.ContainsKey(key))
+                    managedDllIndex[key] = file;
+#endif
+            }
+        }
+
+        static bool ContainsMelonInfoMarker(string path)
+        {
+            try
+            {
+                var marker = melonInfoMarker;
+                var mLen = marker.Length;
+                var first = marker[0];
+                var buffer = new byte[65536];
+                var carry = 0;
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536);
+                while (true)
+                {
+                    var read = fs.Read(buffer, carry, buffer.Length - carry);
+                    var total = carry + read;
+                    if (total < mLen)
+                        return false;
+                    var limit = total - mLen;
+                    for (var i = 0; i <= limit; i++)
+                    {
+                        if (buffer[i] != first)
+                            continue;
+                        var match = true;
+                        for (var j = 1; j < mLen; j++)
+                        {
+                            if (buffer[i + j] != marker[j])
+                            {
+                                match = false;
+                                break;
+                            }
+                        }
+                        if (match)
+                            return true;
+                    }
+                    if (read == 0)
+                        return false;
+                    carry = mLen - 1;
+                    Buffer.BlockCopy(buffer, total - carry, buffer, 0, carry);
+                }
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+
+        static List<CandidateMelon> DiscoverMelons(List<string> directories)
         {
             // Like MelonLoader, the newest version of each assembly name wins.
             var found = new Dictionary<string, KeyValuePair<Version, string>>();
@@ -271,9 +351,11 @@ namespace MelonLoader
                     found[name.Name] = new KeyValuePair<Version, string>(name.Version, file);
             }
 
-            var melons = new List<T>();
+            var candidates = new List<CandidateMelon>();
             foreach (var path in found.Values.Select(x => x.Value))
             {
+                if (!ContainsMelonInfoMarker(path))
+                    continue;
                 Assembly assembly;
                 try
                 {
@@ -288,7 +370,6 @@ namespace MelonLoader
                     MelonLogger.Error($"Failed to load Melon Assembly from '{path}':\n{ex}");
                     continue;
                 }
-                // Plugins and mods share the folders: each pass loads only its kind.
                 MelonInfoAttribute info;
                 try
                 {
@@ -301,9 +382,23 @@ namespace MelonLoader
                     MelonLogger.Warning($"Skipped '{path}': can't read its attributes ({ex.GetType().Name}: {ex.Message})");
                     continue;
                 }
-                if (info == null || !typeof(T).IsAssignableFrom(info.SystemType))
+                if (info == null || info.SystemType == null)
                     continue;
-                var melonAssembly = MelonAssembly.LoadMelonAssembly(path, assembly, false);
+                candidates.Add(new CandidateMelon { Path = path, Assembly = assembly, SystemType = info.SystemType });
+            }
+            return candidates;
+        }
+
+        static List<T> LoadMelons<T>(List<string> directories) where T : MelonBase
+        {
+            discoveredMelons ??= DiscoverMelons(directories);
+            var melons = new List<T>();
+            foreach (var candidate in discoveredMelons)
+            {
+                // Plugins and mods share the folders: each pass loads only its kind.
+                if (!typeof(T).IsAssignableFrom(candidate.SystemType))
+                    continue;
+                var melonAssembly = MelonAssembly.LoadMelonAssembly(candidate.Path, candidate.Assembly, false);
                 melonAssembly.LoadMelons();
                 melons.AddRange(melonAssembly.LoadedMelons.OfType<T>());
             }
@@ -322,11 +417,9 @@ namespace MelonLoader
             var managed = name.StartsWith(InteropNames.ManagedPrefix, StringComparison.Ordinal);
             if (managed)
                 name = name.Substring(InteropNames.ManagedPrefix.Length);
-            foreach (var dir in searchDirectories)
+            var index = managed ? managedDllIndex : dllIndex;
+            if (index.TryGetValue(name, out var path))
             {
-                var path = Path.Combine(dir, name + ".dll");
-                if (!File.Exists(path) || managed && dir == MelonEnvironment.Il2CppAssembliesDirectory)
-                    continue;
                 try
                 {
                     return alc.LoadFromAssemblyPath(Path.GetFullPath(InteropNames.Prepare(path, MelonEnvironment.Il2CppAssembliesDirectory)));
@@ -344,11 +437,8 @@ namespace MelonLoader
             var name = new AssemblyName(args.Name).Name;
             if (name == "MelonLoader")
                 return typeof(Host).Assembly;
-            foreach (var dir in searchDirectories)
+            if (dllIndex.TryGetValue(name, out var path))
             {
-                var path = Path.Combine(dir, name + ".dll");
-                if (!File.Exists(path))
-                    continue;
                 try
                 {
                     return Assembly.LoadFrom(path);
