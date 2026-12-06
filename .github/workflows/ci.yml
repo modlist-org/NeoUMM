@@ -8,6 +8,7 @@ on:
     branches: [master]
     tags: ["v*"]
   pull_request:
+    paths-ignore: ["site/**", "**/*.md"]
   workflow_dispatch:
 
 concurrency:
@@ -74,6 +75,44 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  check:
+    name: Rust Check (Clippy & Test)
+    needs: runtime
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: installer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Linux libraries
+        working-directory: .
+        run: |
+          SUDO=$([ "$(id -u)" -ne 0 ] && command -v sudo || true)
+          $SUDO apt-get update && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: installer
+          shared-key: v1-check-ubuntu-22.04
+          cache-on-failure: true
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
   installer:
     name: Installer (${{ matrix.platform }})
     needs: runtime
@@ -128,20 +167,21 @@ jobs:
         with:
           tool: cargo-zigbuild
 
+      - if: matrix.zig
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/zig
+            ~/.cache/cargo-zigbuild
+          key: zig-0.17.1-${{ matrix.platform }}-${{ matrix.os }}
+
       # Dependencies only (workspace crates are rebuilt anyway); pull requests read the cache without writing it.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: installer
-          key: ${{ matrix.target }}
+          shared-key: v1-${{ matrix.platform }}-${{ matrix.os }}
+          cache-on-failure: true
           save-if: ${{ github.event_name != 'pull_request' }}
-
-      - name: Clippy
-        if: matrix.platform == 'linux-x64'
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Test
-        if: matrix.platform == 'linux-x64' || matrix.platform == 'macos-arm64'
-        run: cargo test --workspace --locked
 
       - name: Build
         shell: bash
@@ -194,7 +234,7 @@ jobs:
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: installer
+    needs: [check, installer]
     runs-on: ubuntu-latest
     permissions:
       contents: write
