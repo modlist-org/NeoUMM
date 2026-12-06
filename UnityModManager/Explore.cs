@@ -179,6 +179,11 @@ namespace UnityModManagerNet
             {
                 public string version, url;
             }
+
+            class GitHubLatestRelease
+            {
+                public string tag_name, html_url;
+            }
 #pragma warning restore 0649
 
             static readonly FoundMod[] noMods = new FoundMod[0];
@@ -199,6 +204,33 @@ namespace UnityModManagerNet
             bool mUpdatesBusy;
             // A NeoUMM release newer than this one, which the installer updates to.
             string mNewRelease;
+            string mNewReleaseUrl;
+
+            const string LatestReleaseApi = "https://api.github.com/repos/modlist-org/NeoUMM/releases/latest";
+
+            internal static bool TryParseGitHubRelease(string json, Version current, out string newVersion, out string releaseUrl)
+            {
+                newVersion = null;
+                releaseUrl = null;
+                if (string.IsNullOrEmpty(json))
+                    return false;
+                try
+                {
+                    var found = TinyJson.JSONParser.FromJson<GitHubLatestRelease>(json);
+                    var raw = found?.tag_name?.TrimStart('v', 'V');
+                    if (string.IsNullOrEmpty(raw))
+                        return false;
+                    if (ParseVersion(raw) <= current)
+                        return false;
+                    newVersion = raw;
+                    releaseUrl = !string.IsNullOrEmpty(found.html_url) ? found.html_url : "https://github.com/modlist-org/NeoUMM/releases/latest";
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
 
             void Explore(int page)
             {
@@ -276,35 +308,66 @@ namespace UnityModManagerNet
                 });
             }
 
-            /// <summary>Asks the installer for the newest NeoUMM release. Updating is the installer's: opening it updates itself and the game.</summary>
+            /// <summary>Checks for a newer NeoUMM release via the installer, falling back to GitHub Releases directly.</summary>
             void CheckRelease()
             {
                 if (!Installer.Available)
+                {
+                    CheckReleaseDirect();
                     return;
+                }
                 Installer.Ask("--json release", (ok, text) =>
                 {
                     var found = ok ? TinyJson.JSONParser.FromJson<FoundRelease>(text) : null;
                     if (found == null || string.IsNullOrEmpty(found.version))
                     {
-                        // Offline, no release yet, or an installer from before releases.
-                        Logger.Log("Could not check for a NeoUMM release: " + text);
+                        Logger.Log("Could not check for a NeoUMM release with the installer: " + text);
+                        CheckReleaseDirect();
                         return;
                     }
-                    Params.LastUpdateCheck = DateTime.Now;
                     if (ParseVersion(found.version) > version)
                     {
                         mNewRelease = found.version;
-                        Logger.Log($"NeoUMM {found.version} is out: {found.url}");
+                        mNewReleaseUrl = !string.IsNullOrEmpty(found.url) ? found.url : "https://github.com/modlist-org/NeoUMM/releases/latest";
+                        Logger.Log($"NeoUMM {found.version} is out: {mNewReleaseUrl}");
                     }
                 });
+            }
+
+            void CheckReleaseDirect()
+            {
+                Action<string, string> handle = (json, _) =>
+                {
+                    if (TryParseGitHubRelease(json, version, out var ver, out var url))
+                    {
+                        mNewRelease = ver;
+                        mNewReleaseUrl = url;
+                        Logger.Log($"NeoUMM {ver} is out: {url}");
+                    }
+                };
+#if IL2CPP
+                DownloadStringAsync(LatestReleaseApi, handle);
+#else
+                if (unityVersion < new Version(5, 4))
+                    StartCoroutine(DownloadString_5_3(LatestReleaseApi, (json, u) => handle(json, u)));
+                else
+                    StartCoroutine(DownloadString(LatestReleaseApi, (json, u) => handle(json, u)));
+#endif
             }
 
             // Above the mod list: a newer NeoUMM, what can be updated, or what the next start will install.
             void DrawUpdates()
             {
-                if (mNewRelease != null)
+                var newRelease = mNewRelease;
+                var newReleaseUrl = mNewReleaseUrl;
+                if (newRelease != null)
                 {
-                    IconLabel(Icon.Update, T("updates.neoumm", "version", mNewRelease), inlineAccent, GUILayout.ExpandWidth(false));
+                    GUILayout.BeginHorizontal();
+                    IconLabel(Icon.Update, T("updates.neoumm", "version", newRelease), inlineAccent, GUILayout.ExpandWidth(false));
+                    GUILayout.FlexibleSpace();
+                    if (!string.IsNullOrEmpty(newReleaseUrl) && IconButton(Icon.External, T("update"), chip, GUILayout.ExpandWidth(false)))
+                        Application.OpenURL(newReleaseUrl);
+                    GUILayout.EndHorizontal();
                     GUILayout.Space(Scale(6));
                 }
                 if (mUpdates.Length == 0)

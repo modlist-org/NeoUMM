@@ -85,5 +85,7 @@
   "settings.mod_hotkeys": "모드 단축키",
   "key.press": "키를 누르세요...",
   "key.assign": "지정",
-  "key.none": "없음"
+  "key.none": "없음",
+  "melon_prefs.reset": "초기화",
+  "melon_prefs.reset_all": "모두 초기화"
 }

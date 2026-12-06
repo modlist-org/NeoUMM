@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NeoUMM
+Comment=Unified Unity Mod Manager & Installer
+Exec=neoumm-installer
+Icon=neoumm
+Terminal=false
+Categories=Game;Utility;
+StartupWMClass=neoumm-installer

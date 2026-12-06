@@ -85,5 +85,7 @@
   "settings.mod_hotkeys": "模组快捷键",
   "key.press": "请按下按键...",
   "key.assign": "指定",
-  "key.none": "无"
+  "key.none": "无",
+  "melon_prefs.reset": "重置",
+  "melon_prefs.reset_all": "全部重置"
 }

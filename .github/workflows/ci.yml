@@ -1,6 +1,6 @@
-# Builds NeoUMM (the runtime, then the installer for every platform) on each push and pull request. A `v<version>`
-# tag also publishes a GitHub release with the programs the installer's self-update looks for:
-# neoumm-installer-<platform> and neoumm-<platform>, `.exe` on Windows.
+# Builds NeoUMM (the runtime, then the installer & native packages for every platform) on each push and pull request.
+# A `v<version>` tag also publishes a GitHub release with installable packages (Windows Setup .exe, Linux .AppImage,
+# macOS .dmg) plus the bare binaries self-update looks for: neoumm-installer-<platform> and neoumm-<platform>.
 name: CI
 
 on:
@@ -82,9 +82,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          # Built with zig targeting glibc 2.28 on Ubuntu 22.04 so older Linux distros work.
+          - { platform: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, build_target: x86_64-unknown-linux-gnu.2.28, zig: true }
           # Cross-built with zig, as the README does it.
-          - { platform: windows-x64, os: ubuntu-latest, target: x86_64-pc-windows-gnu, zig: true, ext: .exe }
+          - { platform: windows-x64, os: ubuntu-22.04, target: x86_64-pc-windows-gnu, zig: true, ext: .exe }
           - { platform: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
           # The arm64 runner has the macOS SDK, so the Intel build is a cross-build there.
           - { platform: macos-x64, os: macos-latest, target: x86_64-apple-darwin }
@@ -100,11 +101,18 @@ jobs:
           path: dist/
 
       - name: Linux libraries
-        if: runner.os == 'Linux' && !matrix.zig
+        if: matrix.platform == 'linux-x64'
         working-directory: .
         run: |
           SUDO=$([ "$(id -u)" -ne 0 ] && command -v sudo || true)
           $SUDO apt-get update && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
+
+      - name: Windows NSIS packager
+        if: matrix.platform == 'windows-x64'
+        working-directory: .
+        run: |
+          SUDO=$([ "$(id -u)" -ne 0 ] && command -v sudo || true)
+          $SUDO apt-get update && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nsis
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -136,15 +144,46 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build
-        run: cargo ${{ matrix.zig && 'zigbuild' || 'build' }} --release --locked --target ${{ matrix.target }} -p neoumm-cli -p neoumm-app
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = "linux-x64" ]; then
+            export RUSTFLAGS="-L native=$(pkg-config --variable=libdir xkbcommon) -C link-arg=-Wl,--allow-shlib-undefined"
+          fi
+          cargo ${{ matrix.zig && 'zigbuild' || 'build' }} --release --locked --target ${{ matrix.build_target || matrix.target }} -p neoumm-cli -p neoumm-app
 
-      - name: Name the programs
+      - name: Verify Linux glibc <= 2.28
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        run: |
+          for bin in neoumm-installer neoumm; do
+            readelf -d "target/${{ matrix.target }}/release/$bin" | grep NEEDED || true
+            bad=$(objdump -T "target/${{ matrix.target }}/release/$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 28)' || true)
+            if [ -n "$bad" ]; then
+              echo "::error::$bin requires glibc > 2.28: $bad"
+              exit 1
+            fi
+          done
+
+      - name: Name the programs and build native packages
         shell: bash
         run: |
           mkdir -p ../out
+          VERSION=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' ../UnityModManager/UnityModManager.csproj | head -n 1)
+          BIN_DIR="$(pwd)/target/${{ matrix.target }}/release"
           for name in neoumm-installer neoumm; do
-            cp "target/${{ matrix.target }}/release/$name${{ matrix.ext }}" "../out/$name-${{ matrix.platform }}${{ matrix.ext }}"
+            cp "$BIN_DIR/$name${{ matrix.ext }}" "../out/$name-${{ matrix.platform }}${{ matrix.ext }}"
           done
+          case "${{ matrix.platform }}" in
+            windows-x64)
+              makensis -DVERSION="$VERSION" -DBIN_DIR="$BIN_DIR" -DOUT_FILE="$(pwd)/../out/NeoUMM-Setup-windows-x64.exe" packaging/neoumm.nsi
+              ;;
+            linux-x64)
+              bash packaging/package-linux-appimage.sh "$BIN_DIR" "../out/NeoUMM-linux-x64.AppImage"
+              ;;
+            macos-*)
+              bash packaging/package-macos.sh "$BIN_DIR" "$VERSION" "../out/NeoUMM-${{ matrix.platform }}.dmg"
+              ;;
+          esac
 
       - uses: actions/upload-artifact@v4
         with:

@@ -885,6 +885,7 @@ namespace UnityModManagerNet
                     }
                 }
             }
+            Melons.SavePreferences();
         }
     }
 

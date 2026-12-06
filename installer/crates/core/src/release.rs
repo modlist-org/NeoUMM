@@ -69,12 +69,30 @@ impl Release {
     }
 
     /// Replaces this program, and the other NeoUMM program beside it (the installer and `neoumm`), with this
-    /// release's. The old files are kept as `<name>.old` until the next start ([`clean_old`]): a running program
+    /// release's. When running as a Linux AppImage (`APPIMAGE` set), replaces that `.AppImage` file instead.
+    /// The old files are kept as `<name>.old` until the next start ([`clean_old`]): a running program
     /// can be renamed, but on Windows not deleted. Returns the files replaced; the new ones run from the next start.
     pub fn install(&self) -> Result<Vec<PathBuf>> {
+        if let Some(appimage) = appimage_path() {
+            return self.install_appimage(&appimage);
+        }
         let exe = std::env::current_exe()?;
         let dir = exe.parent().context("no folder for this program")?;
         self.install_in(dir)
+    }
+
+    pub(crate) fn install_appimage(&self, appimage: &Path) -> Result<Vec<PathBuf>> {
+        let file = format!("NeoUMM-{}.AppImage", platform());
+        let asset = self.assets.iter().find(|a| a.name == file).with_context(|| format!("release {} has no {file}", self.version))?;
+        let bytes = get(&asset.browser_download_url)?;
+        if let Some(want) = asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")) {
+            let sha = crate::hash::sha256_bytes(&bytes);
+            if !sha.eq_ignore_ascii_case(want) {
+                bail!("{file}: sha256 {sha} is not the {want} the release lists");
+            }
+        }
+        replace(appimage, &bytes)?;
+        Ok(vec![appimage.to_path_buf()])
     }
 
     pub(crate) fn install_in(&self, dir: &Path) -> Result<Vec<PathBuf>> {
@@ -142,8 +160,19 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn appimage_path() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
 /// Removes what [`Release::install`] moved aside last time.
 pub fn clean_old() {
+    if let Some(appimage) = appimage_path() {
+        let _ = std::fs::remove_file(old(&appimage));
+        return;
+    }
     let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
     clean_old_in(&dir);
 }
@@ -213,5 +242,27 @@ mod tests {
         assert!(old(&bin).is_file());
         clean_old_in(t.path());
         assert!(!old(&bin).exists());
+    }
+
+    #[test]
+    fn install_appimage_verifies_sha256_and_replaces() {
+        let t = tempfile::tempdir().unwrap();
+        let appimage = t.path().join("NeoUMM-linux-x64.AppImage");
+        std::fs::write(&appimage, b"old-appimage").unwrap();
+        let payload = t.path().join("new.AppImage");
+        std::fs::write(&payload, b"new-appimage").unwrap();
+        let rel = Release {
+            version: "26.0.4".into(),
+            url: String::new(),
+            assets: vec![Asset {
+                name: format!("NeoUMM-{}.AppImage", platform()),
+                browser_download_url: format!("file://{}", payload.display()),
+                digest: Some(format!("sha256:{}", crate::hash::sha256_bytes(b"new-appimage"))),
+            }],
+        };
+        let replaced = rel.install_appimage(&appimage).unwrap();
+        assert_eq!(replaced, vec![appimage.clone()]);
+        assert_eq!(std::fs::read(&appimage).unwrap(), b"new-appimage");
+        assert_eq!(std::fs::read(old(&appimage)).unwrap(), b"old-appimage");
     }
 }

@@ -410,6 +410,8 @@ namespace MelonLoader.Preferences
         object value;
         internal PrefFile File;
         internal PrefFile FileOrDefault => File ?? MelonPreferences.DefaultFile;
+        internal Type ReflectedType => SystemType;
+        internal object CurrentValue => value ??= Activator.CreateInstance(SystemType);
 
         public string Identifier { get; internal set; }
         public string DisplayName { get; internal set; }

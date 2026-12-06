@@ -220,6 +220,7 @@ namespace UnityModManagerNet
                 try
                 {
                     using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                    req.Headers.TryAddWithoutValidation("User-Agent", $"NeoUMM/{version}");
                     if (nexus)
                     {
                         req.Headers.TryAddWithoutValidation("apikey", InstallerParams.APIkey);
@@ -264,6 +265,7 @@ namespace UnityModManagerNet
             }
             using (var www = UnityWebRequest.Get(url))
             {
+                try { www.SetRequestHeader("User-Agent", $"NeoUMM/{version}"); } catch { }
                 if (nexus)
                 {
                     www.SetRequestHeader("Content-Type", "application/json");
@@ -313,7 +315,7 @@ namespace UnityModManagerNet
 
         private static IEnumerator DownloadString_5_3(string url, UnityAction<string, string> handler)
         {
-            var www = new WWW(url);
+            var www = new WWW(url, null, new Dictionary<string, string> { { "User-Agent", $"NeoUMM/{version}" } });
             yield return www;
 
             if (!string.IsNullOrEmpty(www.error))

@@ -153,6 +153,8 @@ namespace MelonLoader
             return value;
         }
 
+        internal static object ParseValue(string raw, Type type) => To(ReadValue(raw), type);
+
         internal static string Serialize(List<Table> tables)
         {
             var sb = new StringBuilder();
@@ -374,7 +376,7 @@ namespace MelonLoader
 
         internal static object Get(MemberInfo member, object obj) => member is FieldInfo f ? f.GetValue(obj) : ((PropertyInfo)member).GetValue(obj, null);
 
-        static void Set(MemberInfo member, object obj, object value)
+        internal static void Set(MemberInfo member, object obj, object value)
         {
             if (member is FieldInfo f)
                 f.SetValue(obj, value);

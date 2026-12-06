@@ -156,6 +156,9 @@ namespace UnityModManagerNet
                 {
                     CheckModUpdates();
                     CheckInstallerUpdates(Params.AutoUpdate);
+                }
+                if (Params.CheckUpdates != 0)
+                {
                     CheckRelease();
                 }
             }
@@ -643,7 +646,8 @@ namespace UnityModManagerNet
                         GUILayout.Box(GUIContent.none, divider);
                     DrawExternalMod(mod);
                 }
-                if (total == 0)
+                MelonPrefs.Draw(mModFilter, ref shown);
+                if (total == 0 && shown == 0)
                     GUILayout.Label(T("mods.none", "path", modsPath), muted);
                 else if (shown == 0)
                     GUILayout.Label(T("mods.no_match", "query", mModFilter), muted);

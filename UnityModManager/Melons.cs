@@ -21,8 +21,15 @@ namespace UnityModManagerNet
         static class Melons
         {
             static bool started;
+            internal static bool Started => started;
 #if IL2CPP
             static Assembly melonAssembly;
+            internal static Assembly LoadedAssembly => started ? melonAssembly : null;
+#else
+            internal static Assembly LoadedAssembly => started ? GetMonoAssembly() : null;
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static Assembly GetMonoAssembly() => typeof(MelonLoader.MelonPreferences).Assembly;
 #endif
 
             /// <summary>
@@ -167,6 +174,20 @@ namespace UnityModManagerNet
                 }
             }
 #endif
+
+            internal static void SavePreferences()
+            {
+                if (!started)
+                    return;
+                try
+                {
+                    UI.MelonPrefs.SaveAll();
+                }
+                catch (Exception e)
+                {
+                    Logger.LogException("MelonPreferences.Save", e);
+                }
+            }
 
             internal static void Log(int kind, string section, string text)
             {

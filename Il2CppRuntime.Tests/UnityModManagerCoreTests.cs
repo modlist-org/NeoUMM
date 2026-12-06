@@ -507,5 +507,171 @@ namespace Il2CppRuntime.Tests
             Assert.Equal("Noto Sans CJK KR", linuxDefault[0]);
             Assert.Equal("Noto Sans CJK SC", linuxZh[0]);
         }
+
+        private sealed class SampleReflectivePrefs
+        {
+            public int Count = 3;
+            public string Label = "hello";
+        }
+
+        [Fact]
+        public void MelonPrefs_ReadsFiltersEditsAndSavesStandardAndReflectiveCategories()
+        {
+            // Ensure Default ALC resolves UnityEngine.CoreModule for MelonLoader.Toml.To when this class runs first.
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(MelonAndHarmonyRound2Tests).TypeHandle);
+
+            var prefsUi = UmmType("UnityModManagerNet.UnityModManager+UI+MelonPrefs");
+            var readCategories = prefsUi.GetMethod("ReadCategories", BindingFlags.NonPublic | BindingFlags.Static);
+            var getValue = prefsUi.GetMethod("GetValue", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(Assembly), prefsUi.GetNestedType("EntryView", BindingFlags.NonPublic) }, null);
+            var setValue = prefsUi.GetMethod("SetValue", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(Assembly), prefsUi.GetNestedType("EntryView", BindingFlags.NonPublic), typeof(object) }, null);
+            var tryGetRange = prefsUi.GetMethod("TryGetRange", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(Assembly), typeof(object), typeof(float).MakeByRefType(), typeof(float).MakeByRefType() }, null);
+            var formatToml = prefsUi.GetMethod("FormatToml", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(Assembly), typeof(object) }, null);
+            var tryParseToml = prefsUi.GetMethod("TryParseToml", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(Assembly), typeof(string), typeof(Type), typeof(object).MakeByRefType() }, null);
+            var saveAll = prefsUi.GetMethod("SaveAll", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(Assembly) }, null);
+            Assert.NotNull(readCategories);
+
+            var melonAsm = typeof(MelonLoader.MelonPreferences).Assembly;
+            var dir = Path.Combine(Path.GetTempPath(), "neoumm-melonprefs-ui-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            var cfgPath = Path.Combine(dir, "custom.cfg");
+            var tag = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var catId = "UiTestCat_" + tag;
+            var hiddenCatId = "UiTestHidden_" + tag;
+            var refCatId = "UiTestRef_" + tag;
+            var prevBase = MelonLoader.Host.BaseDirectory;
+            var prevRoot = MelonLoader.Host.GameRootDirectory;
+            MelonLoader.Host.BaseDirectory = dir;
+            MelonLoader.Host.GameRootDirectory = dir;
+
+            try
+            {
+                var cat = MelonLoader.MelonPreferences.CreateCategory(catId, "UI Test Category " + tag);
+                cat.SetFilePath(cfgPath, autoload: false, printmsg: false);
+                var range = new MelonLoader.Preferences.ValueRange<int>(1, 10);
+                var numEntry = cat.CreateEntry("Volume", 5, "Master Volume", "0-10 volume", validator: range);
+                cat.CreateEntry("Secret", true, is_hidden: true);
+                var listEntry = cat.CreateEntry("Tags", new[] { "a", "b" });
+                var hiddenCat = MelonLoader.MelonPreferences.CreateCategory(hiddenCatId, is_hidden: true);
+                hiddenCat.CreateEntry("X", 1);
+                var refCat = MelonLoader.MelonPreferences.CreateCategory<SampleReflectivePrefs>(refCatId, "Reflective " + tag);
+                refCat.SetFilePath(cfgPath, autoload: false, printmsg: false);
+
+                var observed = -1;
+                numEntry.OnEntryValueChanged.Subscribe((_, next) => observed = next);
+
+                var all = (System.Collections.IList)readCategories.Invoke(null, new object[] { melonAsm, "" });
+                var catViewType = prefsUi.GetNestedType("CategoryView", BindingFlags.NonPublic);
+                var entryViewType = prefsUi.GetNestedType("EntryView", BindingFlags.NonPublic);
+                var catIdField = catViewType.GetField("Identifier");
+                var catFileField = catViewType.GetField("FileName");
+                var catEntriesField = catViewType.GetField("Entries");
+                var entryIdField = entryViewType.GetField("Identifier");
+                var entryValidatorField = entryViewType.GetField("Validator");
+
+                // Hidden category is skipped; standard + reflective are returned.
+                Assert.DoesNotContain(all.Cast<object>(), c => (string)catIdField.GetValue(c) == hiddenCatId);
+                var stdView = all.Cast<object>().Single(c => (string)catIdField.GetValue(c) == catId);
+                Assert.Equal("custom.cfg", (string)catFileField.GetValue(stdView));
+                var stdEntries = ((System.Collections.IList)catEntriesField.GetValue(stdView)).Cast<object>().ToList();
+                Assert.Equal(2, stdEntries.Count); // Secret (is_hidden) excluded
+                Assert.DoesNotContain(stdEntries, e => (string)entryIdField.GetValue(e) == "Secret");
+
+                // Range extraction & live edit through reflection bridge.
+                var volView = stdEntries.Single(e => (string)entryIdField.GetValue(e) == "Volume");
+                var rangeArgs = new object[] { melonAsm, entryValidatorField.GetValue(volView), 0f, 0f };
+                Assert.True((bool)tryGetRange.Invoke(null, rangeArgs));
+                Assert.Equal(1f, (float)rangeArgs[2]);
+                Assert.Equal(10f, (float)rangeArgs[3]);
+
+                setValue.Invoke(null, new object[] { melonAsm, volView, 8 });
+                Assert.Equal(8, numEntry.Value);
+                Assert.Equal(8, observed);
+                Assert.Equal(8, getValue.Invoke(null, new object[] { melonAsm, volView }));
+
+                // TOML fallback round-trip for string[].
+                var tagsView = stdEntries.Single(e => (string)entryIdField.GetValue(e) == "Tags");
+                var formatted = (string)formatToml.Invoke(null, new object[] { melonAsm, getValue.Invoke(null, new object[] { melonAsm, tagsView }) });
+                Assert.Equal("[\"a\", \"b\"]", formatted);
+                var parseArgs = new object[] { melonAsm, "[\"x\", \"y\", \"z\"]", typeof(string[]), null };
+                Assert.True((bool)tryParseToml.Invoke(null, parseArgs));
+                setValue.Invoke(null, new object[] { melonAsm, tagsView, parseArgs[3] });
+                Assert.Equal(new[] { "x", "y", "z" }, listEntry.Value);
+
+                // Filter by entry name finds the category with only the matching entry.
+                var filtered = (System.Collections.IList)readCategories.Invoke(null, new object[] { melonAsm, "Master Volume" });
+                var filteredStd = filtered.Cast<object>().Single(c => (string)catIdField.GetValue(c) == catId);
+                var filteredEntries = ((System.Collections.IList)catEntriesField.GetValue(filteredStd)).Cast<object>().ToList();
+                Assert.Single(filteredEntries);
+                Assert.Equal("Volume", (string)entryIdField.GetValue(filteredEntries[0]));
+
+                // Reflective category read/write & SaveAll persistence.
+                var refView = all.Cast<object>().Single(c => (string)catIdField.GetValue(c) == refCatId);
+                var refEntries = ((System.Collections.IList)catEntriesField.GetValue(refView)).Cast<object>().ToList();
+                var countView = refEntries.Single(e => (string)entryIdField.GetValue(e) == "Count");
+                setValue.Invoke(null, new object[] { melonAsm, countView, 42 });
+                Assert.Equal(42, refCat.GetValue<SampleReflectivePrefs>().Count);
+
+                saveAll.Invoke(null, new object[] { melonAsm });
+                var savedText = File.ReadAllText(cfgPath);
+                Assert.Contains("Volume = 8", savedText);
+                Assert.Contains("Count = 42", savedText);
+            }
+            finally
+            {
+                MelonLoader.MelonPreferences.Categories.RemoveAll(c => c.Identifier == catId || c.Identifier == hiddenCatId);
+                MelonLoader.MelonPreferences.ReflectiveCategories.RemoveAll(c => c.Identifier == refCatId);
+                MelonLoader.Host.BaseDirectory = prevBase;
+                MelonLoader.Host.GameRootDirectory = prevRoot;
+                try { Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void MelonPrefs_NumberParsingAndSliderConversion()
+        {
+            var prefsUi = UmmType("UnityModManagerNet.UnityModManager+UI+MelonPrefs");
+            var tryParse = prefsUi.GetMethod("TryParseNumber", BindingFlags.NonPublic | BindingFlags.Static);
+            var fromSlider = prefsUi.GetMethod("FromSlider", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(tryParse);
+            Assert.NotNull(fromSlider);
+
+            var intArgs = new object[] { "-42", typeof(int), null };
+            Assert.True((bool)tryParse.Invoke(null, intArgs));
+            Assert.Equal(-42, intArgs[2]);
+
+            var ulongArgs = new object[] { ulong.MaxValue.ToString(), typeof(ulong), null };
+            Assert.True((bool)tryParse.Invoke(null, ulongArgs));
+            Assert.Equal(ulong.MaxValue, ulongArgs[2]);
+
+            var nanArgs = new object[] { "NaN", typeof(float), null };
+            Assert.False((bool)tryParse.Invoke(null, nanArgs));
+
+            var badArgs = new object[] { "abc", typeof(int), null };
+            Assert.False((bool)tryParse.Invoke(null, badArgs));
+
+            Assert.Equal(4, fromSlider.Invoke(null, new object[] { 3.7f, typeof(int), 0f, 10f }));
+            Assert.Equal(10, fromSlider.Invoke(null, new object[] { 99f, typeof(int), 0f, 10f }));
+            Assert.Equal(2.5f, fromSlider.Invoke(null, new object[] { 2.5f, typeof(float), 0f, 10f }));
+        }
+
+        [Fact]
+        public void TryParseGitHubRelease_DetectsNewerVersionOnly()
+        {
+            var uiType = UmmType("UnityModManagerNet.UnityModManager+UI");
+            var parse = uiType.GetMethod("TryParseGitHubRelease", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(parse);
+
+            var current = new Version(26, 0, 3);
+            var newerArgs = new object[] { "{\"tag_name\":\"v26.1.0\",\"html_url\":\"https://github.com/modlist-org/NeoUMM/releases/tag/v26.1.0\"}", current, null, null };
+            Assert.True((bool)parse.Invoke(null, newerArgs));
+            Assert.Equal("26.1.0", newerArgs[2]);
+            Assert.Equal("https://github.com/modlist-org/NeoUMM/releases/tag/v26.1.0", newerArgs[3]);
+
+            var sameArgs = new object[] { "{\"tag_name\":\"v26.0.3\",\"html_url\":\"https://example.com\"}", current, null, null };
+            Assert.False((bool)parse.Invoke(null, sameArgs));
+
+            var badArgs = new object[] { "not json", current, null, null };
+            Assert.False((bool)parse.Invoke(null, badArgs));
+        }
     }
 }

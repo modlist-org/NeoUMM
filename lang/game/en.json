@@ -87,5 +87,7 @@
   "settings.mod_hotkeys": "Mod hotkeys",
   "key.press": "Press key...",
   "key.assign": "Assign",
-  "key.none": "None"
+  "key.none": "None",
+  "melon_prefs.reset": "Reset",
+  "melon_prefs.reset_all": "Reset all"
 }
