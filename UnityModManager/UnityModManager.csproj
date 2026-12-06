@@ -13,7 +13,7 @@
     <Copyright>Copyright © 2019-$([System.DateTime]::Now.ToString('yyyy'))</Copyright>
     <!-- Year-based (26.x = 2026): above every UMM 0.x, so mods' ManagerVersion checks pass and UMM's installer never
          offers to "update" a NeoUMM install back to UMM. Mods and UMM's installer read the assembly version. -->
-    <Version>26.0.4</Version>
+    <Version>26.0.5</Version>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net6.0'">
