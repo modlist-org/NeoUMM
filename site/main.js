@@ -991,11 +991,12 @@
     renderPreset(activeIndex, { animate: false });
   });
 
-  // 10. Polite OS detection for CTA label and platform row highlight (i18n-aware)
+  // 10. Polite OS detection for CTA label, direct download href, and platform row highlight (i18n-aware)
   (() => {
     const osCtas = [...document.querySelectorAll('[data-os-cta]')];
+    const osDlLinks = [...document.querySelectorAll('[data-os-dl]')];
     const osRows = [...document.querySelectorAll('[data-os-row]')];
-    if (!osCtas.length && !osRows.length) return;
+    if (!osCtas.length && !osDlLinks.length && !osRows.length) return;
 
     const uad = navigator.userAgentData;
     const rawPlatform = `${(uad && uad.platform) || ''} ${navigator.platform || ''}`.toLowerCase();
@@ -1012,6 +1013,12 @@
       osRows.forEach((row) => {
         row.classList.toggle('is-os-match', matchSet.has(row.dataset.osRow));
       });
+      if (matchedRows.length === 1) {
+        const direct = document.querySelector(`[data-os-row="${matchedRows[0]}"] .platform-table__dl`);
+        if (direct && direct.href) {
+          osDlLinks.forEach((a) => { a.href = direct.href; });
+        }
+      }
     };
 
     if (/win/.test(rawPlatform) || /windows/.test(ua)) {
