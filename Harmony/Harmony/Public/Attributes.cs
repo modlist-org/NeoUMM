@@ -8,21 +8,111 @@ namespace HarmonyLib
 	public enum MethodType
 	{
 		/// <summary>This is a normal method</summary>
-		Normal,
+		Normal = 0,
 		/// <summary>This is a getter</summary>
-		Getter,
+		Getter = 1,
 		/// <summary>This is a setter</summary>
-		Setter,
+		Setter = 2,
 		/// <summary>This is a constructor</summary>
-		Constructor,
+		Constructor = 3,
 		/// <summary>This is a static constructor</summary>
-		StaticConstructor,
+		StaticConstructor = 4,
 		/// <summary>This targets the MoveNext method of the enumerator result, that actually contains the method's implementation</summary>
-		Enumerator,
+		Enumerator = 5,
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
 		/// <summary>This targets the MoveNext method of the async state machine, that actually contains the method's implementation</summary>
-		Async
+		Async = 6,
 #endif
+		/// <summary>Finalize</summary>
+		[Obsolete(HarmonyX.Missing)]
+		Finalizer = 7,
+		/// <summary>This is a add event method</summary>
+		[Obsolete(HarmonyX.Missing)]
+		EventAdd = 8,
+		/// <summary>This is a remove event method</summary>
+		[Obsolete(HarmonyX.Missing)]
+		EventRemove = 9,
+		/// <summary>This is a op_Implicit</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorImplicit = 10,
+		/// <summary>This is a op_Explicit</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorExplicit = 11,
+		/// <summary>This is a op_UnaryPlus</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorUnaryPlus = 12,
+		/// <summary>This is a op_UnaryNegation</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorUnaryNegation = 13,
+		/// <summary>This is a op_LogicalNot</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorLogicalNot = 14,
+		/// <summary>This is a op_OnesComplement</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorOnesComplement = 15,
+		/// <summary>This is a op_Increment</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorIncrement = 16,
+		/// <summary>This is a op_Decrement</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorDecrement = 17,
+		/// <summary>This is a op_True</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorTrue = 18,
+		/// <summary>This is a op_False</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorFalse = 19,
+		/// <summary>This is a op_Addition</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorAddition = 20,
+		/// <summary>This is a op_Subtraction</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorSubtraction = 21,
+		/// <summary>This is a op_Multiply</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorMultiply = 22,
+		/// <summary>This is a op_Division</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorDivision = 23,
+		/// <summary>This is a op_Modulus</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorModulus = 24,
+		/// <summary>This is a op_BitwiseAnd</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorBitwiseAnd = 25,
+		/// <summary>This is a op_BitwiseOr</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorBitwiseOr = 26,
+		/// <summary>This is a op_ExclusiveOr</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorExclusiveOr = 27,
+		/// <summary>This is a op_LeftShift</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorLeftShift = 28,
+		/// <summary>This is a op_RightShift</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorRightShift = 29,
+		/// <summary>This is a op_Equality</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorEquality = 30,
+		/// <summary>This is a op_Inequality</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorInequality = 31,
+		/// <summary>This is a op_GreaterThan</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorGreaterThan = 32,
+		/// <summary>This is a op_LessThan</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorLessThan = 33,
+		/// <summary>This is a op_GreaterThanOrEqual</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorGreaterThanOrEqual = 34,
+		/// <summary>This is a op_LessThanOrEqual</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorLessThanOrEqual = 35,
+		/// <summary>This is a op_Comma</summary>
+		[Obsolete(HarmonyX.Missing)]
+		OperatorComma = 36
 	}
 
 	/// <summary>Specifies the type of argument</summary>
@@ -37,6 +127,17 @@ namespace HarmonyLib
 		Out,
 		/// <summary>This is a pointer argument (&amp;)</summary>
 		Pointer
+	}
+
+	/// <summary>Specifies how Harmony resolves an argument name</summary>
+	///
+	[Obsolete(HarmonyX.Missing)]
+	public enum ArgumentMode
+	{
+		/// <summary>Use Harmony's default argument name handling</summary>
+		Default = 0,
+		/// <summary>Match an original method argument by its exact name</summary>
+		Original = 1
 	}
 
 	/// <summary>Specifies the type of patch</summary>
@@ -55,8 +156,14 @@ namespace HarmonyLib
 		Finalizer,
 		/// <summary>A reverse patch</summary>
 		ReversePatch,
+		/// <summary>An inner prefix patch</summary>
+		[Obsolete(HarmonyX.Missing)]
+		InnerPrefix,
+		/// <summary>An inner postfix patch</summary>
+		[Obsolete(HarmonyX.Missing)]
+		InnerPostfix,
 		/// <summary>A HarmonyX IL manipulator</summary>
-		ILManipulator
+		ILManipulator,
 	}
 
 	/// <summary>Specifies the type of reverse patch</summary>
@@ -114,7 +221,7 @@ namespace HarmonyLib
 
 	/// <summary>Annotation to define a category for use with PatchCategory</summary>
 	///
-	[AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false)]
 	[Obsolete(HarmonyX.Missing)]
 	public class HarmonyPatchCategory : HarmonyAttribute
 	{
@@ -126,7 +233,7 @@ namespace HarmonyLib
 
 	/// <summary>Annotation to define your Harmony patch methods</summary>
 	///
-	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Delegate | AttributeTargets.Method, AllowMultiple = true)]
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Delegate | AttributeTargets.Method, AllowMultiple = true)]
 	public class HarmonyPatch : HarmonyAttribute
 	{
 		/// <summary>An empty annotation can be used together with TargetMethod(s)</summary>
@@ -509,7 +616,7 @@ namespace HarmonyLib
 
 	/// <summary>Annotation to define your standin methods for reverse patching</summary>
 	///
-	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method, AllowMultiple = true)]
 	public class HarmonyReversePatch : HarmonyAttribute
 	{
 		/// <summary>An annotation that specifies the type of reverse patching</summary>
@@ -520,14 +627,14 @@ namespace HarmonyLib
 
 	/// <summary>A Harmony annotation to define that all methods in a class are to be patched</summary>
 	///
-	[AttributeUsage(AttributeTargets.Class)]
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct)]
 	public class HarmonyPatchAll : HarmonyAttribute
 	{
 	}
 
 	/// <summary>A Harmony annotation</summary>
 	///
-	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method)]
 	public class HarmonyPriority : HarmonyAttribute
 	{
 		/// <summary>A Harmony annotation to define patch priority</summary>
@@ -538,7 +645,7 @@ namespace HarmonyLib
 
 	/// <summary>A Harmony annotation</summary>
 	///
-	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method)]
 	public class HarmonyBefore : HarmonyAttribute
 	{
 		/// <summary>A Harmony annotation to define that a patch comes before another patch</summary>
@@ -548,7 +655,7 @@ namespace HarmonyLib
 	}
 
 	/// <summary>A Harmony annotation</summary>
-	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method)]
 	public class HarmonyAfter : HarmonyAttribute
 	{
 		/// <summary>A Harmony annotation to define that a patch comes after another patch</summary>
@@ -558,7 +665,7 @@ namespace HarmonyLib
 	}
 
 	/// <summary>A Harmony annotation</summary>
-	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method)]
 	public class HarmonyDebug : HarmonyAttribute
 	{
 		/// <summary>A Harmony annotation to debug a patch (output uses <see cref="FileLog"/> to log to your Desktop)</summary>
@@ -624,9 +731,12 @@ namespace HarmonyLib
 
 	/// <summary>A Harmony annotation</summary>
 	///
-	[AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Method | AttributeTargets.Class, AllowMultiple = true)]
+	[AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Method | AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = true)]
 	public class HarmonyArgument : Attribute
 	{
+		// Older Harmony versions copy the existing fields and reject this name instead of silently treating the argument as a special injection
+		const string LEGACY_REJECTION_NAME = "__HarmonyArgumentOriginal";
+
 		/// <summary>The name of the original argument</summary>
 		///
 		public string OriginalName { get; private set; }
@@ -639,10 +749,30 @@ namespace HarmonyLib
 		///
 		public string NewName { get; private set; }
 
+		internal ArgumentMode Mode { get; private set; }
+
 		/// <summary>An annotation to declare injected arguments by name</summary>
 		///
 		public HarmonyArgument(string originalName) : this(originalName, null)
 		{
+		}
+
+		/// <summary>An annotation to declare an injected argument using the selected name handling</summary>
+		/// <param name="originalName">Name of the original argument</param>
+		/// <param name="mode">How Harmony resolves the argument name</param>
+		///
+		[Obsolete(HarmonyX.Missing)]
+		public HarmonyArgument(string originalName, ArgumentMode mode) : this(originalName)
+		{
+			Mode = mode;
+			if (mode == ArgumentMode.Original)
+			{
+				OriginalName = LEGACY_REJECTION_NAME;
+				Index = int.MinValue;
+				NewName = originalName;
+			}
+			else if (mode != ArgumentMode.Default)
+				throw new ArgumentOutOfRangeException(nameof(mode));
 		}
 
 		/// <summary>An annotation to declare injected arguments by index</summary>

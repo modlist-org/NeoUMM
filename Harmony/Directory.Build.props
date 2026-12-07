@@ -1,16 +1,9 @@
 <Project>
 
 	<PropertyGroup>
-		<HarmonyVersion>2.3.6.0</HarmonyVersion>
+		<HarmonyVersion>2.4.3.0</HarmonyVersion>
 		<HarmonyPrerelease></HarmonyPrerelease>
 		<MonoModCoreVersion>1.4.0-prerelease.3</MonoModCoreVersion>
-		<!-- Upstream 2.3.6 was built with Roslyn 4.13; the same compiler keeps unchanged code IL-identical,
-		     which matters because mods like JALib transpile Harmony's internals. -->
-		<RoslynCompilerType>Custom</RoslynCompilerType>
 	</PropertyGroup>
-
-	<ItemGroup>
-		<PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="4.13.0" PrivateAssets="all" />
-	</ItemGroup>
 
 </Project>
