@@ -89,6 +89,9 @@ enum Cmd {
         /// stays queued: the runtime is in use.
         #[arg(long)]
         boot: bool,
+        /// Wait for the game to close, then apply all queued changes including runtime updates.
+        #[arg(long)]
+        wait_close: bool,
     },
     /// Did the mods load in the last run, is the launch option right, is anything pending.
     Check,
@@ -349,6 +352,7 @@ pub fn run() -> Result<()> {
             settings::save(&s)?;
         }
         Cmd::Runtime => {
+            release::clean_old();
             let g = game(&cli, &s)?;
             println!("{}", show(&neoumm_core::game::update_runtime(&g, &m.bootstrap(&g))?));
             neoumm_core::game::install_helper(&g.root)?;
@@ -571,8 +575,35 @@ pub fn run() -> Result<()> {
                 ProfileCmd::Delete { name } => println!("{}", show(&ops::profile_delete(&g, name)?)),
             }
         }
-        Cmd::ApplyPending { boot } => {
+        Cmd::ApplyPending { boot, wait_close } => {
+            release::clean_old();
             let g = game(&cli, &s)?;
+            if *wait_close {
+                while g.running() {
+                    if pending::load(&g.root).ops.is_empty() {
+                        return Ok(());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                if pending::load(&g.root).ops.is_empty() {
+                    return Ok(());
+                }
+                // Windows can briefly hold DLL handles after the game disappears from ToolHelp.
+                let mut last = None;
+                for _ in 0..10 {
+                    match ops::apply_pending(&g, &|| m.bootstrap(&g), false) {
+                        Ok(n) => {
+                            println!("applied {n} pending change(s)");
+                            return Ok(());
+                        }
+                        Err(e) => {
+                            last = Some(e);
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                        }
+                    }
+                }
+                return Err(last.unwrap());
+            }
             let n = ops::apply_pending(&g, &|| m.bootstrap(&g), *boot)?;
             println!("applied {n} pending change(s)");
         }
@@ -789,5 +820,11 @@ mod tests {
         assert_eq!(v["branch"], "");
         assert_eq!(v["compatible"], true);
         assert_eq!(v["queued"], false);
+    }
+
+    #[test]
+    fn apply_pending_parses_wait_close() {
+        let cli = Cli::try_parse_from(["neoumm", "--cli", "--game", "/tmp/game", "apply-pending", "--wait-close"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::ApplyPending { boot: false, wait_close: true }));
     }
 }

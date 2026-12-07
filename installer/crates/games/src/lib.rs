@@ -567,6 +567,7 @@ impl GameModule for UnityGames {
     fn launch(&self, g: &GameInstall, vanilla: bool) -> Result<()> {
         let r = &g.root;
         let Some(u) = unity(r) else { bail!("{} is not a game folder any more", r.display()) };
+        let mut is_steam_uri = false;
         let mut cmd = match g.platform {
             Platform::Linux => {
                 let exe = r.join(&u.exe);
@@ -582,10 +583,9 @@ impl GameModule for UnityGames {
                 }
             }
             Platform::Windows => {
-                let mut c = Command::new(r.join(format!("{}.exe", u.exe)));
-                if vanilla {
-                    c.args(["--doorstop-enabled", "false"]);
-                }
+                let steam_exe = neoumm_core::steam::roots().into_iter().map(|p| p.join("steam.exe")).find(|p| p.is_file());
+                let (c, via_steam) = windows_launch_command(r, &u.exe, &g.appid, vanilla, steam_exe);
+                is_steam_uri = via_steam;
                 c
             }
             Platform::Proton | Platform::Mac => {
@@ -595,12 +595,13 @@ impl GameModule for UnityGames {
                 if g.appid.is_empty() {
                     bail!("this build starts through Steam, and {} is not a Steam app here", g.name);
                 }
+                is_steam_uri = true;
                 let mut c = Command::new(if g.platform == Platform::Mac { "open" } else { "xdg-open" });
                 c.arg(format!("steam://rungameid/{}", g.appid));
                 c
             }
         };
-        if !g.appid.is_empty() {
+        if !is_steam_uri && !g.appid.is_empty() {
             cmd.env("SteamAppId", &g.appid).env("SteamGameId", &g.appid);
         }
         cmd.current_dir(r).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -609,6 +610,33 @@ impl GameModule for UnityGames {
         std::thread::spawn(move || child.wait());
         Ok(())
     }
+}
+
+/// On Windows, launching a Steam game directly via its `.exe` bypasses Steam's overlay injector
+/// (`GameOverlayRenderer64.dll`). For modded launches of Steam apps, delegate to Steam (`steam://rungameid/<appid>`),
+/// which still loads Doorstop (`winhttp.dll`) alongside the Steam overlay.
+fn windows_launch_command(root: &Path, exe: &str, appid: &str, vanilla: bool, steam_exe: Option<PathBuf>) -> (Command, bool) {
+    if !vanilla && !appid.is_empty() && appid.chars().all(|c| c.is_ascii_digit()) {
+        let url = format!("steam://rungameid/{appid}");
+        let c = match steam_exe {
+            Some(steam) => {
+                let mut cmd = Command::new(steam);
+                cmd.args(["--", &url]);
+                cmd
+            }
+            None => {
+                let mut cmd = Command::new("explorer");
+                cmd.arg(&url);
+                cmd
+            }
+        };
+        return (c, true);
+    }
+    let mut c = Command::new(root.join(format!("{exe}.exe")));
+    if vanilla {
+        c.args(["--doorstop-enabled", "false"]);
+    }
+    (c, false)
 }
 
 /// Where a MelonLoader mod's files go under NeoUMM, which loads each mod only from its own folder in `Mods/`.
@@ -859,6 +887,32 @@ mod tests {
         std::fs::create_dir_all(t.path().join("Game_Data/Managed")).unwrap();
         std::fs::write(t.path().join("Game_Data/Managed/Assembly-CSharp.dll"), b"il").unwrap();
         assert_eq!(detect_runtime(t.path(), Platform::Windows, "Game_Data", "Game"), Runtime::Mono);
+    }
+
+    #[test]
+    fn windows_launch_uses_steam_for_modded_steam_apps() {
+        let root = Path::new("/games/ADOFAI");
+        let steam = PathBuf::from("C:/Program Files (x86)/Steam/steam.exe");
+
+        let (cmd, via_steam) = windows_launch_command(root, "ADanceOfFireAndIce", "977950", false, Some(steam.clone()));
+        assert!(via_steam);
+        assert_eq!(cmd.get_program(), steam.as_os_str());
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), vec!["--", "steam://rungameid/977950"]);
+
+        let (cmd, via_steam) = windows_launch_command(root, "ADanceOfFireAndIce", "977950", false, None);
+        assert!(via_steam);
+        assert_eq!(cmd.get_program(), "explorer");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), vec!["steam://rungameid/977950"]);
+
+        let (cmd, via_steam) = windows_launch_command(root, "ADanceOfFireAndIce", "977950", true, Some(steam.clone()));
+        assert!(!via_steam);
+        assert_eq!(cmd.get_program(), root.join("ADanceOfFireAndIce.exe").as_os_str());
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), vec!["--doorstop-enabled", "false"]);
+
+        let (cmd, via_steam) = windows_launch_command(root, "ADanceOfFireAndIce", "", false, Some(steam));
+        assert!(!via_steam);
+        assert_eq!(cmd.get_program(), root.join("ADanceOfFireAndIce.exe").as_os_str());
+        assert!(cmd.get_args().next().is_none());
     }
 
     #[test]

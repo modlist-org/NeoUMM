@@ -112,6 +112,30 @@ namespace UnityModManagerNet
                 }
             }
 
+            /// <summary>Starts a detached helper process without waiting or redirecting streams.</summary>
+            public static bool StartDetached(string args)
+            {
+                try
+                {
+                    if (!Available)
+                        return false;
+                    var gameArg = root.Length > 3 ? root.TrimEnd('\\', '/') : root.EndsWith("\\", StringComparison.Ordinal) ? root + "\\" : root;
+                    var info = new ProcessStartInfo(program, "--cli --game \"" + gameArg + "\" " + args)
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WorkingDirectory = root,
+                    };
+                    using (var p = Process.Start(info))
+                        return p != null;
+                }
+                catch (Exception e)
+                {
+                    Logger.LogException("Installer.StartDetached", e);
+                    return false;
+                }
+            }
+
             /// <summary>
             /// Applies what was queued while the game ran (installs, updates, removals). Called as the game starts, before
             /// any mod is read, so nothing it replaces is in use.
@@ -205,6 +229,9 @@ namespace UnityModManagerNet
             // A NeoUMM release newer than this one, which the installer updates to.
             string mNewRelease;
             string mNewReleaseUrl;
+            bool mReleaseUpdating;
+            bool mReleaseQueued;
+            static bool mPendingWatcherStarted;
 
             const string LatestReleaseApi = "https://api.github.com/repos/modlist-org/NeoUMM/releases/latest";
 
@@ -330,7 +357,41 @@ namespace UnityModManagerNet
                         mNewRelease = found.version;
                         mNewReleaseUrl = !string.IsNullOrEmpty(found.url) ? found.url : "https://github.com/modlist-org/NeoUMM/releases/latest";
                         Logger.Log($"NeoUMM {found.version} is out: {mNewReleaseUrl}");
+                        if (Params.AutoUpdate && Installer.Available)
+                            UpdateNeoUMM();
                     }
+                });
+            }
+
+            /// <summary>Updates the bundled helper to the latest release, queues the runtime update, and starts a watcher to apply it on exit.</summary>
+            void UpdateNeoUMM()
+            {
+                if (!Installer.Available || mReleaseUpdating || mReleaseQueued)
+                    return;
+                mReleaseUpdating = true;
+                var target = mNewRelease;
+                Logger.Log($"Updating NeoUMM to {target}...");
+                Installer.Ask("self-update", (ok, text) =>
+                {
+                    if (!ok)
+                    {
+                        mReleaseUpdating = false;
+                        Logger.Error($"NeoUMM self-update failed: {text}");
+                        return;
+                    }
+                    Installer.Ask("runtime", (ok2, text2) =>
+                    {
+                        mReleaseUpdating = false;
+                        if (!ok2)
+                        {
+                            Logger.Error($"NeoUMM runtime update failed: {text2}");
+                            return;
+                        }
+                        mReleaseQueued = true;
+                        if (!mPendingWatcherStarted)
+                            mPendingWatcherStarted = Installer.StartDetached("apply-pending --wait-close");
+                        Logger.Log($"NeoUMM {target} update queued (will apply when the game closes).");
+                    });
                 });
             }
 
@@ -363,10 +424,30 @@ namespace UnityModManagerNet
                 if (newRelease != null)
                 {
                     GUILayout.BeginHorizontal();
-                    IconLabel(Icon.Update, T("updates.neoumm", "version", newRelease), inlineAccent, GUILayout.ExpandWidth(false));
-                    GUILayout.FlexibleSpace();
-                    if (!string.IsNullOrEmpty(newReleaseUrl) && IconButton(Icon.External, T("update"), chip, GUILayout.ExpandWidth(false)))
-                        Application.OpenURL(newReleaseUrl);
+                    if (mReleaseQueued)
+                    {
+                        IconLabel(Icon.Update, T("updates.neoumm_queued", "version", newRelease), inlineAccent, GUILayout.ExpandWidth(false));
+                    }
+                    else if (mReleaseUpdating)
+                    {
+                        IconLabel(Icon.Update, T("updates.neoumm_updating", "version", newRelease), inlineAccent, GUILayout.ExpandWidth(false));
+                        GUILayout.FlexibleSpace();
+                        GUILayout.Label(T("working"), inlineMuted, GUILayout.ExpandWidth(false));
+                    }
+                    else if (Installer.Available)
+                    {
+                        IconLabel(Icon.Update, T("updates.neoumm_available", "version", newRelease), inlineAccent, GUILayout.ExpandWidth(false));
+                        GUILayout.FlexibleSpace();
+                        if (IconButton(Icon.Install, T("update"), chip, GUILayout.ExpandWidth(false)))
+                            UpdateNeoUMM();
+                    }
+                    else
+                    {
+                        IconLabel(Icon.Update, T("updates.neoumm", "version", newRelease), inlineAccent, GUILayout.ExpandWidth(false));
+                        GUILayout.FlexibleSpace();
+                        if (!string.IsNullOrEmpty(newReleaseUrl) && IconButton(Icon.External, T("update"), chip, GUILayout.ExpandWidth(false)))
+                            Application.OpenURL(newReleaseUrl);
+                    }
                     GUILayout.EndHorizontal();
                     GUILayout.Space(Scale(6));
                 }
