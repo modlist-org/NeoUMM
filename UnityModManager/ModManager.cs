@@ -638,8 +638,9 @@ namespace UnityModManagerNet
             {
                 // HarmonyX IL manipulators: the runner and the MonoMod.Utils/Mono.Cecil that HarmonyX mods compile against.
                 // Any version already loaded serves every mod, so they all share one set of types.
+                // dnlib: UMM used to load it before any mod ran, and mods still reference its copy instead of shipping one.
                 var name = GetSimpleAssemblyName(args.Name);
-                if (name == "0Harmony.ILManipulators" || name == "MonoMod.Utils" || name == "Mono.Cecil")
+                if (name == "0Harmony.ILManipulators" || name == "MonoMod.Utils" || name == "Mono.Cecil" || name == "dnlib")
                 {
                     assembly = FindLoadedAssemblyByName(name);
                     if (assembly != null)
