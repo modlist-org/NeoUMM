@@ -196,7 +196,7 @@
             {
               topic: '로더 런타임',
               before: { kind: 'before', mark: '-', parts: [c('MelonLoader/'), ', ', c('Plugins/UMMBridge.dll'), ' 중복 설치'] },
-              after: { kind: 'after', mark: '+', parts: [c('NeoUMM 26.1.1'), ' 단일 런타임으로 UMM과 MelonLoader 모드를 직접 실행해요'] },
+              after: { kind: 'after', mark: '+', parts: [c('NeoUMM'), ' 단일 런타임으로 UMM과 MelonLoader 모드를 직접 실행해요'] },
             },
             {
               topic: '모드 폴더 구조',
@@ -221,7 +221,7 @@
             {
               topic: '로더 런타임',
               before: { kind: 'before', mark: '-', parts: ['기존 ', c('UMM 0.x'), ' 런타임과 게임별 설정 파일'] },
-              after: { kind: 'after', mark: '+', parts: [c('NeoUMM 26.1.1'), '로 교체해요. 연도 버전 ', c('26.x'), '가 ', c('ManagerVersion'), ' 조건을 충족해요'] },
+              after: { kind: 'after', mark: '+', parts: [c('NeoUMM'), '으로 교체해요. 연도 버전 ', c('26.x'), '가 ', c('ManagerVersion'), ' 조건을 충족해요'] },
             },
             {
               topic: '기존 UMM 모드',
@@ -256,7 +256,7 @@
             {
               topic: '로더 충돌 정리',
               before: { kind: 'before', mark: '-', parts: ['BepInEx 진입점과 다른 로더 파일이 함께 있으면 충돌해요'] },
-              after: { kind: 'after', mark: '+', parts: ['BepInEx 5·6 진입점과 구 인터롭을 정리하고 ', c('NeoUMM 26.1.1'), ' (Mono·IL2CPP) 단일 런타임으로 통일해요'] },
+              after: { kind: 'after', mark: '+', parts: ['BepInEx 5·6 진입점과 구 인터롭을 정리하고 ', c('NeoUMM'), ' (Mono·IL2CPP) 단일 런타임으로 통일해요'] },
             },
             {
               topic: '변경 기록과 복구',
@@ -271,7 +271,7 @@
             {
               topic: '런타임 설치',
               before: { kind: 'before', mark: '-', parts: ['모드 로더가 없는 바닐라 Unity 게임 폴더'] },
-              after: { kind: 'after', mark: '+', parts: ['게임별 ', c('Config.xml'), ' 없이 ', c('NeoUMM 26.1.1'), '를 설치해요. IL2CPP 게임은 ', c('.NET 6'), ' 런타임과 인터롭도 자동으로 준비해요'] },
+              after: { kind: 'after', mark: '+', parts: ['게임별 ', c('Config.xml'), ' 없이 ', c('NeoUMM'), '을 설치해요. IL2CPP 게임은 ', c('.NET 6'), ' 런타임과 인터롭도 자동으로 준비해요'] },
             },
             {
               topic: '폴더 및 저널 초기화',
@@ -487,7 +487,7 @@
             {
               topic: 'Loader runtime',
               before: { kind: 'before', mark: '-', parts: ['Duplicate ', c('MelonLoader/'), ' and ', c('Plugins/UMMBridge.dll'), ' stack'] },
-              after: { kind: 'after', mark: '+', parts: ['Single ', c('NeoUMM 26.1.1'), ' runtime running both UMM and MelonLoader mods natively'] },
+              after: { kind: 'after', mark: '+', parts: ['Single ', c('NeoUMM'), ' runtime running both UMM and MelonLoader mods natively'] },
             },
             {
               topic: 'Mod folder layout',
@@ -512,7 +512,7 @@
             {
               topic: 'Loader runtime',
               before: { kind: 'before', mark: '-', parts: ['Legacy ', c('UMM 0.x'), ' runtime and per-game config files'] },
-              after: { kind: 'after', mark: '+', parts: ['Upgraded to ', c('NeoUMM 26.1.1'), ' where ', c('26.x'), ' satisfies ', c('ManagerVersion'), ' checks'] },
+              after: { kind: 'after', mark: '+', parts: ['Upgraded to ', c('NeoUMM'), ' where ', c('26.x'), ' satisfies ', c('ManagerVersion'), ' checks'] },
             },
             {
               topic: 'Existing UMM mods',
@@ -547,7 +547,7 @@
             {
               topic: 'Entrypoint cleanup',
               before: { kind: 'before', mark: '-', parts: ['Conflicting Doorstop and loader entry files'] },
-              after: { kind: 'after', mark: '+', parts: ['Cleans BepInEx 5/6 entrypoints and old interop, unifying boot under ', c('NeoUMM 26.1.1'), ' (Mono & IL2CPP)'] },
+              after: { kind: 'after', mark: '+', parts: ['Cleans BepInEx 5/6 entrypoints and old interop, unifying boot under ', c('NeoUMM'), ' (Mono & IL2CPP)'] },
             },
             {
               topic: 'History & rollback',
@@ -562,7 +562,7 @@
             {
               topic: 'Runtime install',
               before: { kind: 'before', mark: '-', parts: ['Vanilla Unity game folder with no mod loader'] },
-              after: { kind: 'after', mark: '+', parts: ['Installs ', c('NeoUMM 26.1.1'), ' with no ', c('Config.xml'), '; IL2CPP games also auto-install ', c('.NET 6'), ' and generate interop'] },
+              after: { kind: 'after', mark: '+', parts: ['Installs ', c('NeoUMM'), ' with no ', c('Config.xml'), '; IL2CPP games also auto-install ', c('.NET 6'), ' and generate interop'] },
             },
             {
               topic: 'Folders & journal init',
@@ -778,7 +778,7 @@
             {
               topic: '加载器运行时',
               before: { kind: 'before', mark: '-', parts: ['重复安装 ', c('MelonLoader/'), ' 与 ', c('Plugins/UMMBridge.dll')] },
-              after: { kind: 'after', mark: '+', parts: ['单一 ', c('NeoUMM 26.1.1'), ' 运行时原生加载 UMM 与 MelonLoader 模组'] },
+              after: { kind: 'after', mark: '+', parts: ['单一 ', c('NeoUMM'), ' 运行时原生加载 UMM 与 MelonLoader 模组'] },
             },
             {
               topic: '模组目录结构',
@@ -803,7 +803,7 @@
             {
               topic: '加载器运行时',
               before: { kind: 'before', mark: '-', parts: ['旧版 ', c('UMM 0.x'), ' 运行时与各游戏配置文件'] },
-              after: { kind: 'after', mark: '+', parts: ['替换为 ', c('NeoUMM 26.1.1'), '，', c('26.x'), ' 年份版本满足 ', c('ManagerVersion'), ' 校验'] },
+              after: { kind: 'after', mark: '+', parts: ['替换为 ', c('NeoUMM'), '，', c('26.x'), ' 年份版本满足 ', c('ManagerVersion'), ' 校验'] },
             },
             {
               topic: '现有 UMM 模组',
@@ -838,7 +838,7 @@
             {
               topic: '加载入口清理',
               before: { kind: 'before', mark: '-', parts: ['BepInEx 入口与其他加载器文件共存会产生冲突'] },
-              after: { kind: 'after', mark: '+', parts: ['清理 BepInEx 5/6 旧入口与旧 interop，统一由 ', c('NeoUMM 26.1.1'), '（Mono / IL2CPP）启动'] },
+              after: { kind: 'after', mark: '+', parts: ['清理 BepInEx 5/6 旧入口与旧 interop，统一由 ', c('NeoUMM'), '（Mono / IL2CPP）启动'] },
             },
             {
               topic: '变更记录与回滚',
@@ -853,7 +853,7 @@
             {
               topic: '运行时安装',
               before: { kind: 'before', mark: '-', parts: ['尚未安装模组加载器的原版 Unity 游戏目录'] },
-              after: { kind: 'after', mark: '+', parts: ['无需 ', c('Config.xml'), ' 即可安装 ', c('NeoUMM 26.1.1'), '；IL2CPP 游戏还会自动准备 ', c('.NET 6'), ' 运行时与 interop'] },
+              after: { kind: 'after', mark: '+', parts: ['无需 ', c('Config.xml'), ' 即可安装 ', c('NeoUMM'), '；IL2CPP 游戏还会自动准备 ', c('.NET 6'), ' 运行时与 interop'] },
             },
             {
               topic: '目录与日志初始化',
