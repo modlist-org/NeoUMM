@@ -327,6 +327,15 @@ namespace MelonLoader
             }
         }
 
+        static Assembly LoadAssembly(string path)
+        {
+#if IL2CPP
+            return Assembly.LoadFrom(InteropNames.Prepare(path, MelonEnvironment.Il2CppAssembliesDirectory));
+#else
+            return Assembly.LoadFrom(path);
+#endif
+        }
+
         static List<CandidateMelon> DiscoverMelons(List<string> directories)
         {
             // Like MelonLoader, the newest version of each assembly name wins.
@@ -352,18 +361,19 @@ namespace MelonLoader
             }
 
             var candidates = new List<CandidateMelon>();
+            var melonDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var nonMelons = new List<string>();
             foreach (var path in found.Values.Select(x => x.Value))
             {
                 if (!ContainsMelonInfoMarker(path))
+                {
+                    nonMelons.Add(path);
                     continue;
+                }
                 Assembly assembly;
                 try
                 {
-#if IL2CPP
-                    assembly = Assembly.LoadFrom(InteropNames.Prepare(path, MelonEnvironment.Il2CppAssembliesDirectory));
-#else
-                    assembly = Assembly.LoadFrom(path);
-#endif
+                    assembly = LoadAssembly(path);
                 }
                 catch (Exception ex)
                 {
@@ -384,7 +394,31 @@ namespace MelonLoader
                 }
                 if (info == null || info.SystemType == null)
                     continue;
+                var dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir))
+                    melonDirs.Add(dir);
                 candidates.Add(new CandidateMelon { Path = path, Assembly = assembly, SystemType = info.SystemType });
+            }
+            // Library-only folders (UserLibs-only add-ons like Overlayer.Module.ADOFAI) have no [MelonInfo];
+            // preload their assemblies into the AppDomain so mods discover them via GetAssemblies(), matching MelonLoader's UserLibs.
+            var disabledDirs = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in nonMelons)
+            {
+                var dir = Path.GetDirectoryName(path);
+                if (string.IsNullOrEmpty(dir) || melonDirs.Contains(dir))
+                    continue;
+                if (!disabledDirs.TryGetValue(dir, out var hasDisabled))
+                    disabledDirs[dir] = hasDisabled = Directory.GetFiles(dir, "*.dll.disabled").Length > 0;
+                if (hasDisabled)
+                    continue;
+                try
+                {
+                    LoadAssembly(path);
+                }
+                catch (Exception ex)
+                {
+                    MelonLogger.Warning($"Failed to load library '{path}': {ex.Message}");
+                }
             }
             return candidates;
         }

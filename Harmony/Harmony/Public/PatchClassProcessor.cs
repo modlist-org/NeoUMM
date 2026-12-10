@@ -83,6 +83,9 @@ namespace HarmonyLib
 		///
 		public List<MethodInfo> Patch()
 		{
+			if (containerAttributes is null)
+				return null;
+
 			Exception exception = null;
 
 			var mainPrepareResult = RunMethod<HarmonyPrepare, bool>(true, false);
@@ -120,6 +123,9 @@ namespace HarmonyLib
 		[Obsolete(HarmonyX.Missing)]
 		public void Unpatch()
 		{
+			if (containerAttributes is null)
+				return;
+
 			var originals = GetBulkMethods();
 			MethodBase lastOriginal = null;
 			if (originals.Count > 0)

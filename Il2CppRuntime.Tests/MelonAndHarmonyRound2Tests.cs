@@ -278,5 +278,93 @@ namespace Il2CppRuntime.Tests
             var normalized = Path.GetFullPath(modsWithSlash).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             Assert.DoesNotContain(new string(Path.DirectorySeparatorChar, 2), normalized);
         }
+
+        private sealed class UnannotatedSample { }
+
+        [Fact]
+        public void Harmony_PatchClassProcessor_UnannotatedType_ReturnsNullWithoutThrowing()
+        {
+            var meta = typeof(MelonAndHarmonyRound2Tests).Assembly
+                .GetCustomAttributes<AssemblyMetadataAttribute>()
+                .ToDictionary(a => a.Key, a => a.Value!);
+            var harmonyDir = meta["HarmonyFatDir"];
+
+            var alc = new AssemblyLoadContext("harmony-unannotated", isCollectible: true);
+            try
+            {
+                var harmonyAsm = alc.LoadFromAssemblyPath(Path.Combine(harmonyDir, "0Harmony.dll"));
+                var harmonyType = harmonyAsm.GetType("HarmonyLib.Harmony", throwOnError: true)!;
+                var harmony = Activator.CreateInstance(harmonyType, "neoumm.test.unannotated." + Guid.NewGuid().ToString("N"))!;
+                var create = harmonyType.GetMethod("CreateClassProcessor", new[] { typeof(Type), typeof(bool) })!;
+                var processor = create.Invoke(harmony, new object[] { typeof(UnannotatedSample), false })!;
+
+                Assert.Null(processor.GetType().GetMethod("Patch", Type.EmptyTypes)!.Invoke(processor, null));
+                processor.GetType().GetMethod("Unpatch", Type.EmptyTypes)!.Invoke(processor, null);
+            }
+            finally
+            {
+                alc.Unload();
+            }
+        }
+
+        [Fact]
+        public void MelonHost_DiscoverMelons_PreloadsLibraryOnlyFolderAndSkipsDisabledAndMelonDeps()
+        {
+            var suffix = Guid.NewGuid().ToString("N");
+            var libName = "TestLibAddon_" + suffix;
+            var disabledDepName = "TestDisabledDep_" + suffix;
+            var melonName = "TestMelonMod_" + suffix;
+            var melonDepName = "TestMelonDep_" + suffix;
+
+            var libDir = Path.Combine(_tempRoot, "Mods", "LibAddon");
+            var disabledDir = Path.Combine(_tempRoot, "Mods", "DisabledMod");
+            var melonDir = Path.Combine(_tempRoot, "Mods", "NormalMod");
+            Directory.CreateDirectory(libDir);
+            Directory.CreateDirectory(disabledDir);
+            Directory.CreateDirectory(melonDir);
+
+            WriteMinimalAssembly(Path.Combine(libDir, libName + ".dll"), libName, withMelonInfo: false);
+            File.WriteAllText(Path.Combine(disabledDir, "Main.dll.disabled"), "disabled");
+            WriteMinimalAssembly(Path.Combine(disabledDir, disabledDepName + ".dll"), disabledDepName, withMelonInfo: false);
+            WriteMinimalAssembly(Path.Combine(melonDir, melonName + ".dll"), melonName, withMelonInfo: true);
+            WriteMinimalAssembly(Path.Combine(melonDir, melonDepName + ".dll"), melonDepName, withMelonInfo: false);
+
+            var discover = typeof(Host).GetMethod("DiscoverMelons", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var candidates = (IList)discover.Invoke(null, new object[] { new List<string> { libDir, disabledDir, melonDir } })!;
+
+            Assert.Single(candidates);
+            var loaded = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Assert.Contains(libName, loaded);
+            Assert.Contains(melonName, loaded);
+            Assert.DoesNotContain(disabledDepName, loaded);
+            Assert.DoesNotContain(melonDepName, loaded);
+        }
+
+        private static void WriteMinimalAssembly(string path, string assemblyName, bool withMelonInfo)
+        {
+            using var asm = Mono.Cecil.AssemblyDefinition.CreateAssembly(
+                new Mono.Cecil.AssemblyNameDefinition(assemblyName, new Version(1, 0, 0, 0)),
+                assemblyName,
+                Mono.Cecil.ModuleKind.Dll);
+            if (withMelonInfo)
+            {
+                var mod = asm.MainModule;
+                var type = new Mono.Cecil.TypeDefinition(
+                    assemblyName,
+                    "SampleMod",
+                    Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class,
+                    mod.ImportReference(typeof(MelonMod)));
+                mod.Types.Add(type);
+                var ctor = mod.ImportReference(typeof(MelonInfoAttribute).GetConstructor(new[] { typeof(Type), typeof(string), typeof(string), typeof(string), typeof(string) })!);
+                var attr = new Mono.Cecil.CustomAttribute(ctor);
+                attr.ConstructorArguments.Add(new Mono.Cecil.CustomAttributeArgument(mod.ImportReference(typeof(Type)), type));
+                attr.ConstructorArguments.Add(new Mono.Cecil.CustomAttributeArgument(mod.TypeSystem.String, assemblyName));
+                attr.ConstructorArguments.Add(new Mono.Cecil.CustomAttributeArgument(mod.TypeSystem.String, "1.0.0"));
+                attr.ConstructorArguments.Add(new Mono.Cecil.CustomAttributeArgument(mod.TypeSystem.String, "Test"));
+                attr.ConstructorArguments.Add(new Mono.Cecil.CustomAttributeArgument(mod.TypeSystem.String, null));
+                asm.CustomAttributes.Add(attr);
+            }
+            asm.Write(path);
+        }
     }
 }
