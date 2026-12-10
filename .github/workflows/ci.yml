@@ -1,11 +1,11 @@
-# Builds NeoUMM (the runtime, then the installer & native packages for every platform) on each push and pull request.
-# A `v<version>` tag also publishes a GitHub release with installable packages (Windows Setup .exe, Linux .AppImage,
-# macOS .dmg) plus the bare binaries self-update looks for: neoumm-installer-<platform> and neoumm-<platform>.
+# Builds NeoUMM (the runtime, then the installer & native packages for every platform) on release tags, pull requests,
+# and manual dispatch. A `v<version>` tag publishes a GitHub release with installable packages (Windows Setup .exe,
+# Linux .AppImage, macOS .dmg) plus the bare binaries self-update looks for: neoumm-installer-<platform> and
+# neoumm-<platform>.
 name: CI
 
 on:
   push:
-    branches: [master]
     tags: ["v*"]
   pull_request:
     paths-ignore: ["site/**", "**/*.md"]
