@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>NeoUMM.Il2Cpp.Bootstrap</AssemblyName>
     <RootNamespace>NeoUMM.Il2Cpp.Bootstrap</RootNamespace>
-    <Version>26.1.1</Version>
+    <Version>26.1.2</Version>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
