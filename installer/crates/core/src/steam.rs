@@ -163,8 +163,12 @@ mod tests {
 
     #[test]
     fn reads_the_launch_option() {
-        let vdf = "\"apps\"\n{\n\t\"977950\"\n\t{\n\t\t\"cloud\"\n\t\t{\n\t\t\t\"last_sync_state\"\t\t\"synchronized\"\n\t\t}\n\t\t\"LaunchOptions\"\t\t\"./run.sh %command%\"\n\t}\n}\n";
+        let vdf = "\"apps\"\n{\n\t\"977950\"\n\t{\n\t\t\"cloud\"\n\t\t{\n\t\t\t\"last_sync_state\"\t\t\"synchronized\"\n\t\t}\n\t\t\"LaunchOptions\"\t\t\"./run.sh %command%\"\n\t}\n\t\"774181\"\n\t{\n\t\t\"LaunchOptions\"\t\t\"\\\"/Users/alice/Library/Application Support/Steam/steamapps/common/Rhythm Doctor/run.sh\\\" %command%\"\n\t}\n}\n";
         assert_eq!(app_launch_option(vdf, "977950").as_deref(), Some("./run.sh %command%"));
+        assert_eq!(
+            app_launch_option(vdf, "774181").as_deref(),
+            Some("\"/Users/alice/Library/Application Support/Steam/steamapps/common/Rhythm Doctor/run.sh\" %command%"),
+        );
         assert_eq!(app_launch_option(vdf, "1"), None);
         assert_eq!(values("\t\"path\"\t\t\"C:\\\\Steam\"", "path"), vec!["C:\\Steam".to_string()]);
         assert_eq!(values("\t\"betakey\"\t\t\"publicbeta\"", "BetaKey"), vec!["publicbeta".to_string()]);

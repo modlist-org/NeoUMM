@@ -56,9 +56,13 @@ Run **UMM**, **MelonLoader**, and **BepInEx** mods in one runtime — across **M
 | **macOS Intel** | Disk Image (`x64`) | [`NeoUMM-macos-x64.dmg`](https://github.com/modlist-org/NeoUMM/releases/latest/download/NeoUMM-macos-x64.dmg) | Drag `NeoUMM.app` to `Applications`. |
 
 > [!TIP]
-> **Steam on Linux & macOS:** set the game's Launch Options to:
+> **Steam on Linux:** set the game's Launch Options to:
 > ```sh
 > ./run.sh %command%
+> ```
+> **Steam on macOS:** Steam does not resolve relative paths in Launch Options — use the quoted full path (shown in the installer):
+> ```sh
+> "/path/to/game/run.sh" %command%
 > ```
 > On **Windows**, nothing extra is needed — UnityDoorstop loads automatically (32-bit Mono games use x86 `winhttp.dll`).
 

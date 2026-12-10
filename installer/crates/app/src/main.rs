@@ -738,7 +738,7 @@ fn copyable(k: &Kit, s: String) -> El {
             a.notice = Some((t!("copied").into(), false));
         })
         .child(rune::icon(&icons::COPY, 14.0).color(k.c.text_muted));
-    row().gap(4.0).center_y().child(text(s).font(k.ty.mono).color(k.c.text_strong).selectable(true)).child(icon)
+    row().w_full().gap(6.0).center_y().min_w(0.0).child(text(s).font(k.ty.mono).color(k.c.text_strong).selectable(true).wrap().shrink().min_w(0.0)).child(icon)
 }
 
 fn check_updates(s: &mut App) {
@@ -1241,7 +1241,9 @@ fn settings_screen(s: &App, k: &Kit) -> El {
             .child(muted(k, format!("{} {} · {:?} · {} · {}{}", x.game.name, x.game.version, x.game.platform, runtime_label(x.game.runtime), x.game.store, x.game.branch.as_deref().map(|b| format!(" ({b})")).unwrap_or_default())))
             .child(muted(k, if x.setup.neoumm_current { t!("settings.neoumm_installed", version = boot.version) } else { t!("settings.neoumm_missing", version = boot.version) }));
         if let Some(opt) = &boot.launch_option {
-            c = c.child(row().gap(8.0).center_y().child(muted(k, t!("launch_option.label"))).child(copyable(k, opt.clone())).child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t!("launch_option.set"), "success") } else { tag(k, t!("launch_option.not_set"), "warning") }));
+            c = c
+                .child(row().gap(8.0).center_y().child(muted(k, t!("launch_option.label"))).child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t!("launch_option.set"), "success") } else { tag(k, t!("launch_option.not_set"), "warning") }))
+                .child(copyable(k, opt.clone()));
         }
         c = c.child(
             row()

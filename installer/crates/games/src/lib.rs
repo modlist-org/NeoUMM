@@ -218,6 +218,23 @@ fn open_in(root: PathBuf, app: Option<steam::AppInstall>) -> Result<GameInstall>
     })
 }
 
+/// Steam on macOS does not resolve relative paths like `./run.sh` in Launch Options, so pass the quoted absolute path.
+fn mac_launch_option(root: &Path) -> String {
+    let dir = fsx::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let p = dir.join("run.sh");
+    let s = p.to_string_lossy();
+    let mut out = String::with_capacity(s.len() + 14);
+    out.push('"');
+    for ch in s.chars() {
+        if matches!(ch, '\\' | '"' | '$' | '`') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push_str("\" %command%");
+    out
+}
+
 impl GameModule for UnityGames {
     /// The Unity games in the Steam libraries: the officially supported ones, then the other Mono and IL2CPP ones by name.
     fn detect(&self) -> Vec<GameInstall> {
@@ -240,7 +257,8 @@ impl GameModule for UnityGames {
         let launch_option = match g.platform {
             Platform::Windows => None,
             Platform::Proton => Some("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%".into()),
-            Platform::Linux | Platform::Mac => Some("./run.sh %command%".into()),
+            Platform::Linux => Some("./run.sh %command%".into()),
+            Platform::Mac => Some(mac_launch_option(&g.root)),
         };
         if g.runtime == Runtime::Il2cpp {
             let mut files: Vec<(String, Cow<'static, [u8]>, bool)> = neoumm_payload::FILES
@@ -953,16 +971,33 @@ mod tests {
         assert!(sh_text.contains("coreclr_path=\"NeoUMM/dotnet/libcoreclr\""));
         assert!(sh_text.contains("corlib_dir=\"NeoUMM/dotnet\""));
 
-        // macOS IL2CPP: libdoorstop.dylib + run.sh + osx-{x64,arm64} dotnet.
+        // macOS IL2CPP: libdoorstop.dylib + run.sh + osx-{x64,arm64} dotnet + quoted absolute run.sh launch option.
         let mac = UNITY.bootstrap(&make(Platform::Mac, Runtime::Il2cpp));
         assert!(matches!(mac.dotnet, Some(dotnet::Rid::OsxX64 | dotnet::Rid::OsxArm64)));
         assert!(mac.files.iter().any(|(r, _, _)| r == "libdoorstop.dylib"));
         assert!(mac.files.iter().any(|(r, _, _)| r == "run.sh"));
+        let mac_opt = mac.launch_option.as_deref().unwrap();
+        let expected_mac = mac_launch_option(t.path());
+        assert_eq!(mac_opt, expected_mac);
+        assert!(mac_opt.starts_with('"') && mac_opt.ends_with("/run.sh\" %command%"));
+        assert!(!mac.launch_option_ok(Some("./run.sh %command%")));
+        assert!(mac.launch_option_ok(Some(mac_opt)));
 
         // Mono bootstrap never includes UnityModManager/il2cpp/ or dotnet.
         let mono = UNITY.bootstrap(&make(Platform::Linux, Runtime::Mono));
         assert_eq!(mono.dotnet, None);
+        assert_eq!(mono.launch_option.as_deref(), Some("./run.sh %command%"));
         assert!(mono.files.iter().any(|(r, _, _)| r == "UnityModManager/UnityModManager.dll"));
         assert!(!mono.files.iter().any(|(r, _, _)| r.starts_with("UnityModManager/il2cpp/")));
+
+        // macOS launch option quotes spaces and escapes double-quote shell specials.
+        assert_eq!(
+            mac_launch_option(Path::new("/Users/a/Library/Application Support/Steam/steamapps/common/A Dance of Fire and Ice")),
+            "\"/Users/a/Library/Application Support/Steam/steamapps/common/A Dance of Fire and Ice/run.sh\" %command%",
+        );
+        assert_eq!(
+            mac_launch_option(Path::new("/tmp/my $game \"1\" `x`")),
+            "\"/tmp/my \\$game \\\"1\\\" \\`x\\`/run.sh\" %command%",
+        );
     }
 }
