@@ -76,6 +76,8 @@ struct Scan {
     running: bool,
     /// The NeoUMM version in the folder, when it has one.
     runtime: Option<String>,
+    /// The official Vanilla UMM version in `<Data>/Managed/UnityModManager/`, when installed.
+    vanilla_umm: Option<String>,
 }
 
 struct App {
@@ -222,6 +224,7 @@ impl App {
                 pending: pending::load(&g.root).ops.len(),
                 running: g.running(),
                 runtime: neoumm_core::game::runtime_version(&g.root, g.runtime),
+                vanilla_umm: neoumm_core::vanilla_umm::installed_version(&g.root, g.platform),
                 game: g,
                 setup,
                 plan,
@@ -439,22 +442,28 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     continue;
                 }
                 // Another loader, no NeoUMM, or files to move (loose MelonLoader mods NeoUMM won't load).
-                let foreign = x.setup.loaders.iter().any(|l| l.kind != "neoumm")
-                    || !x.setup.loaders.iter().any(|l| l.kind == "neoumm")
-                    || x.plan.steps.iter().any(|s| matches!(s, Step::Move { .. }));
+                // When Vanilla UMM mode is intentionally active, official UMM (`umm-doorstop`) is expected instead.
+                let foreign = if x.st.vanilla_umm {
+                    x.setup.loaders.iter().any(|l| l.kind != "umm-doorstop")
+                } else {
+                    x.setup.loaders.iter().any(|l| l.kind != "neoumm")
+                        || !x.setup.loaders.iter().any(|l| l.kind == "neoumm")
+                        || x.plan.steps.iter().any(|s| matches!(s, Step::Move { .. }))
+                };
                 // At the start the games come first, and moving one over is offered once it is picked; later (a loose
                 // file turned up in the game in use), the preview itself.
                 if foreign && s.wizard.is_none() && s.migrated.is_none() {
                     s.wizard = Some(if s.scan.is_none() { Wizard::Detect } else { Wizard::Preview });
                 }
-                // A game picked that already runs NeoUMM has nothing to preview: straight to its mods.
+                // A game picked that already runs NeoUMM (or Vanilla UMM) has nothing to preview: straight to its mods.
                 if !foreign && s.wizard == Some(Wizard::Preview) {
                     s.wizard = None;
                 }
                 let queued = x.pending > 0 && !x.running;
                 // A NeoUMM older than this installer's, or the same version with different files (hash/config/runtime),
-                // is updated on its own; a newer or unknown one is left alone.
+                // is updated on its own; a newer, unknown, or Vanilla UMM one is left alone.
                 let outdated = (!foreign
+                    && !x.st.vanilla_umm
                     && s.wizard.is_none()
                     && neoumm_core::game::runtime_outdated(x.runtime.as_deref(), &x.boot, x.setup.neoumm_current)
                     && !s.runtime_tried.contains(&x.game.root))
@@ -908,12 +917,36 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(TextInput::new(&s.search).placeholder(t!("mods.search")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.search).width(Some(280.0)).build(k));
+        .child(TextInput::new(&s.search).placeholder(t!("mods.search")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.search).width(Some(240.0)).build(k));
     if !s.search.text.is_empty() {
         toolbar = toolbar.child(Button::new(t!("clear")).icon(&icons::CLOSE).variant(ButtonVariant::GhostMuted).on_press(|s: &mut App| s.search = Default::default()).build(k));
     }
+    toolbar = toolbar.child(spacer());
+    // Compact Vanilla UMM toggle (per-profile, Mono games only) tucked right in the toolbar.
+    if x.game.runtime == neoumm_core::game::Runtime::Mono {
+        let on = x.st.vanilla_umm;
+        let label_text = match (on, x.vanilla_umm.as_deref()) {
+            (true, Some(v)) if !v.is_empty() => format!("{} {v}", t!("vanilla_umm.badge")),
+            _ => t!("vanilla_umm.badge").into(),
+        };
+        let pill = row()
+            .key("vanilla-umm")
+            .gap(6.0)
+            .px(8.0)
+            .py(4.0)
+            .center_y()
+            .radius(6.0)
+            .fill(if on { k.c.warning.bg } else { rune::Color::TRANSPARENT })
+            .border(1.0, if on { k.c.warning.border } else { k.c.border_weak })
+            .child(switch(k, on, t!("vanilla_umm.title"), false, move |s: &mut App| {
+                s.change(t!("job.switching_vanilla_umm"), move |g| {
+                    ops::set_vanilla_umm(g, !on, &|| module_of(g).bootstrap(g)).map(outcome)
+                });
+            }))
+            .child(text(label_text).font(k.ty.small_medium).color(if on { k.c.warning.fg } else { k.c.text_muted }));
+        toolbar = toolbar.child(pill);
+    }
     toolbar = toolbar
-        .child(spacer())
         .child(
             Button::new(t!("mods.install_file"))
                 .icon(&icons::MANUAL)
@@ -942,6 +975,28 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         toolbar = toolbar.child(row().gap(6.0).center_y().child(rune::icon(&icons::ERROR, 14.0).color(theme::danger())).child(text(t!("mods.failed_n", count = failed_n)).font(k.ty.small).color(theme::danger())));
     }
     out = out.child(toolbar);
+
+    if x.game.runtime == neoumm_core::game::Runtime::Mono && x.st.vanilla_umm && x.vanilla_umm.is_none() {
+        out = out.child(
+            card(k, "vanilla-umm-missing").child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(tag(k, t!("vanilla_umm.badge"), "warning"))
+                    .child(label(k, t!("vanilla_umm.missing")))
+                    .child(spacer())
+                    .child(
+                        Button::new(t!("vanilla_umm.install_now"))
+                            .control_size(ControlSize::Small)
+                            .on_press(|s: &mut App| {
+                                s.change(t!("job.installing_vanilla_umm"), |g| ops::update_vanilla_umm(g).map(outcome));
+                            })
+                            .build(k),
+                    ),
+            ),
+        );
+    }
 
     if x.pending > 0 {
         out = out.child(
@@ -1005,7 +1060,11 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         if list.is_empty() {
             continue;
         }
-        out = out.child(section(k, kind.label(), list.len()));
+        let mut hdr = section(k, kind.label(), list.len());
+        if x.st.vanilla_umm && kind != ModKind::Umm {
+            hdr = hdr.child(tag(k, t!("vanilla_umm.not_loaded"), "warning"));
+        }
+        out = out.child(hdr);
         let mut group = Vec::new();
         for m in list {
             let managed = x.st.slug_of_key(&m.key);
@@ -1194,6 +1253,9 @@ fn profiles_screen(s: &App, k: &Kit) -> El {
             Some(m) => format!("{} · {}", tn!("mods.count", m.len()), t!("profile.off", count = p.off.len())),
             None => t!("profile.off", count = p.off.len()),
         }));
+        if p.vanilla_umm {
+            r = r.child(tag(k, t!("vanilla_umm.badge"), "warning"));
+        }
         r = r.child(spacer());
         if active {
             r = r.child(tag(k, t!("profile.active"), "success")).child(Button::new(t!("profile.update")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
@@ -1204,7 +1266,7 @@ fn profiles_screen(s: &App, k: &Kit) -> El {
             r = r
                 .child(Button::new(t!("profile.use")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
                     let n = n1.clone();
-                    s.change(t!("job.switching_profile"), move |g| ops::profile_apply(g, &n).map(outcome));
+                    s.change(t!("job.switching_profile"), move |g| ops::profile_apply(g, &n, &|| module_of(g).bootstrap(g)).map(outcome));
                 }).build(k))
                 .child(Button::new(t!("remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).on_press(move |s: &mut App| {
                     let n = n2.clone();
@@ -1235,21 +1297,36 @@ fn settings_screen(s: &App, k: &Kit) -> El {
     // Game
     if let Some(x) = &s.scan {
         let boot = &x.boot;
+        let runtime_status = if x.st.vanilla_umm {
+            match x.vanilla_umm.as_deref() {
+                Some(v) => t!("settings.vanilla_umm_installed", version = if v.is_empty() { "latest" } else { v }),
+                None => t!("settings.vanilla_umm_missing").into(),
+            }
+        } else if x.setup.neoumm_current {
+            t!("settings.neoumm_installed", version = boot.version)
+        } else {
+            t!("settings.neoumm_missing", version = boot.version)
+        };
         let mut c = card(k, "game")
             .child(heading(k, t!("settings.game")))
             .child(label(k, x.game.root.display().to_string()))
             .child(muted(k, format!("{} {} · {:?} · {} · {}{}", x.game.name, x.game.version, x.game.platform, runtime_label(x.game.runtime), x.game.store, x.game.branch.as_deref().map(|b| format!(" ({b})")).unwrap_or_default())))
-            .child(muted(k, if x.setup.neoumm_current { t!("settings.neoumm_installed", version = boot.version) } else { t!("settings.neoumm_missing", version = boot.version) }));
+            .child(muted(k, runtime_status));
         if let Some(opt) = &boot.launch_option {
             c = c
                 .child(row().gap(8.0).center_y().child(muted(k, t!("launch_option.label"))).child(if boot.launch_option_ok(x.setup.launch_option.as_deref()) { tag(k, t!("launch_option.set"), "success") } else { tag(k, t!("launch_option.not_set"), "warning") }))
                 .child(copyable(k, opt.clone()));
         }
+        let vanilla_mode = x.st.vanilla_umm;
         c = c.child(
             row()
                 .gap(8.0)
-                .child(Button::new(t!("settings.reinstall")).control_size(ControlSize::Small).on_press(|s: &mut App| {
-                    s.change(t!("job.installing_runtime"), |g| neoumm_core::game::update_runtime(g, &module_of(g).bootstrap(g)).map(outcome));
+                .child(Button::new(if vanilla_mode { t!("settings.reinstall_vanilla_umm") } else { t!("settings.reinstall") }).control_size(ControlSize::Small).on_press(move |s: &mut App| {
+                    if vanilla_mode {
+                        s.change(t!("job.installing_vanilla_umm"), |g| ops::update_vanilla_umm(g).map(outcome));
+                    } else {
+                        s.change(t!("job.installing_runtime"), |g| neoumm_core::game::update_runtime(g, &module_of(g).bootstrap(g)).map(outcome));
+                    }
                 }).build(k))
                 .child(Button::new(t!("settings.another_game")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k)),
         );
@@ -1588,7 +1665,7 @@ fn demo_scan() -> Scan {
         ..Default::default()
     };
     st.profiles.insert("casual".into(), state::Profile { mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into(), "Mods/JALib".into()]), ..Default::default() });
-    st.profiles.insert("tournament".into(), state::Profile { mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into()]), off: vec!["Mods/Overlayer".into()], ..Default::default() });
+    st.profiles.insert("tournament".into(), state::Profile { mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into()]), off: vec!["Mods/Overlayer".into()], vanilla_umm: true, ..Default::default() });
     st.active_profile = Some("casual".into());
     let plan = MigrationPlan {
         steps: vec![
@@ -1623,6 +1700,7 @@ fn demo_scan() -> Scan {
         pending: 0,
         running: false,
         runtime: Some("26.0.0".into()),
+        vanilla_umm: None,
         game,
     }
 }
@@ -1770,6 +1848,22 @@ mod tests {
                     let _ = page(&s, kit(dark));
                 }
                 assert!(s.scan.is_some() || !s.games.is_empty(), "{name}");
+            }
+        }
+        // Also verify Mods & Settings screens with Vanilla UMM mode active (installed and missing).
+        for installed in [Some("0.34.0".to_string()), None] {
+            for screen in [Screen::Mods, Screen::Settings] {
+                let mut s = init();
+                s.demo = true;
+                scene(&mut s, screen);
+                if let Some(x) = s.scan.as_mut() {
+                    x.st.vanilla_umm = true;
+                    x.vanilla_umm = installed.clone();
+                }
+                for (id, _) in i18n::languages() {
+                    i18n::set_language(id);
+                    let _ = page(&s, kit(true));
+                }
             }
         }
     }

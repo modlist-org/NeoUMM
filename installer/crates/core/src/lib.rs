@@ -28,6 +28,7 @@ pub mod settings;
 pub mod snapshot;
 pub mod state;
 pub mod steam;
+pub mod vanilla_umm;
 pub mod version;
 
 /// The installer's folder inside a game folder: state, pending changes and the journal.

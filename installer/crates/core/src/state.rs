@@ -16,6 +16,9 @@ pub struct State {
     pub profiles: BTreeMap<String, Profile>,
     #[serde(default)]
     pub active_profile: Option<String>,
+    /// Uses official latest Unity Mod Manager instead of NeoUMM (for tournaments).
+    #[serde(default)]
+    pub vanilla_umm: bool,
 }
 
 /// A set of mods with their settings: a snapshot of the mod folders (see [`crate::snapshot`]).
@@ -29,6 +32,9 @@ pub struct Profile {
     pub off: Vec<String>,
     /// The install records of its mods (`mods` in this file while it is active).
     pub records: Vec<Installed>,
+    /// Whether this profile uses official latest Unity Mod Manager instead of NeoUMM.
+    #[serde(default)]
+    pub vanilla_umm: bool,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +48,8 @@ enum ProfileRepr {
         off: Vec<String>,
         #[serde(default)]
         records: Vec<Installed>,
+        #[serde(default)]
+        vanilla_umm: bool,
     },
     OffOnly(Vec<String>),
 }
@@ -49,7 +57,7 @@ enum ProfileRepr {
 impl From<ProfileRepr> for Profile {
     fn from(r: ProfileRepr) -> Self {
         match r {
-            ProfileRepr::Now { snapshot, mods, off, records } => Profile { snapshot, mods, off, records },
+            ProfileRepr::Now { snapshot, mods, off, records, vanilla_umm } => Profile { snapshot, mods, off, records, vanilla_umm },
             ProfileRepr::OffOnly(off) => Profile { off, ..Profile::default() },
         }
     }
@@ -57,7 +65,7 @@ impl From<ProfileRepr> for Profile {
 
 impl Default for State {
     fn default() -> Self {
-        State { schema: crate::SCHEMA, mods: Vec::new(), profiles: BTreeMap::new(), active_profile: None }
+        State { schema: crate::SCHEMA, mods: Vec::new(), profiles: BTreeMap::new(), active_profile: None, vanilla_umm: false }
     }
 }
 

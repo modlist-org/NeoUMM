@@ -36,8 +36,13 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Install or update the NeoUMM runtime only.
+    /// Install or update the runtime (NeoUMM, or official UMM when Vanilla UMM mode is on).
     Runtime,
+    /// Switch between NeoUMM and official latest Unity Mod Manager (per profile, for tournaments).
+    VanillaUmm {
+        /// `on` or `off`; omit to show the current mode.
+        state: Option<String>,
+    },
     /// The newest NeoUMM release.
     Release,
     /// Replace this program (and the installer beside it) with the newest NeoUMM release.
@@ -354,8 +359,44 @@ pub fn run() -> Result<()> {
         Cmd::Runtime => {
             release::clean_old();
             let g = game(&cli, &s)?;
-            println!("{}", show(&neoumm_core::game::update_runtime(&g, &m.bootstrap(&g))?));
-            neoumm_core::game::install_helper(&g.root)?;
+            if state::load(&g.root)?.vanilla_umm {
+                println!("{}", show(&ops::update_vanilla_umm(&g)?));
+            } else {
+                println!("{}", show(&neoumm_core::game::update_runtime(&g, &m.bootstrap(&g))?));
+                neoumm_core::game::install_helper(&g.root)?;
+            }
+        }
+        Cmd::VanillaUmm { state: want } => {
+            let g = game(&cli, &s)?;
+            match want.as_deref() {
+                None => {
+                    let st = state::load(&g.root)?;
+                    let ver = neoumm_core::vanilla_umm::installed_version(&g.root, g.platform);
+                    if cli.json {
+                        return print_json(&serde_json::json!({ "enabled": st.vanilla_umm, "version": ver.unwrap_or_default() }));
+                    }
+                    if st.vanilla_umm {
+                        match ver.filter(|v| !v.is_empty()) {
+                            Some(v) => println!("vanilla UMM: on (official UMM {v})"),
+                            None => println!("vanilla UMM: on (not installed; run `neoumm runtime`)"),
+                        }
+                    } else {
+                        println!("vanilla UMM: off (using NeoUMM)");
+                    }
+                }
+                Some(v) => {
+                    let on = match v.to_ascii_lowercase().as_str() {
+                        "on" | "true" | "1" | "enable" => true,
+                        "off" | "false" | "0" | "disable" => false,
+                        _ => bail!("expected `on` or `off`, got `{v}`"),
+                    };
+                    let o = ops::set_vanilla_umm(&g, on, &|| m.bootstrap(&g))?;
+                    if !on && matches!(o, Outcome::Done(_)) {
+                        let _ = neoumm_core::game::install_helper(&g.root);
+                    }
+                    println!("{}", show(&o));
+                }
+            }
         }
         Cmd::Release => {
             let r = release::latest()?;
@@ -567,11 +608,18 @@ pub fn run() -> Result<()> {
                     let st = state::load(&g.root)?;
                     for (name, p) in &st.profiles {
                         let mods = p.mods.as_ref().map(|m| format!("{} mods, ", m.len())).unwrap_or_default();
-                        println!("{}{name}: {mods}{} off", if st.active_profile.as_deref() == Some(name) { "* " } else { "  " }, p.off.len());
+                        let mode = if p.vanilla_umm { " [vanilla-umm]" } else { "" };
+                        println!("{}{name}: {mods}{} off{mode}", if st.active_profile.as_deref() == Some(name) { "* " } else { "  " }, p.off.len());
                     }
                 }
                 ProfileCmd::Save { name } => println!("{}", show(&ops::profile_save(&g, name)?)),
-                ProfileCmd::Use { name } => println!("{}", show(&ops::profile_apply(&g, name)?)),
+                ProfileCmd::Use { name } => {
+                    let o = ops::profile_apply(&g, name, &|| m.bootstrap(&g))?;
+                    if !state::load(&g.root)?.vanilla_umm && matches!(o, Outcome::Done(_)) {
+                        let _ = neoumm_core::game::install_helper(&g.root);
+                    }
+                    println!("{}", show(&o));
+                }
                 ProfileCmd::Delete { name } => println!("{}", show(&ops::profile_delete(&g, name)?)),
             }
         }
@@ -611,14 +659,23 @@ pub fn run() -> Result<()> {
             let g = game(&cli, &s)?;
             let e = m.scan_existing(&g);
             let boot = m.bootstrap(&g);
-            match (e.neoumm_current, e.loaders.iter().any(|l| l.kind == "neoumm")) {
-                (true, _) => println!("NeoUMM {}: installed", boot.version),
-                (false, true) => println!("NeoUMM: another version is installed; `neoumm runtime` installs {}", boot.version),
-                _ => println!("NeoUMM: not installed; run `neoumm migrate`"),
-            }
-            let loose = m.migrate(&g, &e).steps.iter().filter(|s| matches!(s, Step::Move { .. })).count();
-            if loose > 0 {
-                println!("{loose} file(s) in Mods/, UserLibs/, Plugins/ or BepInEx/plugins/ that NeoUMM won't load; `neoumm migrate` moves them into mod folders");
+            let st = state::load(&g.root)?;
+            if st.vanilla_umm {
+                match neoumm_core::vanilla_umm::installed_version(&g.root, g.platform) {
+                    Some(v) if !v.is_empty() => println!("Vanilla UMM {v}: installed"),
+                    Some(_) => println!("Vanilla UMM: installed"),
+                    None => println!("Vanilla UMM: not installed; run `neoumm runtime`"),
+                }
+            } else {
+                match (e.neoumm_current, e.loaders.iter().any(|l| l.kind == "neoumm")) {
+                    (true, _) => println!("NeoUMM {}: installed", boot.version),
+                    (false, true) => println!("NeoUMM: another version is installed; `neoumm runtime` installs {}", boot.version),
+                    _ => println!("NeoUMM: not installed; run `neoumm migrate`"),
+                }
+                let loose = m.migrate(&g, &e).steps.iter().filter(|s| matches!(s, Step::Move { .. })).count();
+                if loose > 0 {
+                    println!("{loose} file(s) in Mods/, UserLibs/, Plugins/ or BepInEx/plugins/ that NeoUMM won't load; `neoumm migrate` moves them into mod folders");
+                }
             }
             if let Some(opt) = &boot.launch_option {
                 let set = boot.launch_option_ok(e.launch_option.as_deref());
@@ -826,5 +883,13 @@ mod tests {
     fn apply_pending_parses_wait_close() {
         let cli = Cli::try_parse_from(["neoumm", "--cli", "--game", "/tmp/game", "apply-pending", "--wait-close"]).unwrap();
         assert!(matches!(cli.cmd, Cmd::ApplyPending { boot: false, wait_close: true }));
+    }
+
+    #[test]
+    fn vanilla_umm_command_parses() {
+        let show = Cli::try_parse_from(["neoumm", "vanilla-umm"]).unwrap();
+        assert!(matches!(show.cmd, Cmd::VanillaUmm { state: None }));
+        let on = Cli::try_parse_from(["neoumm", "vanilla-umm", "on"]).unwrap();
+        assert!(matches!(on.cmd, Cmd::VanillaUmm { state: Some(ref s) } if s == "on"));
     }
 }

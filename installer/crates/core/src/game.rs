@@ -295,7 +295,7 @@ pub fn runtime_version(root: &Path, runtime: Runtime) -> Option<String> {
     None
 }
 
-fn file_version(dll: &[u8]) -> Option<String> {
+pub(crate) fn file_version(dll: &[u8]) -> Option<String> {
     let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
     let key = utf16("FileVersion\0");
     let at = dll.windows(key.len()).position(|w| w == key)? + key.len();

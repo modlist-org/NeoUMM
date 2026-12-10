@@ -16,6 +16,7 @@ pub enum Op {
     Uninstall { key: String },
     Toggle { key: String, enabled: bool },
     Profile { name: String },
+    VanillaUmm { enabled: bool },
     Runtime,
 }
 

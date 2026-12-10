@@ -560,8 +560,13 @@ impl GameModule for UnityGames {
     }
 
     fn log_paths(&self, g: &GameInstall) -> Vec<PathBuf> {
-        let mut v = vec![join(&g.root, "UnityModManager/Log.txt")];
-        if g.runtime == Runtime::Il2cpp {
+        let vanilla = neoumm_core::state::load(&g.root).is_ok_and(|st| st.vanilla_umm);
+        let mut v = if vanilla && let Some(mgr) = neoumm_core::vanilla_umm::manager_dir(&g.root, g.platform) {
+            vec![join(&g.root, &format!("{mgr}/Log.txt"))]
+        } else {
+            vec![join(&g.root, "UnityModManager/Log.txt")]
+        };
+        if !vanilla && g.runtime == Runtime::Il2cpp {
             v.push(join(&g.root, "UnityModManager/Bootstrap.log"));
         }
         // Unity's own log is under the company and product names, which `app.info` holds.
@@ -579,7 +584,14 @@ impl GameModule for UnityGames {
     }
 
     fn load_report(&self, g: &GameInstall) -> Option<LoadReport> {
-        parse_log(&std::fs::read_to_string(join(&g.root, "UnityModManager/Log.txt")).ok()?)
+        let log = if neoumm_core::state::load(&g.root).is_ok_and(|st| st.vanilla_umm)
+            && let Some(mgr) = neoumm_core::vanilla_umm::manager_dir(&g.root, g.platform)
+        {
+            join(&g.root, &format!("{mgr}/Log.txt"))
+        } else {
+            join(&g.root, "UnityModManager/Log.txt")
+        };
+        parse_log(&std::fs::read_to_string(log).ok()?)
     }
 
     fn launch(&self, g: &GameInstall, vanilla: bool) -> Result<()> {

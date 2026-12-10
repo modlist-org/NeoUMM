@@ -412,20 +412,20 @@ fn profiles_hold_different_mods_and_settings() {
     fs::write(t.path().join("UserData/MelonPreferences.cfg"), "together prefs").unwrap();
     ops::profile_save(&g, "together").unwrap();
     let together = snapshot(t.path());
-    ops::profile_apply(&g, "main").unwrap();
+    ops::profile_apply(&g, "main", &|| UNITY.bootstrap(&g)).unwrap();
     assert_eq!(snapshot(t.path()), main);
     let st = state::load(t.path()).unwrap();
     assert!(st.find("bar").is_some() && st.find("baz").is_none());
     // Settings changed in main are kept with main when switching away.
     fs::write(t.path().join("UserData/MelonPreferences.cfg"), "main prefs 2").unwrap();
-    ops::profile_apply(&g, "together").unwrap();
+    ops::profile_apply(&g, "together", &|| UNITY.bootstrap(&g)).unwrap();
     assert_eq!(snapshot(t.path()), together);
     assert!(!has("Mods/Alpha") && !has("UserData/Alpha") && has("Mods/Baz/Baz.dll.disabled"));
     assert!(state::load(t.path()).unwrap().find("baz").is_some());
-    ops::profile_apply(&g, "main").unwrap();
+    ops::profile_apply(&g, "main", &|| UNITY.bootstrap(&g)).unwrap();
     assert_eq!(read("UserData/MelonPreferences.cfg"), "main prefs 2");
     assert_eq!(read("UserData/Alpha/big.cache"), "alpha cache");
-    assert_eq!(ops::profile_apply(&g, "main").unwrap(), Outcome::Nothing);
+    assert_eq!(ops::profile_apply(&g, "main", &|| UNITY.bootstrap(&g)).unwrap(), Outcome::Nothing);
     // The active profile can't be deleted; another can, and what only it had leaves the store.
     assert!(ops::profile_delete(&g, "main").is_err());
     ops::profile_delete(&g, "together").unwrap();
