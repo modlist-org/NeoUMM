@@ -431,7 +431,8 @@ pub fn install_archive_in_tx(tx: &mut Tx, g: &GameInstall, archive: &Archive) ->
             let proxy_key = if arch == BinaryArch::X86 { "winhttp_x86.dll" } else { "winhttp_x64.dll" };
             writes.push(("winhttp.dll".into(), get(proxy_key)?));
             let target_win = format!("{}\\UnityModManager.dll", mgr_dir.replace('/', "\\"));
-            let ini = format!("[General]\nenabled = true\ntarget_assembly = {target_win}\n");
+            // Match official UnityModManager.exe byte-for-byte (CRLF, no trailing newline).
+            let ini = format!("[General]\r\nenabled = true\r\ntarget_assembly = {target_win}");
             writes.push(("doorstop_config.ini".into(), ini.into_bytes()));
         }
         Platform::Linux => {
@@ -465,7 +466,7 @@ pub fn install_archive_in_tx(tx: &mut Tx, g: &GameInstall, archive: &Archive) ->
     // Restore previously saved Vanilla UMM Params.xml if one exists and none is in place yet.
     let vanilla_params = format!("{mgr_dir}/Params.xml");
     if !join(&g.root, &vanilla_params).is_file()
-        && let Ok(saved) = fs::read(join(&g.root, VANILLA_PARAMS_BACKUP))
+        && let Ok(saved) = fs::read(tx.data_dir().join("vanilla-umm-params.xml"))
     {
         tx.write(&vanilla_params, &saved)?;
     }
@@ -482,7 +483,7 @@ pub fn uninstall_in_tx(tx: &mut Tx, g: &GameInstall, boot: &BootstrapPlan) -> Re
     }
     crate::game::install_runtime_in(tx, boot)?;
     if !join(&g.root, "UnityModManager/Params.xml").is_file()
-        && let Ok(saved) = fs::read(join(&g.root, NEOUMM_PARAMS_BACKUP))
+        && let Ok(saved) = fs::read(tx.data_dir().join("neoumm-params.xml"))
     {
         tx.write("UnityModManager/Params.xml", &saved)?;
     }

@@ -152,6 +152,138 @@ pub fn clone_file(from: &Path, to: &Path) -> Result<()> {
     res
 }
 
+fn clear_readonly(path: &Path) {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                perms.set_mode(perms.mode() | 0o200);
+            }
+            #[cfg(not(unix))]
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+        if meta.file_type().is_dir() {
+            for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+                clear_readonly(&entry.path());
+            }
+        }
+    }
+}
+
+/// Removes a file, symlink, or directory tree, returning the raw `io::Result` (useful for retry loops).
+pub(crate) fn remove_any_io(path: &Path) -> std::io::Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let is_dir = meta.file_type().is_dir();
+    let res = if is_dir { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+    match res {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            clear_readonly(path);
+            if is_dir { fs::remove_dir_all(path) } else { fs::remove_file(path) }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Removes a file, symlink, or directory tree. Nothing to do if it doesn't exist.
+pub(crate) fn remove_any(path: &Path) -> Result<()> {
+    remove_any_io(path).with_context(|| format!("remove {}", path.display()))
+}
+
+/// Recursively copies a file, symlink, or directory tree from `from` to `to`. Cleans up `to` on error.
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    let res = copy_tree_inner(from, to);
+    if res.is_err() {
+        let _ = remove_any(to);
+    }
+    res
+}
+
+fn copy_tree_inner(from: &Path, to: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(from).with_context(|| format!("stat {}", from.display()))?;
+    let ft = meta.file_type();
+    if ft.is_symlink() {
+        let target = fs::read_link(from).with_context(|| format!("readlink {}", from.display()))?;
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target, to).with_context(|| format!("symlink {}", to.display()))?;
+        }
+        #[cfg(windows)]
+        {
+            let linked = if from.is_dir() {
+                std::os::windows::fs::symlink_dir(&target, to)
+            } else {
+                std::os::windows::fs::symlink_file(&target, to)
+            };
+            if linked.is_err() {
+                if from.is_dir() {
+                    copy_dir_entries(from, to)?;
+                } else {
+                    clone_file(from, to)?;
+                }
+            }
+        }
+        Ok(())
+    } else if ft.is_dir() {
+        copy_dir_entries(from, to)
+    } else {
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        clone_file(from, to)
+    }
+}
+
+fn copy_dir_entries(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to).with_context(|| format!("create {}", to.display()))?;
+    for entry in fs::read_dir(from).with_context(|| format!("read {}", from.display()))? {
+        let entry = entry?;
+        copy_tree_inner(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+/// Moves a file or directory across volumes by staging a full copy beside `to`, renaming it into place, and
+/// removing `from`.
+pub(crate) fn move_path_copy(from: &Path, to: &Path) -> Result<()> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = to.with_file_name(format!(".{name}.{}.{seq}.neoumm-mv", std::process::id()));
+    copy_tree(from, &tmp)?;
+    if let Err(e) = fs::rename(&tmp, to) {
+        let _ = remove_any(&tmp);
+        return Err(e).with_context(|| format!("move {} to {}", from.display(), to.display()));
+    }
+    remove_any(from)
+}
+
+/// Moves a file or folder from `from` to `to`. Uses a fast same-filesystem `rename` first, falling back to
+/// staged copy-and-remove when `from` and `to` live on different volumes/filesystems.
+pub fn move_path(from: &Path, to: &Path) -> Result<()> {
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => move_path_copy(from, to),
+        Err(e) => Err(e).with_context(|| format!("move {} to {}", from.display(), to.display())),
+    }
+}
+
 pub fn now_iso() -> String {
     // Seconds since the epoch, as UTC ISO 8601, without a date crate.
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -219,5 +351,26 @@ mod tests {
         assert_eq!(strip_verbatim(PathBuf::from(r"\\?\UNC\srv\share\game")), PathBuf::from(r"\\srv\share\game"));
         assert_eq!(strip_verbatim(PathBuf::from(r"C:\Games\ADOFAI")), PathBuf::from(r"C:\Games\ADOFAI"));
         assert_eq!(strip_verbatim(PathBuf::from("/home/user/Games/ADOFAI")), PathBuf::from("/home/user/Games/ADOFAI"));
+    }
+
+    #[test]
+    fn move_path_copy_moves_files_and_nested_directories() {
+        let t = tempfile::tempdir().unwrap();
+        let src_file = t.path().join("a.bin");
+        fs::write(&src_file, b"hello").unwrap();
+        let dst_file = t.path().join("sub/b.bin");
+        move_path_copy(&src_file, &dst_file).unwrap();
+        assert!(!src_file.exists());
+        assert_eq!(fs::read(&dst_file).unwrap(), b"hello");
+
+        let src_dir = t.path().join("tree");
+        fs::create_dir_all(src_dir.join("nested")).unwrap();
+        fs::write(src_dir.join("root.txt"), b"r").unwrap();
+        fs::write(src_dir.join("nested/leaf.txt"), b"l").unwrap();
+        let dst_dir = t.path().join("moved/tree");
+        move_path_copy(&src_dir, &dst_dir).unwrap();
+        assert!(!src_dir.exists());
+        assert_eq!(fs::read(dst_dir.join("root.txt")).unwrap(), b"r");
+        assert_eq!(fs::read(dst_dir.join("nested/leaf.txt")).unwrap(), b"l");
     }
 }

@@ -213,7 +213,11 @@ pub fn apply_migration(g: &GameInstall, plan: &MigrationPlan, boot: &BootstrapPl
         crate::ops::adopt_flutter(&mut tx)
     })();
     match result {
-        Ok(()) => tx.commit(),
+        Ok(()) => {
+            let rec = tx.commit()?;
+            crate::sync_data_location(&g.root)?;
+            Ok(rec)
+        }
         Err(e) => {
             tx.rollback()?;
             Err(e)
@@ -314,6 +318,9 @@ pub fn runtime_outdated(installed: Option<&str>, boot: &BootstrapPlan, current: 
 /// Copies this program into the game folder (`NeoUMM/bin/neoumm`), unless that copy is this build already. The
 /// in-game NeoUMM runs it to find and update mods, and to apply queued changes as the game starts.
 pub fn install_helper(root: &Path) -> Result<()> {
+    if crate::state::load(root).is_ok_and(|st| st.vanilla_umm) {
+        return Ok(());
+    }
     let exe = std::env::current_exe()?;
     let dir = crate::fsx::join(root, "NeoUMM/bin");
     if exe.starts_with(&dir) {

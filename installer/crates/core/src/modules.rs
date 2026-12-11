@@ -255,47 +255,46 @@ mod tests {
 
     #[test]
     fn modules_install_only_for_their_games() {
-        let t = tempfile::tempdir().unwrap();
-        // SAFETY: tests that touch NEOUMM_INSTALLER_HOME run in this one test.
-        unsafe { std::env::set_var("NEOUMM_INSTALLER_HOME", t.path()) };
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
-        let url = format!("file://{}", root.join("index.json").display());
-        let index = fetch_index(&url).unwrap();
-        // TUF is built in: there for ADOFAI without a download.
-        assert!(wanted(&index, &["adofai".into()]).is_empty());
-        let s = crate::settings::load();
-        let ids = |g: &str| providers(&s, g).into_iter().map(|p| p.id).collect::<Vec<_>>();
-        assert_eq!(ids("adofai"), ["modlist", "tuf"]);
-        assert_eq!(ids("rhythm-doctor"), ["modlist"]);
-        // modlist.org only lists its own games.
-        assert!(ids("hollowknight").is_empty());
-        assert!(providers(&s, "adofai")[1].api.is_some());
+        crate::settings::with_temp_home(|t| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+            let url = format!("file://{}", root.join("index.json").display());
+            let index = fetch_index(&url).unwrap();
+            // TUF is built in: there for ADOFAI without a download.
+            assert!(wanted(&index, &["adofai".into()]).is_empty());
+            let s = crate::settings::load();
+            let ids = |g: &str| providers(&s, g).into_iter().map(|p| p.id).collect::<Vec<_>>();
+            assert_eq!(ids("adofai"), ["modlist", "tuf"]);
+            assert_eq!(ids("rhythm-doctor"), ["modlist"]);
+            // modlist.org only lists its own games.
+            assert!(ids("hollowknight").is_empty());
+            assert!(providers(&s, "adofai")[1].api.is_some());
 
-        // A newer index copy is wanted, only for its games, and hash-checked.
-        let mut newer = index.clone();
-        newer.modules[0].version = "99.0.0".into();
-        assert!(wanted(&newer, &["rhythm-doctor".into()]).is_empty());
-        let w = wanted(&newer, &["adofai".into()]);
-        assert_eq!(w.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["tuf"]);
-        let mut bad = w[0].clone();
-        bad.sha256 = "00".into();
-        assert!(install(&url, &bad).unwrap_err().to_string().contains("sha256"));
-        install(&url, &index.modules[0]).unwrap();
-        assert_eq!(installed().iter().filter(|m| m.id == "tuf" && m.builtin).count(), 1);
+            // A newer index copy is wanted, only for its games, and hash-checked.
+            let mut newer = index.clone();
+            newer.modules[0].version = "99.0.0".into();
+            assert!(wanted(&newer, &["rhythm-doctor".into()]).is_empty());
+            let w = wanted(&newer, &["adofai".into()]);
+            assert_eq!(w.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["tuf"]);
+            let mut bad = w[0].clone();
+            bad.sha256 = "00".into();
+            assert!(install(&url, &bad).unwrap_err().to_string().contains("sha256"));
+            install(&url, &index.modules[0]).unwrap();
+            assert_eq!(installed().iter().filter(|m| m.id == "tuf" && m.builtin).count(), 1);
 
-        // Removing it fails, downloaded copy or not: it stays.
-        assert!(remove("tuf").unwrap_err().to_string().contains("built in"));
-        assert_eq!(ids("adofai"), ["modlist", "tuf"]);
+            // Removing it fails, downloaded copy or not: it stays.
+            assert!(remove("tuf").unwrap_err().to_string().contains("built in"));
+            assert_eq!(ids("adofai"), ["modlist", "tuf"]);
 
-        // A module loaded by hand gives another game Explore; it can't take a built-in module's place.
-        let f = t.path().join("hk.json");
-        std::fs::write(&f, r#"{"schema":1,"id":"hk","name":"HK","version":"1.0.0","games":["hollowknight"],"providers":[{"id":"hkmods","name":"HK mods","format":"modlist","url":"https://example.org"}]}"#).unwrap();
-        load(f.to_str().unwrap()).unwrap();
-        assert_eq!(ids("hollowknight"), ["hkmods"]);
-        std::fs::write(&f, r#"{"schema":1,"id":"tuf","name":"Fake","version":"9.0.0"}"#).unwrap();
-        assert!(load(f.to_str().unwrap()).is_err());
-        remove("hk").unwrap();
-        assert!(ids("hollowknight").is_empty());
+            // A module loaded by hand gives another game Explore; it can't take a built-in module's place.
+            let f = t.join("hk.json");
+            std::fs::write(&f, r#"{"schema":1,"id":"hk","name":"HK","version":"1.0.0","games":["hollowknight"],"providers":[{"id":"hkmods","name":"HK mods","format":"modlist","url":"https://example.org"}]}"#).unwrap();
+            load(f.to_str().unwrap()).unwrap();
+            assert_eq!(ids("hollowknight"), ["hkmods"]);
+            std::fs::write(&f, r#"{"schema":1,"id":"tuf","name":"Fake","version":"9.0.0"}"#).unwrap();
+            assert!(load(f.to_str().unwrap()).is_err());
+            remove("hk").unwrap();
+            assert!(ids("hollowknight").is_empty());
+        });
     }
 
     #[test]

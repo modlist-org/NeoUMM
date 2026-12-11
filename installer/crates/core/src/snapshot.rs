@@ -17,8 +17,6 @@ use std::path::{Path, PathBuf};
 /// What a profile holds: the mods, what they save, and what mods put beside them.
 pub const DIRS: &[&str] = &["Mods", "UserData", "UserLibs", "Plugins", "UMMMods", "BepInEx/plugins", "BepInEx/config"];
 
-const STORE: &str = "NeoUMM/store";
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileRef {
     pub sha256: String,
@@ -33,12 +31,16 @@ pub struct Manifest {
     pub files: BTreeMap<String, FileRef>,
 }
 
+fn store_dir(root: &Path) -> PathBuf {
+    crate::data_dir(root).join("store")
+}
+
 fn object(root: &Path, sha256: &str) -> PathBuf {
-    join(root, &format!("{STORE}/objects/{}/{sha256}", &sha256[..2]))
+    join(&store_dir(root), &format!("objects/{}/{sha256}", &sha256[..2]))
 }
 
 fn manifest_path(root: &Path, id: &str) -> PathBuf {
-    join(root, &format!("{STORE}/manifests/{id}.json"))
+    join(&store_dir(root), &format!("manifests/{id}.json"))
 }
 
 pub fn load(root: &Path, id: &str) -> Result<Manifest> {
@@ -158,14 +160,15 @@ pub fn gc(root: &Path) -> Result<()> {
         }
     }
     let mut objects = BTreeSet::new();
-    for e in fs::read_dir(join(root, &format!("{STORE}/manifests"))).into_iter().flatten().flatten() {
+    let store = store_dir(root);
+    for e in fs::read_dir(store.join("manifests")).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         match name.strip_suffix(".json").filter(|id| ids.contains(*id)) {
             Some(id) => objects.extend(load(root, id)?.files.into_values().map(|f| f.sha256)),
             None => fs::remove_file(e.path())?,
         }
     }
-    for dir in fs::read_dir(join(root, &format!("{STORE}/objects"))).into_iter().flatten().flatten() {
+    for dir in fs::read_dir(store.join("objects")).into_iter().flatten().flatten() {
         for e in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
             if !objects.contains(e.file_name().to_string_lossy().as_ref()) {
                 fs::remove_file(e.path())?;

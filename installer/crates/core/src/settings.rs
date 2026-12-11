@@ -99,3 +99,27 @@ pub fn import_flutter() -> Option<Migration> {
     let _ = fsx::write_json(&path, &m);
     Some(m)
 }
+
+#[cfg(test)]
+pub(crate) fn with_temp_home<R>(f: impl FnOnce(&std::path::Path) -> R) -> R {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    struct Guard(Option<std::ffi::OsString>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            // SAFETY: serialized by LOCK across all tests touching NEOUMM_INSTALLER_HOME.
+            unsafe {
+                match self.0.take() {
+                    Some(v) => std::env::set_var("NEOUMM_INSTALLER_HOME", v),
+                    None => std::env::remove_var("NEOUMM_INSTALLER_HOME"),
+                }
+            }
+        }
+    }
+    let _mu = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let prev = std::env::var_os("NEOUMM_INSTALLER_HOME");
+    // SAFETY: serialized by LOCK; Guard restores the previous value even on panic.
+    unsafe { std::env::set_var("NEOUMM_INSTALLER_HOME", tmp.path()) };
+    let _guard = Guard(prev);
+    f(tmp.path())
+}

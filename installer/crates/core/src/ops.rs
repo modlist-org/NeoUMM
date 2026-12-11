@@ -23,7 +23,7 @@ pub enum Outcome {
 }
 
 fn staging(root: &Path) -> std::path::PathBuf {
-    join(root, "NeoUMM/staging")
+    crate::data_dir(root).join("staging")
 }
 
 /// Runs `f` in a transaction that ends by saving the state; rolls everything back if any step fails.
@@ -397,7 +397,7 @@ pub fn set_vanilla_umm(g: &GameInstall, enabled: bool, boot: &dyn Fn() -> crate:
         pending::push(&g.root, Op::VanillaUmm { enabled })?;
         return Ok(Outcome::Pending);
     }
-    set_vanilla_umm_now(g, enabled, boot, false)
+    set_vanilla_umm_now(g, enabled, boot, false, true)
 }
 
 /// Reinstalls or updates official Unity Mod Manager to the latest release (bypassing cache).
@@ -408,10 +408,16 @@ pub fn update_vanilla_umm(g: &GameInstall) -> Result<Outcome> {
         return Ok(Outcome::Pending);
     }
     let dummy = || crate::game::BootstrapPlan { version: String::new(), files: Vec::new(), launch_option: None, dotnet: None };
-    set_vanilla_umm_now(g, true, &dummy, true)
+    set_vanilla_umm_now(g, true, &dummy, true, true)
 }
 
-fn set_vanilla_umm_now(g: &GameInstall, enabled: bool, boot: &dyn Fn() -> crate::game::BootstrapPlan, force_refresh: bool) -> Result<Outcome> {
+fn set_vanilla_umm_now(
+    g: &GameInstall,
+    enabled: bool,
+    boot: &dyn Fn() -> crate::game::BootstrapPlan,
+    force_refresh: bool,
+    relocate: bool,
+) -> Result<Outcome> {
     if g.running() {
         bail!("close the game before switching the loader");
     }
@@ -425,6 +431,9 @@ fn set_vanilla_umm_now(g: &GameInstall, enabled: bool, boot: &dyn Fn() -> crate:
         join(&g.root, "UnityModManager/UnityModManager.dll").is_file()
     };
     if !force_refresh && cur.vanilla_umm == enabled && installed_ok {
+        if relocate && crate::sync_data_location(&g.root)? {
+            return Ok(Outcome::Done("relocate".into()));
+        }
         return Ok(Outcome::Nothing);
     }
     // Fetch official UMM before locking the game folder so network errors fail cleanly.
@@ -435,7 +444,7 @@ fn set_vanilla_umm_now(g: &GameInstall, enabled: bool, boot: &dyn Fn() -> crate:
         (Some(_), _) => "Enable Vanilla UMM mode".into(),
         (None, _) => "Disable Vanilla UMM mode (restore NeoUMM)".into(),
     };
-    transact(&g.root, "vanilla-umm", &what, |tx, st| {
+    let out = transact(&g.root, "vanilla-umm", &what, |tx, st| {
         match &archive {
             Some(a) => crate::vanilla_umm::install_archive_in_tx(tx, g, a)?,
             None => crate::vanilla_umm::uninstall_in_tx(tx, g, &boot())?,
@@ -447,7 +456,11 @@ fn set_vanilla_umm_now(g: &GameInstall, enabled: bool, boot: &dyn Fn() -> crate:
             p.vanilla_umm = enabled;
         }
         Ok(())
-    })
+    })?;
+    if relocate {
+        crate::sync_data_location(&g.root)?;
+    }
+    Ok(out)
 }
 
 /// Switches to a profile. The active one first takes in the mod folders as they are now, so nothing done since
@@ -462,13 +475,21 @@ pub fn profile_apply(g: &GameInstall, name: &str, boot: &dyn Fn() -> crate::game
         pending::push(&g.root, Op::Profile { name: name.into() })?;
         return Ok(Outcome::Pending);
     }
-    profile_apply_now(g, name, boot)
+    profile_apply_now(g, name, boot, true)
 }
 
-fn profile_apply_now(g: &GameInstall, name: &str, boot: &dyn Fn() -> crate::game::BootstrapPlan) -> Result<Outcome> {
+fn profile_apply_now(
+    g: &GameInstall,
+    name: &str,
+    boot: &dyn Fn() -> crate::game::BootstrapPlan,
+    relocate: bool,
+) -> Result<Outcome> {
     let root = &g.root;
     let cur = state::load(root)?;
     if cur.active_profile.as_deref() == Some(name) {
+        if relocate && crate::sync_data_location(root)? {
+            return Ok(Outcome::Done("relocate".into()));
+        }
         return Ok(Outcome::Nothing);
     }
     let want_preview = cur.profiles.get(name).ok_or_else(|| anyhow!("no profile {name}"))?;
@@ -518,6 +539,9 @@ fn profile_apply_now(g: &GameInstall, name: &str, boot: &dyn Fn() -> crate::game
         Ok(())
     })?;
     snapshot::gc(root)?;
+    if relocate {
+        crate::sync_data_location(root)?;
+    }
     Ok(out)
 }
 
@@ -541,47 +565,65 @@ pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapP
     if !at_boot && g.running() {
         bail!("the game is still running");
     }
-    let _lock = pending::lock(&g.root)?;
-    let mut ops = pending::load(&g.root).ops;
-    let st_boot = if at_boot { state::load(&g.root).ok() } else { None };
-    let defer_at_boot = |o: &Op| match o {
-        Op::Runtime | Op::VanillaUmm { .. } => true,
-        Op::Profile { name } => st_boot
-            .as_ref()
-            .and_then(|st| st.profiles.get(name).map(|p| p.vanilla_umm != st.vanilla_umm))
-            .unwrap_or(false),
-        _ => false,
-    };
-    let kept: Vec<Op> = if at_boot { ops.iter().filter(|o| defer_at_boot(o)).cloned().collect() } else { Vec::new() };
-    ops.retain(|o| !at_boot || !defer_at_boot(o));
-    // What is left goes back to disk after every change, so a process killed halfway doesn't apply one twice.
-    let save = |rest: &[Op]| -> Result<()> {
-        let left = [rest, &kept[..]].concat();
-        if left.is_empty() { pending::clear(&g.root) } else { fsx::write_json(&join(&g.root, pending::FILE), &pending::Pending { schema: crate::SCHEMA, ops: left }) }
-    };
-    for (i, op) in ops.iter().enumerate() {
-        let r = match op {
-            Op::Install { staged, record } => apply_install(&g.root, staged, record.clone()),
-            Op::Uninstall { key } => uninstall_now(&g.root, key),
-            Op::Toggle { key, enabled } => transact(&g.root, "toggle", key, |tx, _| toggle_in(tx, key, *enabled)),
-            Op::Profile { name } => profile_apply_now(g, name, boot),
-            Op::VanillaUmm { enabled } => set_vanilla_umm_now(g, *enabled, boot, false),
-            Op::Runtime => {
-                if state::load(&g.root).is_ok_and(|st| st.vanilla_umm) {
-                    set_vanilla_umm_now(g, true, boot, true)
-                } else {
-                    crate::game::update_runtime_now(g, &boot())
-                }
-            }
+    let res = {
+        let _lock = pending::lock(&g.root)?;
+        let mut ops = pending::load(&g.root).ops;
+        let st_boot = if at_boot { state::load(&g.root).ok() } else { None };
+        let defer_at_boot = |o: &Op| match o {
+            Op::Runtime | Op::VanillaUmm { .. } => true,
+            Op::Profile { name } => st_boot
+                .as_ref()
+                .and_then(|st| st.profiles.get(name).map(|p| p.vanilla_umm != st.vanilla_umm))
+                .unwrap_or(false),
+            _ => false,
         };
-        if let Err(e) = r {
-            save(&ops[i..])?;
-            return Err(e.context("applying a pending change"));
+        let kept: Vec<Op> = if at_boot { ops.iter().filter(|o| defer_at_boot(o)).cloned().collect() } else { Vec::new() };
+        ops.retain(|o| !at_boot || !defer_at_boot(o));
+        // What is left goes back to disk after every change, so a process killed halfway doesn't apply one twice.
+        let save = |rest: &[Op]| -> Result<()> {
+            let left = [rest, &kept[..]].concat();
+            if left.is_empty() { pending::clear(&g.root) } else { fsx::write_json(&pending::path(&g.root), &pending::Pending { schema: crate::SCHEMA, ops: left }) }
+        };
+        let mut applied = Ok(ops.len());
+        for (i, op) in ops.iter().enumerate() {
+            let r = match op {
+                Op::Install { staged, record } => apply_install(&g.root, staged, record.clone()),
+                Op::Uninstall { key } => uninstall_now(&g.root, key),
+                Op::Toggle { key, enabled } => transact(&g.root, "toggle", key, |tx, _| toggle_in(tx, key, *enabled)),
+                Op::Profile { name } => profile_apply_now(g, name, boot, false),
+                Op::VanillaUmm { enabled } => set_vanilla_umm_now(g, *enabled, boot, false, false),
+                Op::Runtime => {
+                    if state::load(&g.root).is_ok_and(|st| st.vanilla_umm) {
+                        set_vanilla_umm_now(g, true, boot, true, false)
+                    } else {
+                        crate::game::update_runtime_now(g, &boot())
+                    }
+                }
+            };
+            if let Err(e) = r {
+                save(&ops[i..])?;
+                applied = Err(e.context("applying a pending change"));
+                break;
+            }
+            save(&ops[i + 1..])?;
         }
-        save(&ops[i + 1..])?;
+        if applied.is_ok() {
+            save(&[])?;
+        }
+        applied
+    };
+    // Relocate after releasing `pending.lock` so Windows does not block moving/deleting the data directory.
+    if !at_boot {
+        match &res {
+            Ok(_) => {
+                crate::sync_data_location(&g.root)?;
+            }
+            Err(_) => {
+                let _ = crate::sync_data_location(&g.root);
+            }
+        }
     }
-    save(&[])?;
-    Ok(ops.len())
+    res
 }
 
 /// Installed mods with an update on their provider, and the version it brings.
@@ -641,7 +683,7 @@ fn follow(tx: &Tx, f: &str) -> String {
 /// `state.lock` too; files that are gone are dropped.
 pub fn adopt_flutter(tx: &mut Tx) -> Result<()> {
     let root = tx.root().to_path_buf();
-    let mut st = fsx::read_json::<crate::state::State>(&join(&root, state::FILE)).unwrap_or_default();
+    let mut st = fsx::read_json::<crate::state::State>(&state::path(&root)).unwrap_or_default();
     for m in &mut st.mods {
         m.files = m.files.iter().map(|f| follow(tx, f)).collect();
     }
@@ -986,77 +1028,132 @@ mod tests {
 
     #[test]
     fn vanilla_umm_mode_is_per_profile_and_defers_at_boot() {
-        let t = tempfile::tempdir().unwrap();
-        let root = t.path();
-        fs::create_dir_all(root.join("A Dance of Fire and Ice_Data/Managed")).unwrap();
-        fs::write(root.join("A Dance of Fire and Ice_Data/globalgamemanagers"), b"").unwrap();
-        fs::write(root.join("A Dance of Fire and Ice_Data/Managed/Assembly-CSharp.dll"), b"").unwrap();
-        fs::write(root.join("A Dance of Fire and Ice"), b"\x7fELF\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\x3e\0").unwrap();
-        fs::create_dir_all(root.join("UnityModManager")).unwrap();
-        fs::write(root.join("UnityModManager/UnityModManager.dll"), b"neoumm-dll").unwrap();
-        fs::create_dir_all(root.join("Mods/A")).unwrap();
-        fs::write(root.join("Mods/A/Info.json"), r#"{"Id":"A"}"#).unwrap();
+        crate::settings::with_temp_home(|_| {
+            let t = tempfile::tempdir().unwrap();
+            let root = t.path();
+            fs::create_dir_all(root.join("A Dance of Fire and Ice_Data/Managed")).unwrap();
+            fs::write(root.join("A Dance of Fire and Ice_Data/globalgamemanagers"), b"").unwrap();
+            fs::write(root.join("A Dance of Fire and Ice_Data/Managed/Assembly-CSharp.dll"), b"").unwrap();
+            fs::write(root.join("A Dance of Fire and Ice"), b"\x7fELF\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\x3e\0").unwrap();
+            fs::create_dir_all(root.join("UnityModManager")).unwrap();
+            fs::write(root.join("UnityModManager/UnityModManager.dll"), b"neoumm-dll").unwrap();
+            fs::write(root.join("UnityModManager/Params.xml"), b"<Param>neoumm</Param>").unwrap();
+            fs::create_dir_all(root.join("NeoUMM/bin")).unwrap();
+            fs::write(root.join("NeoUMM/bin/neoumm"), b"helper-bin").unwrap();
+            fs::create_dir_all(root.join("Mods/A")).unwrap();
+            fs::write(root.join("Mods/A/Info.json"), r#"{"Id":"A"}"#).unwrap();
 
-        let zip_path = t.path().join("mock-umm.zip");
-        fs::write(&zip_path, crate::vanilla_umm::tests::mock_umm_zip("0.34.0")).unwrap();
-        let prev_url = std::env::var_os("NEOUMM_VANILLA_UMM_URL");
-        // SAFETY: only test mutating NEOUMM_VANILLA_UMM_URL; restored before exit.
-        unsafe { std::env::set_var("NEOUMM_VANILLA_UMM_URL", format!("file://{}", zip_path.display())) };
+            let zip_path = t.path().join("mock-umm.zip");
+            fs::write(&zip_path, crate::vanilla_umm::tests::mock_umm_zip("0.34.0")).unwrap();
+            let prev_url = std::env::var_os("NEOUMM_VANILLA_UMM_URL");
+            // SAFETY: only test mutating NEOUMM_VANILLA_UMM_URL; restored before exit.
+            unsafe { std::env::set_var("NEOUMM_VANILLA_UMM_URL", format!("file://{}", zip_path.display())) };
 
-        let mut g = game(root);
-        g.name = "A Dance of Fire and Ice".into();
-        g.module = "adofai".into();
-        let boot = || crate::game::BootstrapPlan {
-            version: "26.1.3".into(),
-            files: vec![
-                ("UnityModManager/UnityModManager.dll".into(), std::borrow::Cow::Borrowed(b"neoumm-dll"), false),
-                ("libdoorstop.so".into(), std::borrow::Cow::Borrowed(b"neo-doorstop"), false),
-                ("run.sh".into(), std::borrow::Cow::Borrowed(b"#!/bin/sh\ntarget_assembly=\"UnityModManager/UnityModManager.dll\"\n"), true),
-            ],
-            launch_option: Some("./run.sh %command%".into()),
-            dotnet: None,
-        };
+            let mut g = game(root);
+            g.name = "A Dance of Fire and Ice".into();
+            g.module = "adofai".into();
+            let boot = || crate::game::BootstrapPlan {
+                version: "26.1.3".into(),
+                files: vec![
+                    ("UnityModManager/UnityModManager.dll".into(), std::borrow::Cow::Borrowed(b"neoumm-dll"), false),
+                    ("libdoorstop.so".into(), std::borrow::Cow::Borrowed(b"neo-doorstop"), false),
+                    ("run.sh".into(), std::borrow::Cow::Borrowed(b"#!/bin/sh\ntarget_assembly=\"UnityModManager/UnityModManager.dll\"\n"), true),
+                ],
+                launch_option: Some("./run.sh %command%".into()),
+                dotnet: None,
+            };
 
-        let res = (|| -> Result<()> {
-            // Save casual (NeoUMM) profile, then create tournament profile and turn Vanilla UMM on for it.
-            profile_save(&g, "casual")?;
-            profile_save(&g, "tournament")?;
-            assert!(matches!(set_vanilla_umm(&g, true, &boot)?, Outcome::Done(_)));
-            let st = state::load(root)?;
-            assert!(st.vanilla_umm);
-            assert!(st.profiles["tournament"].vanilla_umm);
-            assert!(!st.profiles["casual"].vanilla_umm);
-            assert!(!root.join("UnityModManager").exists());
-            assert_eq!(crate::vanilla_umm::installed_version(root, g.platform).as_deref(), Some("0.34.0"));
+            let assert_no_neoumm_in_game = |root: &Path| {
+                assert!(!root.join("NeoUMM").exists(), "<game>/NeoUMM must not exist while Vanilla UMM is active");
+                assert!(!root.join("UnityModManager").exists(), "<game>/UnityModManager must not exist while Vanilla UMM is active");
+                let leaks: Vec<String> = fsx::entries_under(root)
+                    .into_iter()
+                    .filter(|p| p.to_ascii_lowercase().contains("neoumm"))
+                    .collect();
+                assert!(leaks.is_empty(), "found NeoUMM traces in game folder: {leaks:?}");
+            };
 
-            // Switching to casual restores NeoUMM and removes official UMM.
-            assert!(matches!(profile_apply(&g, "casual", &boot)?, Outcome::Done(_)));
-            let st = state::load(root)?;
-            assert!(!st.vanilla_umm);
-            assert!(root.join("UnityModManager/UnityModManager.dll").is_file());
-            assert!(crate::vanilla_umm::installed_version(root, g.platform).is_none());
+            let res = (|| -> Result<()> {
+                // Save casual (NeoUMM) profile, then create tournament profile and turn Vanilla UMM on for it.
+                profile_save(&g, "casual")?;
+                profile_save(&g, "tournament")?;
+                let enable_tx = match set_vanilla_umm(&g, true, &boot)? {
+                    Outcome::Done(id) => id,
+                    o => panic!("expected Done, got {o:?}"),
+                };
+                let st = state::load(root)?;
+                assert!(st.vanilla_umm);
+                assert!(st.profiles["tournament"].vanilla_umm);
+                assert!(!st.profiles["casual"].vanilla_umm);
+                assert_no_neoumm_in_game(root);
+                assert!(crate::external_data_dir(root).join("state.lock").is_file());
+                assert_eq!(crate::vanilla_umm::installed_version(root, g.platform).as_deref(), Some("0.34.0"));
 
-            // While running, switching to tournament queues Op::Profile; at_boot defers it because loader changes.
-            g.processes = vec![std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()];
-            assert_eq!(profile_apply(&g, "tournament", &boot)?, Outcome::Pending);
-            assert_eq!(apply_pending(&g, &boot, true)?, 0);
-            assert_eq!(pending::load(root).ops.len(), 1);
+                // Operations while Vanilla UMM is active (mod toggle, install, profile save) must keep <game>/NeoUMM absent.
+                set_enabled(&g, "Mods/A", false)?;
+                assert!(root.join("Mods/A/Info.json.disabled").is_file());
+                assert_no_neoumm_in_game(root);
+                set_enabled(&g, "Mods/A", true)?;
+                let b = stage_files(root, "b", &[("Mods/B/Info.json", r#"{"Id":"B"}"#), ("Mods/B/B.dll", "b")]);
+                apply_install(root, "b", b)?;
+                assert!(root.join("Mods/B/B.dll").is_file());
+                assert_no_neoumm_in_game(root);
+                uninstall(&g, "b")?;
+                assert_no_neoumm_in_game(root);
 
-            // After closing, apply_pending switches to tournament + installs official UMM.
-            g.processes = vec!["neoumm-no-such-process".into()];
-            assert_eq!(apply_pending(&g, &boot, false)?, 1);
-            assert!(state::load(root)?.vanilla_umm);
-            assert_eq!(crate::vanilla_umm::installed_version(root, g.platform).as_deref(), Some("0.34.0"));
-            Ok(())
-        })();
+                // Save a Vanilla UMM Params.xml and switch to casual -> restores NeoUMM + Params.xml + moves NeoUMM/ back into game.
+                let mgr = root.join("A Dance of Fire and Ice_Data/Managed/UnityModManager");
+                fs::write(mgr.join("Params.xml"), b"<Param>vanilla</Param>")?;
+                assert!(matches!(profile_apply(&g, "casual", &boot)?, Outcome::Done(_)));
+                let st = state::load(root)?;
+                assert!(!st.vanilla_umm);
+                assert!(root.join("UnityModManager/UnityModManager.dll").is_file());
+                assert_eq!(fs::read(root.join("UnityModManager/Params.xml"))?, b"<Param>neoumm</Param>");
+                assert!(root.join("NeoUMM/state.lock").is_file());
+                assert!(!crate::external_data_dir(root).exists());
+                assert!(crate::vanilla_umm::installed_version(root, g.platform).is_none());
 
-        // SAFETY: restore env var.
-        unsafe {
-            match prev_url {
-                Some(v) => std::env::set_var("NEOUMM_VANILLA_UMM_URL", v),
-                None => std::env::remove_var("NEOUMM_VANILLA_UMM_URL"),
+                // While running, switching to tournament queues Op::Profile; at_boot defers it because loader changes.
+                g.processes = vec![std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()];
+                assert_eq!(profile_apply(&g, "tournament", &boot)?, Outcome::Pending);
+                assert_eq!(apply_pending(&g, &boot, true)?, 0);
+                assert_eq!(pending::load(root).ops.len(), 1);
+
+                // After closing, apply_pending switches to tournament + installs official UMM + moves NeoUMM/ outside game.
+                g.processes = vec!["neoumm-no-such-process".into()];
+                assert_eq!(apply_pending(&g, &boot, false)?, 1);
+                assert!(state::load(root)?.vanilla_umm);
+                assert_eq!(crate::vanilla_umm::installed_version(root, g.platform).as_deref(), Some("0.34.0"));
+                assert_eq!(fs::read(mgr.join("Params.xml"))?, b"<Param>vanilla</Param>");
+                assert_no_neoumm_in_game(root);
+
+                // Reverting back to enable_tx restores NeoUMM and moves NeoUMM/ back into the game folder.
+                crate::journal::revert(root, &enable_tx)?;
+                assert!(!state::load(root)?.vanilla_umm);
+                assert!(root.join("UnityModManager/UnityModManager.dll").is_file());
+                assert!(root.join("NeoUMM/state.lock").is_file());
+                assert!(!crate::external_data_dir(root).exists());
+                assert!(crate::vanilla_umm::installed_version(root, g.platform).is_none());
+
+                // Legacy 26.1.4 layout (vanilla_umm=true already in <game>/NeoUMM/state.lock + official UMM installed):
+                // calling set_vanilla_umm(true) relocates <game>/NeoUMM/ outside the game folder cleanly.
+                assert!(matches!(set_vanilla_umm(&g, true, &boot)?, Outcome::Done(_)));
+                fs::rename(crate::external_data_dir(root), root.join("NeoUMM"))?;
+                assert!(root.join("NeoUMM/state.lock").is_file());
+                assert!(matches!(set_vanilla_umm(&g, true, &boot)?, Outcome::Done(_)));
+                assert_no_neoumm_in_game(root);
+                assert!(crate::external_data_dir(root).join("state.lock").is_file());
+                Ok(())
+            })();
+
+            // SAFETY: restore env var.
+            unsafe {
+                match prev_url {
+                    Some(v) => std::env::set_var("NEOUMM_VANILLA_UMM_URL", v),
+                    None => std::env::remove_var("NEOUMM_VANILLA_UMM_URL"),
+                }
             }
-        }
-        res.unwrap();
+            res.unwrap();
+        });
     }
 }

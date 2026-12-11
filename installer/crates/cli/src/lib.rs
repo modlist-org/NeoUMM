@@ -435,7 +435,7 @@ pub fn run() -> Result<()> {
             for t in journal::revert(&g.root, id)? {
                 println!("reverted {} {}", t.id, t.description);
                 for c in &t.conflicts {
-                    println!("  changed since, set aside in NeoUMM/journal/{}/conflicts/: {c}", t.id);
+                    println!("  changed since, set aside in {}/{}/conflicts/: {c}", journal::journal_dir(&g.root).display(), t.id);
                 }
             }
         }
@@ -641,6 +641,9 @@ pub fn run() -> Result<()> {
                 for _ in 0..10 {
                     match ops::apply_pending(&g, &|| m.bootstrap(&g), false) {
                         Ok(n) => {
+                            if neoumm_core::game::runtime_version(&g.root, g.runtime).is_some() {
+                                let _ = neoumm_core::game::install_helper(&g.root);
+                            }
                             println!("applied {n} pending change(s)");
                             return Ok(());
                         }
@@ -653,6 +656,9 @@ pub fn run() -> Result<()> {
                 return Err(last.unwrap());
             }
             let n = ops::apply_pending(&g, &|| m.bootstrap(&g), *boot)?;
+            if !*boot && neoumm_core::game::runtime_version(&g.root, g.runtime).is_some() {
+                let _ = neoumm_core::game::install_helper(&g.root);
+            }
             println!("applied {n} pending change(s)");
         }
         Cmd::Check => {

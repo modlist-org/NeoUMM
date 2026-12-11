@@ -210,6 +210,9 @@ impl App {
         let seq = self.scan_seq;
         self.job(t!("job.reading_folder"), move || {
             let _ = journal::recover(&g.root);
+            if !g.running() {
+                let _ = neoumm_core::sync_data_location(&g.root);
+            }
             let setup = module_of(&g).scan_existing(&g);
             let plan = module_of(&g).migrate(&g, &setup);
             let boot = module_of(&g).bootstrap(&g);
@@ -352,7 +355,7 @@ fn setup(s: &mut App, waker: Waker) {
         let (mut last, mut queue) = (None, None);
         loop {
             let g = watch.lock().unwrap().clone();
-            let stamp = g.as_ref().map(|g| (g.root.clone(), std::fs::metadata(neoumm_core::fsx::join(&g.root, pending::FILE)).and_then(|m| m.modified()).ok()));
+            let stamp = g.as_ref().map(|g| (g.root.clone(), std::fs::metadata(pending::path(&g.root)).and_then(|m| m.modified()).ok()));
             // Only a change within one game: the first look, or another game picked, is no news.
             let changed = matches!((&queue, &stamp), (Some((a, x)), Some((b, y))) if a == b && x != y);
             queue = stamp;

@@ -28,10 +28,14 @@ pub struct Pending {
 
 pub const FILE: &str = "NeoUMM/pending.json";
 
+pub fn path(root: &Path) -> std::path::PathBuf {
+    crate::data_dir(root).join("pending.json")
+}
+
 /// Waits until no other pending-queue operation runs in this game folder. Separate from `NeoUMM/lock`
 /// so `apply_pending` can hold this lock while calling `Tx::begin`.
 pub fn lock(root: &Path) -> Result<fs::File> {
-    let dir = root.join(crate::DATA_DIR);
+    let dir = crate::data_dir(root);
     fs::create_dir_all(&dir)?;
     let f = fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join("pending.lock"))?;
     f.lock().context("lock pending queue")?;
@@ -39,7 +43,7 @@ pub fn lock(root: &Path) -> Result<fs::File> {
 }
 
 pub fn load(root: &Path) -> Pending {
-    fsx::read_json(&fsx::join(root, FILE)).unwrap_or(Pending { schema: crate::SCHEMA, ops: Vec::new() })
+    fsx::read_json(&path(root)).unwrap_or(Pending { schema: crate::SCHEMA, ops: Vec::new() })
 }
 
 pub fn push(root: &Path, op: Op) -> Result<()> {
@@ -47,11 +51,11 @@ pub fn push(root: &Path, op: Op) -> Result<()> {
     let mut p = load(root);
     p.schema = crate::SCHEMA;
     p.ops.push(op);
-    fsx::write_json(&fsx::join(root, FILE), &p)
+    fsx::write_json(&path(root), &p)
 }
 
 pub fn clear(root: &Path) -> Result<()> {
-    let p = fsx::join(root, FILE);
+    let p = path(root);
     if p.exists() {
         std::fs::remove_file(p)?;
     }

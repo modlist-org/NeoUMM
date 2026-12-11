@@ -127,7 +127,7 @@ impl Installed {
 pub const FILE: &str = "NeoUMM/state.lock";
 
 pub fn path(root: &Path) -> PathBuf {
-    fsx::join(root, FILE)
+    crate::data_dir(root).join("state.lock")
 }
 
 /// Without the records of mods whose files were all deleted outside the installer: those aren't installed. The next
