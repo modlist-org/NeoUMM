@@ -16,17 +16,28 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 install -m 0755 "$BIN_DIR/neoumm-installer" "$APP/Contents/MacOS/neoumm-installer"
 install -m 0755 "$BIN_DIR/neoumm" "$APP/Contents/MacOS/neoumm"
 
-ICONSET="$STAGE/AppIcon.iconset"
-mkdir -p "$ICONSET"
-for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$PKG_DIR/icon.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-  double=$((size * 2))
-  if [ "$double" -le 512 ]; then
-    sips -z "$double" "$double" "$PKG_DIR/icon.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
-  fi
-done
-cp "$PKG_DIR/icon.png" "$ICONSET/icon_512x512.png"
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+if command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
+  ICONSET="$STAGE/AppIcon.iconset"
+  mkdir -p "$ICONSET"
+  for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$PKG_DIR/icon.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+    double=$((size * 2))
+    if [ "$double" -le 512 ]; then
+      sips -z "$double" "$double" "$PKG_DIR/icon.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+    fi
+  done
+  cp "$PKG_DIR/icon.png" "$ICONSET/icon_512x512.png"
+  iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+else
+  # macOS 10.7+ natively decodes PNG chunks (ic09 = 512x512 PNG) inside .icns.
+  python3 - "$PKG_DIR/icon.png" "$APP/Contents/Resources/AppIcon.icns" <<'PY'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+chunk = b"ic09" + struct.pack(">I", 8 + len(data)) + data
+with open(sys.argv[2], "wb") as f:
+    f.write(b"icns" + struct.pack(">I", 8 + len(chunk)) + chunk)
+PY
+fi
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -61,8 +72,17 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-codesign --force --deep --sign - "$APP"
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "$APP"
+else
+  rcodesign sign "$APP"
+fi
 ln -s /Applications "$STAGE/dmg/Applications"
 
 mkdir -p "$(dirname "$OUT_DMG")"
-hdiutil create -volname "NeoUMM" -srcfolder "$STAGE/dmg" -ov -format UDZO "$OUT_DMG"
+if command -v hdiutil >/dev/null 2>&1; then
+  hdiutil create -volname "NeoUMM" -srcfolder "$STAGE/dmg" -ov -format UDZO "$OUT_DMG"
+else
+  genisoimage -V "NeoUMM" -D -R -apple -no-pad -o "$STAGE/raw.iso" "$STAGE/dmg"
+  dmg "$STAGE/raw.iso" "$OUT_DMG"
+fi

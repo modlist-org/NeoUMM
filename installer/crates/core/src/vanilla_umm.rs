@@ -216,12 +216,47 @@ fn xml_unescape(s: &str) -> String {
         .replace("&apos;", "'")
 }
 
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+fn xml_escape_text(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn xml_escape_attr(s: &str) -> String {
+    xml_escape_text(s).replace('"', "&quot;")
+}
+
+/// Exact field declaration order of `UnityModManagerNet.ConsoleInstaller.GameInfo`,
+/// matching `.NET Framework 4.8`'s `XmlSerializer(typeof(GameInfo)).Serialize(new StreamWriter(path), this)`.
+const GAME_INFO_FIELDS: &[&str] = &[
+    "Folder",
+    "ModsDirectory",
+    "ModInfo",
+    "GameExe",
+    "EntryPoint",
+    "StartingPoint",
+    "UIStartingPoint",
+    "TextureReplacingPoint",
+    "SessionStartPoint",
+    "SessionStopPoint",
+    "GameVersionPoint",
+    "MinimalManagerVersion",
+    "OldPatchTarget",
+    "Comment",
+    "ExtraFilesUrl",
+    "HarmonyVersion",
+];
+
+fn render_config_xml(name: &str, fields: &[(&str, String)], crlf: bool) -> Vec<u8> {
+    let nl = if crlf { "\r\n" } else { "\n" };
+    let mut xml = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>{nl}\
+         <Config xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" Name=\"{}\">{nl}",
+        xml_escape_attr(name)
+    );
+    for (tag, val) in fields {
+        xml.push_str(&format!("  <{tag}>{}</{tag}>{nl}", xml_escape_text(val)));
+    }
+    xml.push_str("</Config>");
+    xml.into_bytes()
 }
 
 fn tag_value(block: &str, tag: &str) -> Option<String> {
@@ -313,17 +348,17 @@ fn match_game_config(g: &GameInstall, data_rel: &str, exe_rel: &str, config_byte
             }
         }
         if let Some((_, block)) = best {
+            let open_tag = block.split_once('>').map(|(h, _)| h).unwrap_or("");
+            let name = attr_value(open_tag, "Name").unwrap_or_else(|| g.name.clone());
             let harmony_2_2 = tag_value(&block, "HarmonyVersion").is_some_and(|v| v.trim() == "2.2");
             let needs_harmony_1_2 = tag_value(&block, "MinimalManagerVersion")
                 .is_some_and(|v| crate::version::compare(v.trim(), "0.22.0") == std::cmp::Ordering::Less);
-            // Official UMM's `UnityModManager.GameInfo` has `[XmlRoot("Config")]`, so standalone Config.xml uses `<Config>`.
-            let body = block
-                .strip_prefix("<GameInfo")
-                .and_then(|s| s.strip_suffix("</GameInfo>"))
-                .map(|inner| format!("<Config{inner}</Config>"))
-                .unwrap_or(block);
-            let xml = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n{body}\n");
-            return MatchedGame { config_xml: xml.into_bytes(), harmony_2_2, needs_harmony_1_2 };
+            let fields: Vec<(&str, String)> = GAME_INFO_FIELDS
+                .iter()
+                .filter_map(|&tag| tag_value(&block, tag).map(|v| (tag, v)))
+                .collect();
+            let crlf = matches!(g.platform, Platform::Windows | Platform::Proton);
+            return MatchedGame { config_xml: render_config_xml(&name, &fields, crlf), harmony_2_2, needs_harmony_1_2 };
         }
     }
 
@@ -335,18 +370,15 @@ fn match_game_config(g: &GameInstall, data_rel: &str, exe_rel: &str, config_byte
     } else {
         "[UnityEngine.dll]UnityEngine.Canvas.cctor:Before"
     };
-    let xml = format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
-         <Config Name=\"{}\">\n\
-         \t<ModsDirectory>Mods</ModsDirectory>\n\
-         \t<ModInfo>Info.json</ModInfo>\n\
-         \t<EntryPoint>{starting_point}</EntryPoint>\n\
-         \t<StartingPoint>{starting_point}</StartingPoint>\n\
-         \t<UIStartingPoint>{starting_point}</UIStartingPoint>\n\
-         </Config>\n",
-        xml_escape(&g.name)
-    );
-    MatchedGame { config_xml: xml.into_bytes(), harmony_2_2: false, needs_harmony_1_2: false }
+    let fields = [
+        ("ModsDirectory", "Mods".to_string()),
+        ("ModInfo", "Info.json".to_string()),
+        ("EntryPoint", starting_point.to_string()),
+        ("StartingPoint", starting_point.to_string()),
+        ("UIStartingPoint", starting_point.to_string()),
+    ];
+    let crlf = matches!(g.platform, Platform::Windows | Platform::Proton);
+    MatchedGame { config_xml: render_config_xml(&g.name, &fields, crlf), harmony_2_2: false, needs_harmony_1_2: false }
 }
 
 fn read_head(path: &Path, max: usize) -> Option<Vec<u8>> {
@@ -357,19 +389,11 @@ fn read_head(path: &Path, max: usize) -> Option<Vec<u8>> {
 }
 
 fn render_unix_run_sh(raw: &[u8], target_assembly: &str, executable_name: &str) -> Vec<u8> {
-    let text = String::from_utf8_lossy(raw).replace("\r\n", "\n");
-    let mut out = String::with_capacity(text.len() + 64);
-    for line in text.lines() {
-        if line.starts_with("target_assembly=") {
-            out.push_str(&format!("target_assembly=\"{target_assembly}\"\n"));
-        } else if line.starts_with("executable_name=") {
-            out.push_str(&format!("executable_name=\"{executable_name}\"\n"));
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    out.into_bytes()
+    String::from_utf8_lossy(raw)
+        .replace("\r\n", "\n")
+        .replace("target_assembly=\"Doorstop.dll\"", &format!("target_assembly=\"{target_assembly}\""))
+        .replace("executable_name=\"\"", &format!("executable_name=\"{executable_name}\""))
+        .into_bytes()
 }
 
 /// Validates that `g` can run official Unity Mod Manager (Mono games only).
@@ -413,9 +437,7 @@ pub fn install_archive_in_tx(tx: &mut Tx, g: &GameInstall, archive: &Archive) ->
             writes.push((format!("{mgr_dir}/0Harmony-1.2.dll"), b.clone()));
         }
     }
-    if !join(&g.root, &format!("{data_rel}/Managed/System.Xml.dll")).is_file()
-        && let Some(sys_xml) = archive.files.get("system.xml.dll")
-    {
+    if let Some(sys_xml) = archive.files.get("system.xml.dll") {
         writes.push((format!("{mgr_dir}/System.Xml.dll"), sys_xml.clone()));
     }
     writes.push((format!("{mgr_dir}/Config.xml"), matched.config_xml));
@@ -593,13 +615,27 @@ pub(crate) mod tests {
         assert_eq!(installed_version(root, Platform::Windows).as_deref(), Some("0.34.0"));
         assert!(mgr.join("0Harmony.dll").is_file());
         assert!(mgr.join("dnlib.dll").is_file());
-        // System.Xml.dll already exists in Managed/, so official UMM skips copying its own copy.
-        assert!(!mgr.join("System.Xml.dll").exists());
+        // Official UMM always copies System.Xml.dll alongside its other libraryFiles.
+        assert!(mgr.join("System.Xml.dll").is_file());
         let cfg = fs::read_to_string(mgr.join("Config.xml")).unwrap();
-        assert!(cfg.contains("<Config Name=\"A Dance of Fire and Ice\">") && cfg.contains("</Config>"), "{cfg}");
-        assert!(cfg.contains("ADOStartup.Startup:Before"), "{cfg}");
+        assert_eq!(
+            cfg,
+            concat!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n",
+                "<Config xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" Name=\"A Dance of Fire and Ice\">\r\n",
+                "  <Folder>ADOFAI</Folder>\r\n",
+                "  <ModsDirectory>Mods</ModsDirectory>\r\n",
+                "  <ModInfo>Info.json</ModInfo>\r\n",
+                "  <GameExe>A Dance of Fire and Ice.exe</GameExe>\r\n",
+                "  <EntryPoint>[UnityEngine.CoreModule.dll]UnityEngine.MonoBehaviour.cctor:Before</EntryPoint>\r\n",
+                "  <StartingPoint>[Assembly-CSharp.dll]ADOStartup.Startup:Before</StartingPoint>\r\n",
+                "  <UIStartingPoint>[Assembly-CSharp.dll]ADOStartup.Startup:After</UIStartingPoint>\r\n",
+                "  <MinimalManagerVersion>0.22.14</MinimalManagerVersion>\r\n",
+                "</Config>",
+            )
+        );
         let ini = fs::read_to_string(root.join("doorstop_config.ini")).unwrap();
-        assert!(ini.contains("A Dance of Fire and Ice_Data\\Managed\\UnityModManager\\UnityModManager.dll"), "{ini}");
+        assert_eq!(ini, "[General]\r\nenabled = true\r\ntarget_assembly = A Dance of Fire and Ice_Data\\Managed\\UnityModManager\\UnityModManager.dll");
 
         // Simulate user editing Vanilla UMM Params.xml, then switch back to NeoUMM.
         fs::write(mgr.join("Params.xml"), b"<Param>vanilla</Param>").unwrap();
@@ -667,7 +703,7 @@ pub(crate) mod tests {
         tx.commit().unwrap();
 
         let cfg = fs::read_to_string(t.path().join("MyGame_Data/Managed/UnityModManager/Config.xml")).unwrap();
-        assert!(cfg.contains("<Config Name=\"My &lt;Game&gt;\">") && cfg.contains("</Config>"), "{cfg}");
+        assert!(cfg.contains("Name=\"My &lt;Game&gt;\">") && cfg.ends_with("</Config>"), "{cfg}");
         assert!(cfg.contains("UnityEngine.Canvas.cctor:Before"), "{cfg}");
 
         g.runtime = Runtime::Il2cpp;

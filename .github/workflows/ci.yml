@@ -123,11 +123,10 @@ jobs:
         include:
           # Built with zig targeting glibc 2.28 on Ubuntu 22.04 so older Linux distros work.
           - { platform: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, build_target: x86_64-unknown-linux-gnu.2.28, zig: true }
-          # Cross-built with zig, as the README does it.
+          # Cross-built with zig on Ubuntu 22.04 (no Windows/macOS runners needed).
           - { platform: windows-x64, os: ubuntu-22.04, target: x86_64-pc-windows-gnu, zig: true, ext: .exe }
-          - { platform: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
-          # The arm64 runner has the macOS SDK, so the Intel build is a cross-build there.
-          - { platform: macos-x64, os: macos-latest, target: x86_64-apple-darwin }
+          - { platform: macos-arm64, os: ubuntu-22.04, target: aarch64-apple-darwin, zig: true }
+          - { platform: macos-x64, os: ubuntu-22.04, target: x86_64-apple-darwin, zig: true }
     defaults:
       run:
         working-directory: installer
@@ -152,6 +151,51 @@ jobs:
         run: |
           SUDO=$([ "$(id -u)" -ne 0 ] && command -v sudo || true)
           $SUDO apt-get update && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nsis
+
+      - name: macOS cross-build SDK and packagers
+        if: startsWith(matrix.platform, 'macos-')
+        working-directory: .
+        run: |
+          SUDO=$([ "$(id -u)" -ne 0 ] && command -v sudo || true)
+          $SUDO apt-get update && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends genisoimage cmake build-essential zlib1g-dev
+
+      - name: Cache macOS SDK and signing/DMG tools
+        if: startsWith(matrix.platform, 'macos-')
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/neoumm-macos-sdk
+            ~/.cache/neoumm-macos-tools
+          key: macos-cross-sdk15.5-rcodesign0.29.0-dmg-v1
+
+      - name: Prepare macOS SDK, rcodesign, and dmg
+        if: startsWith(matrix.platform, 'macos-')
+        working-directory: .
+        shell: bash
+        run: |
+          SDK_CACHE="$HOME/.cache/neoumm-macos-sdk"
+          TOOLS="$HOME/.cache/neoumm-macos-tools"
+          mkdir -p "$SDK_CACHE" "$TOOLS"
+          if [ ! -d "$SDK_CACHE/MacOSX15.5.sdk" ]; then
+            curl -fsSL https://github.com/joseluisq/macosx-sdks/releases/download/15.5/MacOSX15.5.sdk.tar.xz | tar -xJ -C "$SDK_CACHE"
+          fi
+          if [ ! -x "$TOOLS/rcodesign" ]; then
+            TMP=$(mktemp -d)
+            curl -fsSL https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz | tar -xz -C "$TMP"
+            install -m 0755 "$TMP"/apple-codesign-*/rcodesign "$TOOLS/rcodesign"
+            rm -rf "$TMP"
+          fi
+          if [ ! -x "$TOOLS/dmg" ]; then
+            TMP=$(mktemp -d)
+            git clone --depth 1 https://github.com/fanquake/libdmg-hfsplus.git "$TMP/libdmg-hfsplus"
+            cmake -S "$TMP/libdmg-hfsplus" -B "$TMP/build"
+            cmake --build "$TMP/build" --target dmg-bin -j"$(nproc)"
+            install -m 0755 "$TMP/build/dmg/dmg" "$TOOLS/dmg"
+            rm -rf "$TMP"
+          fi
+          echo "SDKROOT=$SDK_CACHE/MacOSX15.5.sdk" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+          echo "$TOOLS" >> "$GITHUB_PATH"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -210,6 +254,11 @@ jobs:
           mkdir -p ../out
           VERSION=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' ../UnityModManager/UnityModManager.csproj | head -n 1)
           BIN_DIR="$(pwd)/target/${{ matrix.target }}/release"
+          if [[ "${{ matrix.platform }}" == macos-* ]]; then
+            # Ad-hoc sign bare Mach-O binaries too so self-update replacements run on Apple Silicon.
+            rcodesign sign "$BIN_DIR/neoumm-installer"
+            rcodesign sign "$BIN_DIR/neoumm"
+          fi
           for name in neoumm-installer neoumm; do
             cp "$BIN_DIR/$name${{ matrix.ext }}" "../out/$name-${{ matrix.platform }}${{ matrix.ext }}"
           done
