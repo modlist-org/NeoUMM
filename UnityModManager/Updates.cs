@@ -196,6 +196,7 @@ namespace UnityModManagerNet
 
 #if IL2CPP
         private static readonly HttpClient httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        private static readonly System.Collections.Concurrent.ConcurrentQueue<Action> updateResponses = new System.Collections.Concurrent.ConcurrentQueue<Action>();
 
         private static void DownloadStringAsync(string url, Action<string, string> handler)
         {
@@ -235,8 +236,11 @@ namespace UnityModManagerNet
                         return;
                     }
                     var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    Params.LastUpdateCheck = DateTime.Now;
-                    handler(body, orgUrl);
+                    updateResponses.Enqueue(() =>
+                    {
+                        Params.LastUpdateCheck = DateTime.Now;
+                        handler(body, orgUrl);
+                    });
                 }
                 catch (Exception e)
                 {

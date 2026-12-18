@@ -39,6 +39,8 @@ namespace UnityModManagerNet
         /// List of all mods
         /// </summary>
         public static readonly List<ModEntry> modEntries = new List<ModEntry>();
+        // Only the UI subscribes. Loading its type here breaks games with stripped UI modules.
+        static Action modListChanging;
 
         /// <summary>
         /// Path to Mods folder
@@ -101,6 +103,10 @@ namespace UnityModManagerNet
 
         internal static void TickUpdate(float deltaTime)
         {
+#if IL2CPP
+            while (updateResponses.TryDequeue(out var apply))
+                apply();
+#endif
             HotReload.Poll();
             foreach (var mod in modEntries)
             {
@@ -850,9 +856,22 @@ namespace UnityModManagerNet
 
                 foreach (string dir in Directory.GetDirectories(modsPath))
                 {
-                    var mod = ReadMod(dir, id => mods.ContainsKey(id));
-                    if (mod != null)
-                        mods.Add(mod.Info.Id, mod);
+                    try
+                    {
+                        var json = ReadManifest(dir);
+                        if (json == null)
+                            continue;
+                        countMods++;
+                        var mod = ReadMod(dir, json);
+                        if (mods.ContainsKey(mod.Info.Id))
+                            Logger.Error($"Id '{mod.Info.Id}' already uses another mod.");
+                        else
+                            mods.Add(mod.Info.Id, mod);
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.LogException(dir, e);
+                    }
                 }
 
                 if (mods.Count > 0)
@@ -867,53 +886,27 @@ namespace UnityModManagerNet
             }
         }
 
-        /// <summary>
-        /// Reads one mod folder's Info.json; null when it has none or it can't be used.
-        /// </summary>
-        static ModEntry ReadMod(string dir, Func<string, bool> idTaken)
+        static string ReadManifest(string dir)
         {
             string jsonPath = Path.Combine(dir, Config.ModInfo);
             if (!File.Exists(jsonPath))
-            {
                 jsonPath = Path.Combine(dir, Config.ModInfo.ToLowerInvariant());
-            }
-            if (!File.Exists(jsonPath))
-                return null;
-
-            countMods++;
-            Logger.Log($"Reading file '{jsonPath}'.");
-            try
-            {
-                ModInfo modInfo = TinyJson.JSONParser.FromJson<ModInfo>(File.ReadAllText(jsonPath));
-                if (modInfo == null || string.IsNullOrEmpty(modInfo.Id))
-                {
-                    Logger.Error($"Id is null.");
-                    return null;
-                }
-                if (idTaken(modInfo.Id))
-                {
-                    Logger.Error($"Id '{modInfo.Id}' already uses another mod.");
-                    return null;
-                }
-                if (string.IsNullOrEmpty(modInfo.AssemblyName))
-                {
-                    if (File.Exists(Path.Combine(dir, modInfo.Id + ".dll")))
-                    {
-                        modInfo.AssemblyName = modInfo.Id + ".dll";
-                    }
-                }
-
-                return new ModEntry(modInfo, dir + Path.DirectorySeparatorChar);
-            }
-            catch (Exception exception)
-            {
-                Logger.Error($"Error parsing file '{jsonPath}'.");
-                Logger.LogException(exception);
-                return null;
-            }
+            return File.Exists(jsonPath) ? File.ReadAllText(jsonPath) : null;
         }
 
-        private static void DFS(string id, Dictionary<string, ModEntry> mods, HashSet<string> visited)
+        static ModEntry ReadMod(string dir, string json)
+        {
+            var info = TinyJson.JSONParser.FromJson<ModInfo>(json, checkFields: true);
+            if (info == null || string.IsNullOrEmpty(info.Id?.Trim()))
+                throw new InvalidDataException("Missing mod ID.");
+            if (info.Requirements != null && info.Requirements.Any(id => string.IsNullOrEmpty(id?.Trim())))
+                throw new InvalidDataException("Missing required mod ID.");
+            if (string.IsNullOrEmpty(info.AssemblyName) && File.Exists(Path.Combine(dir, info.Id + ".dll")))
+                info.AssemblyName = info.Id + ".dll";
+            return new ModEntry(info, dir + Path.DirectorySeparatorChar) { Manifest = json };
+        }
+
+        private static void DFS(string id, Dictionary<string, ModEntry> mods, HashSet<string> visited, List<ModEntry> sorted)
         {
             // Marked before recursing so a dependency cycle terminates instead of overflowing the stack.
             if (!visited.Add(id))
@@ -923,28 +916,31 @@ namespace UnityModManagerNet
             foreach (var req in mods[id].Requirements.Keys)
             {
                 if (mods.ContainsKey(req))
-                    DFS(req, mods, visited);
+                    DFS(req, mods, visited, sorted);
             }
             foreach (var req in mods[id].LoadAfter)
             {
-                if (mods.ContainsKey(req))
-                    DFS(req, mods, visited);
+                if (!string.IsNullOrEmpty(req) && mods.ContainsKey(req))
+                    DFS(req, mods, visited, sorted);
             }
-            modEntries.Add(mods[id]);
+            sorted.Add(mods[id]);
         }
 
         private static void TopoSort(Dictionary<string, ModEntry> mods)
         {
             var visited = new HashSet<string>();
+            var sorted = new List<ModEntry>(mods.Count);
             foreach (var id in mods.Keys)
             {
-                DFS(id, mods, visited);
+                DFS(id, mods, visited, sorted);
             }
+            modEntries.Clear();
+            modEntries.AddRange(sorted);
         }
 
         public static ModEntry FindMod(string id)
         {
-            return modEntries.FirstOrDefault(x => x.Info.Id == id);
+            return modEntries.Find(x => x?.Info.Id == id);
         }
 
         public static Version GetVersion()
@@ -957,17 +953,8 @@ namespace UnityModManagerNet
             Params.Save();
             foreach (var mod in modEntries)
             {
-                if (mod.Active && mod.OnSaveGUI != null)
-                {
-                    try
-                    {
-                        mod.OnSaveGUI(mod);
-                    }
-                    catch (Exception e)
-                    {
-                        mod.Logger.LogException("OnSaveGUI", e);
-                    }
-                }
+                if (mod.Active)
+                    mod.SaveBeforeUnload();
             }
             Melons.SavePreferences();
         }

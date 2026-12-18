@@ -46,6 +46,7 @@
   "mods.no_match": "No mods match “{{query}}”",
   "mods.update_to": "Update {{version}}",
   "mods.failed": "Failed to load",
+  "mods.save_failed": "Could not save settings",
   "mods.off_after_restart": "Off after restart",
   "mods.not_loaded": "Not loaded",
   "mods.home_page": "Home page",

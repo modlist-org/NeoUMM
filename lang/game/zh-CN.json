@@ -44,6 +44,7 @@
   "mods.no_match": "没有与“{{query}}”匹配的模组",
   "mods.update_to": "更新 {{version}}",
   "mods.failed": "加载失败",
+  "mods.save_failed": "设置保存失败",
   "mods.off_after_restart": "重启后关闭",
   "mods.not_loaded": "未加载",
   "mods.home_page": "主页",

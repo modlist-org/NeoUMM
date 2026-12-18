@@ -2,208 +2,182 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using UnityEngine;
 
 namespace UnityModManagerNet
 {
     public partial class UnityModManager
     {
-        /// <summary>
-        /// Hot add, reload and unload: watches the Mods folder while the game runs. A new mod folder loads, a mod
-        /// whose dll changes reloads, and a mod whose folder goes away unloads. A change only counts once it holds
-        /// still for one scan, so a build or copy still writing is left alone.
-        /// </summary>
         static class HotReload
         {
-            // ponytail: polls every 2 s on the main thread; a FileSystemWatcher if many mods make the scan show up.
             const float Interval = 2f;
+            const string Removed = "removed";
             static float sNextScan;
-            // Dll path to the stamp it had when last loaded.
-            static readonly Dictionary<string, long> sLoaded = new Dictionary<string, long>();
-            // Changes seen in the last scan and in this one. A change seen in one scan but not the next is forgotten,
-            // so missing, present, missing again starts over.
-            static Dictionary<string, long> sPending = new Dictionary<string, long>();
-            static Dictionary<string, long> sNext;
-            // New folders that could not be used, until they change again.
-            static readonly Dictionary<string, long> sRejected = new Dictionary<string, long>();
-            // Mods whose folder went away but that refused to unload, until the folder comes back.
-            static readonly HashSet<ModEntry> sRefused = new HashSet<ModEntry>();
+            static readonly StringComparer Paths = Path.DirectorySeparatorChar == '\\'
+                ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            static Dictionary<string, string> sPrevious = new Dictionary<string, string>(Paths);
+            internal static bool Scanning { get; private set; }
 
             internal static void Poll()
             {
                 if (!started || !Params.HotReload || string.IsNullOrEmpty(modsPath) || Time.realtimeSinceStartup < sNextScan)
                     return;
                 sNextScan = Time.realtimeSinceStartup + Interval;
-                try
-                {
-                    Scan();
-                }
-                catch (Exception e)
-                {
-                    Logger.LogException("HotReload", e);
-                }
+                try { Scan(); }
+                catch (Exception e) { Logger.LogException("HotReload", e); }
+            }
+
+            internal static string Digest(Stream stream)
+            {
+                using (var hash = SHA256.Create())
+                    return Convert.ToBase64String(hash.ComputeHash(stream));
+            }
+
+            internal static string Fingerprint(ModEntry mod)
+            {
+                if (!mod.HasAssembly)
+                    return "";
+                var path = mod.AssemblyPath;
+                if (!File.Exists(path))
+                    return null;
+                using (var stream = File.OpenRead(path))
+                    return Digest(stream);
             }
 
             internal static void Scan()
             {
-                sNext = new Dictionary<string, long>();
+                if (Scanning)
+                    return;
+                Scanning = true;
+                var next = new Dictionary<string, string>(Paths);
                 try
                 {
-                    var up = new List<ModEntry>();
-                    ScanMods(up);
-                    AddFolders(up);
-                    RetryDependents(up);
+                    var dirs = new HashSet<string>(Directory.GetDirectories(modsPath), Paths);
+                    var known = new Dictionary<string, ModEntry>(Paths);
+                    var ready = new Dictionary<ModEntry, string>();
+                    foreach (var mod in modEntries.ToArray())
+                    {
+                        var dir = mod.Path.TrimEnd(Path.DirectorySeparatorChar);
+                        known[dir] = mod;
+                        if (dirs.Contains(dir))
+                            continue;
+                        if (Directory.Exists(dir))
+                        {
+                            dirs.Add(dir);
+                            continue;
+                        }
+                        mod.InstallationMissing = true;
+                        next[dir] = null;
+                        if (sPrevious.TryGetValue(dir, out var before) && before == null && mod.RefusedChange != Removed)
+                        {
+                            try { Remove(mod, Removed); }
+                            catch (Exception e) { mod.Logger.LogException("Removing mod", e); }
+                        }
+                    }
+
+                    bool sort = false;
+                    foreach (var dir in dirs)
+                    {
+                        try
+                        {
+                            known.TryGetValue(dir, out var old);
+                            if (old?.RefusedChange == Removed)
+                                old.RefusedChange = null;
+                            var json = old != null && old.Manifest == null ? null : ReadManifest(dir);
+                            if (json == null && (old == null || old.Manifest != null))
+                            {
+                                if (old != null)
+                                    old.InstallationMissing = true;
+                                continue;
+                            }
+                            var mod = old;
+                            if (old == null || old.Manifest != json)
+                            {
+                                mod = old?.PendingReplacement;
+                                if (mod == null || mod.Manifest != json)
+                                    mod = ReadMod(dir, json);
+                            }
+                            else
+                                old.PendingReplacement = null;
+                            var digest = Fingerprint(mod);
+                            var stamp = json + "\0" + mod.AssemblyPath + "\0" + digest;
+                            if (mod.InstallationMissing)
+                                stamp += "\0reinstalled";
+                            next[dir] = stamp;
+                            if (!sPrevious.TryGetValue(dir, out var previous) || previous != stamp)
+                            {
+                                if (old != null)
+                                    old.RefusedChange = null;
+                                continue;
+                            }
+                            if (old != null && old.RefusedChange != null && old.RefusedChange == (old == mod ? digest : stamp))
+                                continue;
+
+                            if (mod != old)
+                            {
+                                var owner = FindMod(mod.Info.Id);
+                                if (owner != null && owner != old)
+                                    continue;
+                                var saved = Params.ModParams.Find(p => p.Id == mod.Info.Id);
+                                mod.Enabled = owner?.Enabled ?? saved?.Enabled ?? true;
+                                mod.Hotkey = owner?.Hotkey ?? saved?.Hotkey ?? new KeyBinding();
+                                if (old != null)
+                                {
+                                    // A replacement must be usable before we give up the running installation.
+                                    if (old.Started && mod.Enabled)
+                                    {
+                                        // Reuse the validated image if a dependent's settings cannot be saved yet.
+                                        old.PendingReplacement = mod;
+                                        if (digest == null || !mod.ReadyToStart(false, old))
+                                            continue;
+                                        if (!mod.Prepare(digest, old))
+                                        {
+                                            if (mod.FailedDigest == digest)
+                                                old.RefusedChange = stamp;
+                                            continue;
+                                        }
+                                    }
+                                    if (!Remove(old, stamp))
+                                        continue;
+                                    old.PendingReplacement = null;
+                                }
+                                modListChanging?.Invoke();
+                                modEntries.Add(mod);
+                                countMods++;
+                                sort = true;
+                            }
+                            ready[mod] = digest;
+                        }
+                        catch (Exception e) { Logger.LogException(dir, e); }
+                    }
+                    if (sort)
+                        TopoSort(modEntries.ToDictionary(m => m.Info.Id));
+                    // Rebuild the work list from the entries each scan. An inaccessible directory or a
+                    // requirement arriving later must never lose a pending start.
+                    foreach (var mod in modEntries.ToArray())
+                    {
+                        if (!mod.Enabled || !ready.TryGetValue(mod, out var digest))
+                            continue;
+                        try { mod.ApplyStableChange(digest); }
+                        catch (Exception e) { mod.Logger.LogException("HotReload", e); }
+                    }
                 }
                 finally
                 {
-                    sPending = sNext;
+                    sPrevious = next;
+                    Scanning = false;
                 }
             }
 
-            static void ScanMods(List<ModEntry> up)
+            static bool Remove(ModEntry mod, string change)
             {
-                foreach (var mod in modEntries.ToArray())
-                {
-                    var dir = mod.Path.TrimEnd(Path.DirectorySeparatorChar);
-                    if (!Directory.Exists(dir))
-                    {
-                        if (!sRefused.Contains(mod) && Settled(dir, 0))
-                            Remove(mod);
-                        continue;
-                    }
-                    sRefused.Remove(mod);
-                    if (!mod.HasAssembly)
-                        continue;
-                    if (string.IsNullOrEmpty(mod.Info.AssemblyName))
-                    {
-                        // Info.json came before its dll: take the name ReadMod would have, once the dll holds still.
-                        var late = Path.Combine(dir, mod.Info.Id + ".dll");
-                        var lateStamp = Stamp(late);
-                        if (lateStamp == 0 || !Settled(late, lateStamp))
-                            continue;
-                        mod.Info.AssemblyName = mod.Info.Id + ".dll";
-                        sLoaded[late] = lateStamp;
-                        mod.Logger.Log("Dll arrived; loading.");
-                        mod.RetryLoad();
-                        if (mod.Active)
-                            up.Add(mod);
-                        continue;
-                    }
-                    var dll = Path.Combine(dir, mod.Info.AssemblyName);
-                    var stamp = Stamp(dll);
-                    if (!sLoaded.TryGetValue(dll, out var loaded))
-                    {
-                        sLoaded[dll] = stamp;
-                        continue;
-                    }
-                    if (stamp != loaded && stamp != 0 && Settled(dll, stamp))
-                    {
-                        sLoaded[dll] = stamp;
-                        mod.Logger.Log("Changed on disk; hot reloading.");
-                        mod.ReloadFromDisk();
-                        if (mod.Active)
-                            up.Add(mod);
-                    }
-                }
-            }
-
-            // Every new folder is registered before any of them loads, so a mod can find a library that arrived
-            // with it.
-            static void AddFolders(List<ModEntry> up)
-            {
-                var known = new HashSet<string>(modEntries.Select(m => m.Path.TrimEnd(Path.DirectorySeparatorChar)), StringComparer.OrdinalIgnoreCase);
-                var added = new List<ModEntry>();
-                foreach (var dir in Directory.GetDirectories(modsPath))
-                {
-                    if (known.Contains(dir))
-                        continue;
-                    var stamp = FolderStamp(dir);
-                    if (stamp == 0 || sRejected.TryGetValue(dir, out var rejected) && rejected == stamp || !Settled(dir, stamp))
-                        continue;
-                    var mod = ReadMod(dir, id => FindMod(id) != null);
-                    if (mod == null)
-                    {
-                        sRejected[dir] = stamp;
-                        continue;
-                    }
-                    sRejected.Remove(dir);
-                    var saved = Params.ModParams.Find(x => x.Id == mod.Info.Id);
-                    if (saved != null)
-                    {
-                        mod.Enabled = saved.Enabled;
-                        mod.Hotkey = saved.Hotkey ?? new KeyBinding();
-                    }
-                    modEntries.Add(mod);
-                    mod.Logger.Log("New mod folder; hot adding.");
-                    added.Add(mod);
-                }
-                foreach (var mod in added)
-                {
-                    if (mod.Enabled)
-                        mod.Active = true;
-                    if (mod.Active)
-                        up.Add(mod);
-                }
-            }
-
-            // Mods waiting for one that came up get another try, and so on down the chain: App waits for Middle,
-            // which waits for Lib. Each mod is tried again once it has a requirement that came up; disabled mods stay
-            // off (RetryLoad skips them), and the seen set ends requirement cycles.
-            static void RetryDependents(List<ModEntry> up)
-            {
-                var queue = new Queue<ModEntry>(up);
-                var seen = new HashSet<ModEntry>(up);
-                while (queue.Count > 0)
-                {
-                    var id = queue.Dequeue().Info.Id;
-                    foreach (var mod in modEntries.ToArray())
-                    {
-                        if (seen.Contains(mod) || !mod.Requirements.ContainsKey(id))
-                            continue;
-                        mod.RetryLoad();
-                        if (mod.Active && seen.Add(mod))
-                            queue.Enqueue(mod);
-                    }
-                }
-            }
-
-            static void Remove(ModEntry mod)
-            {
-                mod.Logger.Log("Folder removed; hot unloading.");
-                if (!mod.Unload())
-                {
-                    sRefused.Add(mod);
-                    return;
-                }
+                if (!mod.UnloadForChange(change))
+                    return false;
+                Params.Remember(mod);
                 modEntries.Remove(mod);
                 countMods--;
-                UI.Instance?.ResetModSettings();
-            }
-
-            // True once a changed stamp is the same as in the scan before.
-            static bool Settled(string key, long stamp)
-            {
-                sNext[key] = stamp;
-                if (sPending.TryGetValue(key, out var pending) && pending == stamp)
-                {
-                    sNext.Remove(key);
-                    return true;
-                }
-                return false;
-            }
-
-            static long Stamp(string file)
-            {
-                var fi = new FileInfo(file);
-                return fi.Exists ? fi.LastWriteTimeUtc.Ticks ^ fi.Length : 0;
-            }
-
-            static long FolderStamp(string dir)
-            {
-                long stamp = 0;
-                foreach (var file in Directory.GetFiles(dir))
-                    stamp = stamp * 31 + Stamp(file);
-                return stamp;
+                return true;
             }
         }
     }

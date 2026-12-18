@@ -44,6 +44,7 @@
   "mods.no_match": "“{{query}}”에 맞는 모드가 없어요",
   "mods.update_to": "업데이트 {{version}}",
   "mods.failed": "로드 실패",
+  "mods.save_failed": "설정 저장 실패",
   "mods.off_after_restart": "다시 시작하면 꺼져요",
   "mods.not_loaded": "로드 안 됨",
   "mods.home_page": "홈페이지",

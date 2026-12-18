@@ -40,6 +40,8 @@ namespace UnityModManagerNet
                 var filepath = data.GetPath(modEntry);
                 try
                 {
+                    if (!modEntry.OwnsSettings)
+                        return;
                     var serializer = attributes == null ? new XmlSerializer(data.GetType()) : new XmlSerializer(data.GetType(), attributes);
                     Utils.WriteAtomic(filepath, stream =>
                     {
@@ -48,9 +50,13 @@ namespace UnityModManagerNet
                             serializer.Serialize(writer, data);
                         }
                     });
+                    // A later write in the same callback must not hide an earlier failure.
+                    if (!modEntry.SavingSettings)
+                        modEntry.SaveFailed = false;
                 }
                 catch (Exception e)
                 {
+                    modEntry.SaveFailed = true;
                     modEntry.Logger.Error($"Can't save {filepath}.");
                     modEntry.Logger.LogException(e);
                 }

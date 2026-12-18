@@ -517,6 +517,23 @@ namespace Il2CppRuntime.Tests
                     Assert.Contains("FINISH.", logText);
                     Assert.Contains("skipping in-game UI", logText);
                     Assert.DoesNotContain("StartIl2Cpp:", logText);
+
+                    var mods = (string)ummType.GetProperty("modsPath").GetValue(null);
+                    var scan = ummAsm.GetType("UnityModManagerNet.UnityModManager+HotReload")
+                        .GetMethod("Scan", BindingFlags.NonPublic | BindingFlags.Static);
+                    var find = ummType.GetMethod("FindMod");
+                    foreach (var id in new[] { "Headless", "Next" })
+                    {
+                        var dir = Directory.CreateDirectory(Path.Combine(mods, id)).FullName;
+                        File.WriteAllText(Path.Combine(dir, "Info.json"), "{\"Id\":\"" + id + "\",\"Version\":\"1.0.0\"}");
+                        scan.Invoke(null, null);
+                        scan.Invoke(null, null);
+                        Assert.NotNull(find.Invoke(null, new object[] { id }));
+                        Directory.Delete(dir, true);
+                        scan.Invoke(null, null);
+                        scan.Invoke(null, null);
+                        Assert.Null(find.Invoke(null, new object[] { id }));
+                    }
                 }
                 finally
                 {

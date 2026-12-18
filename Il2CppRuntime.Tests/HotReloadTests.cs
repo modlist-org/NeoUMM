@@ -73,6 +73,641 @@ namespace Il2CppRuntime.Tests
 
         object Find(string id) => umm.GetMethod("FindMod", Any).Invoke(null, new object[] { id });
 
+        void Stable()
+        {
+            Scan();
+            Scan();
+        }
+
+        string DllMod(string id, string extra = "", string file = "mod.dll")
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(mods, id)).FullName;
+            File.WriteAllText(Path.Combine(dir, "Info.json"),
+                $"{{\"Id\":\"{id}\",\"Version\":\"1.0.0\",\"AssemblyName\":\"{file}\",\"EntryMethod\":\"Late.Load\"{extra}}}");
+            var path = Path.Combine(dir, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            return path;
+        }
+
+        static void Build(string path, string id, Action<dnlib.DotNet.ModuleDefMD> edit = null)
+        {
+            WriteLateDll(path);
+            using var module = dnlib.DotNet.ModuleDefMD.Load(File.ReadAllBytes(path));
+            module.Assembly.Name = id;
+            edit?.Invoke(module);
+            module.Write(path);
+        }
+
+        [Fact]
+        public void HotReload_IsOptIn()
+        {
+            var param = umm.GetProperty("Params", Any).PropertyType;
+            Assert.False((bool)param.GetField("HotReload").GetValue(Activator.CreateInstance(param)));
+        }
+
+        [Fact]
+        public void Scan_LockedManifestDoesNotLoseOtherRegistrationsOrDependentRecovery()
+        {
+            WriteMod("Waiting", "Recovered");
+            Stable();
+            WriteMod("Locked");
+            WriteMod("Recovered");
+            WriteMod("Independent");
+            Scan();
+            using (File.Open(Path.Combine(mods, "Locked", "Info.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Scan();
+                Assert.Null(Find("Locked"));
+                Assert.True(Active(Find("Independent")));
+                Assert.True(Active(Find("Waiting")));
+            }
+            Stable();
+            Assert.True(Active(Find("Locked")));
+        }
+
+        [Fact]
+        public void Scan_MissingIndirectDependencyBlocksOnlyRequiredConsumers()
+        {
+            WriteMod("App", "Middle");
+            WriteMod("Middle", "Absent");
+            Build(DllMod("Optional", ",\"LoadAfter\":[\"Middle\"]"), "Optional");
+            Stable();
+            Assert.False(Started(Find("App")));
+            Assert.False(Started(Find("Middle")));
+            Assert.True(Active(Find("Optional")));
+            Directory.Delete(Path.Combine(mods, "Middle"), true);
+            Stable();
+            Assert.Null(Find("Middle"));
+            Assert.False(Active(Find("App")));
+        }
+
+        [Fact]
+        public void Scan_ReplacementUsesNewIdAndUnsavedChoiceWithoutWritingOldSettings()
+        {
+            WriteMod("Off");
+            Stable();
+            Set(Find("Off"), "Enabled", false);
+            Directory.Delete(Path.Combine(mods, "Off"), true);
+            WriteMod("Old");
+            Stable();
+            var dir = Path.Combine(mods, "Old");
+            var settings = Path.Combine(dir, "settings");
+            OnSaveGUI(Find("Old"), _ => File.WriteAllText(settings, "old"));
+            Directory.Delete(dir, true);
+            Scan();
+            Build(DllMod("Off"), "Off");
+            Directory.Move(Path.Combine(mods, "Off"), dir);
+            File.WriteAllText(settings, "new");
+            Stable();
+            Assert.Null(Find("Old"));
+            Assert.False((bool)Get(Find("Off"), "Enabled"));
+            Assert.False(Started(Find("Off")));
+            Assert.Equal("new", File.ReadAllText(settings));
+        }
+
+        [Fact]
+        public void Scan_IdenticalReinstallBetweenPollsRetiresTheOldSettingsOwner()
+        {
+            var path = DllMod("Reinstall");
+            Build(path, "Reinstall");
+            Stable();
+            var mod = Find("Reinstall");
+            var old = Get(mod, "Assembly");
+            var bytes = File.ReadAllBytes(path);
+            var file = Path.Combine(Path.GetDirectoryName(path), "Settings.xml");
+            OnSaveGUI(mod, _ => File.WriteAllText(file, "stale"));
+            Directory.Delete(Path.GetDirectoryName(path), true);
+            File.WriteAllBytes(DllMod("Reinstall"), bytes);
+            File.WriteAllText(file, "new");
+            Scan();
+            Assert.Same(old, Get(mod, "Assembly"));
+            Scan();
+            Assert.Equal("new", File.ReadAllText(file));
+            Assert.NotSame(old, Get(mod, "Assembly"));
+            OnSaveGUI(mod, _ => File.WriteAllText(file, "current"));
+            Assert.True((bool)Call(mod, "SaveBeforeUnload"));
+            Assert.Equal("current", File.ReadAllText(file));
+        }
+
+        [Fact]
+        public void Scan_MetadataReplacementChecksRequirementsBeforeStoppingOldImage()
+        {
+            WriteMod("Split");
+            Stable();
+            var old = Find("Split");
+            Build(DllMod("Split", ",\"Requirements\":[\"Missing\"]"), "Split");
+            Stable();
+            Assert.Same(old, Find("Split"));
+            Assert.True(Active(old));
+            WriteMod("Missing");
+            Stable();
+            Scan();
+            Assert.False(Started(old));
+            Assert.True((bool)Get(Find("Split"), "HasAssembly"));
+            Assert.True(Active(Find("Split")));
+        }
+
+        [Fact]
+        public void Scan_ReplacementCannotDependOnTheInstallationItWouldRemove()
+        {
+            WriteMod("Provider");
+            WriteMod("User", "Provider");
+            Stable();
+            var original = Find("Provider");
+            WriteMod("Provider", "User");
+            Stable();
+            Assert.Same(original, Find("Provider"));
+            Assert.True(Active(original));
+            Assert.True(Active(Find("User")));
+        }
+
+        [Fact]
+        public void Scan_MalformedRequirementsCannotBypassDependencyChecks()
+        {
+            WriteMod("Strict");
+            Stable();
+            var original = Find("Strict");
+            Build(DllMod("Strict", ",\"Requirements\":\"Missing\""), "Strict");
+            Stable();
+            Assert.Same(original, Find("Strict"));
+            Assert.True(Active(original));
+        }
+
+        [Fact]
+        public void Scan_SaveFailureCanRecoverWithoutAnotherBuild()
+        {
+            var path = DllMod("TransientSave");
+            Build(path, "TransientSave");
+            Stable();
+            var mod = Find("TransientSave");
+            var previous = Get(mod, "Assembly");
+            OnSaveGUI(mod, _ => throw new IOException("disk full"));
+            Build(path, "TransientSave");
+            Stable();
+            Assert.Same(previous, Get(mod, "Assembly"));
+            OnSaveGUI(mod, _ => { });
+            Stable();
+            Assert.NotSame(previous, Get(mod, "Assembly"));
+            Assert.False((bool)Get(mod, "SaveFailed"));
+        }
+
+        [Fact]
+        public void Scan_ReplacementWaitingForChildSaveReusesThePreparedAssembly()
+        {
+            var path = DllMod("SaveLib");
+            Build(path, "SaveLib");
+            WriteMod("SaveChild", "SaveLib");
+            Stable();
+            var lib = Find("SaveLib");
+            OnSaveGUI(Find("SaveChild"), _ => throw new IOException("disk full"));
+            Build(DllMod("SaveLib", ",\"DisplayName\":\"updated\""), "SaveLib");
+            Stable();
+            var dir = Path.GetDirectoryName(path);
+            var caches = Directory.GetFiles(dir, "*.cache");
+            Stable();
+            Assert.Equal(caches, Directory.GetFiles(dir, "*.cache"));
+            Assert.True(Active(lib));
+            OnSaveGUI(Find("SaveChild"), _ => { });
+            Stable();
+            Assert.NotSame(lib, Find("SaveLib"));
+            Assert.True(Active(Find("SaveChild")));
+        }
+
+        [Fact]
+        public void Scan_OldUnloadCannotSaveSettingsIntoNewInstallation()
+        {
+            WriteMod("Original");
+            Stable();
+            var mod = Find("Original");
+            var settingsType = umm.Assembly.GetType("UnityModManagerNet.UnityModManager+ModSettings");
+            var settings = Activator.CreateInstance(settingsType);
+            OnUnload(mod, m =>
+            {
+                settingsType.GetMethod("Save", new[] { entryType }).Invoke(settings, new[] { m });
+                return true;
+            });
+            var dir = Path.Combine(mods, "Original");
+            File.WriteAllText(Path.Combine(dir, "Info.json"), "{\"Id\":\"Replacement\"}");
+            var file = Path.Combine(dir, "Settings.xml");
+            File.WriteAllText(file, "new");
+            Stable();
+            Assert.True(Active(Find("Replacement")));
+            Assert.Equal("new", File.ReadAllText(file));
+        }
+
+        [Fact]
+        public void Load_FailedActivationReportsFailureUntilExplicitRetry()
+        {
+            var mod = Entry("RefusesActivation");
+            var allow = false;
+            Func<object, bool, bool> toggle = (_, enabled) => !enabled || allow;
+            var field = entryType.GetField("OnToggle");
+            field.SetValue(mod, Delegate.CreateDelegate(field.FieldType, toggle.Target, toggle.Method));
+            Assert.False((bool)Call(mod, "Load"));
+            Assert.True((bool)Get(mod, "ErrorOnLoading"));
+            Assert.False((bool)Call(mod, "Load"));
+            allow = true;
+            Activate(mod);
+            Assert.True(Active(mod));
+            Assert.False((bool)Get(mod, "ErrorOnLoading"));
+        }
+
+        [Fact]
+        public void Scan_UnrelatedUnloadDoesNotRepeatARefusedRemoval()
+        {
+            WriteMod("Refusal");
+            WriteMod("Other");
+            Stable();
+            var calls = 0;
+            OnUnload(Find("Refusal"), _ => { calls++; return false; });
+            Directory.Delete(Path.Combine(mods, "Refusal"), true);
+            Stable();
+            Directory.Delete(Path.Combine(mods, "Other"), true);
+            Stable();
+            Scan();
+            Assert.Equal(1, calls);
+        }
+
+        [Fact]
+        public void Scan_PendingReplacementCannotTakeAnAssemblyClaimedDuringSaveFailure()
+        {
+            WriteMod("ProviderBefore");
+            WriteMod("PendingChild", "ProviderBefore");
+            Stable();
+            var provider = Find("ProviderBefore");
+            var child = Find("PendingChild");
+            OnSaveGUI(child, _ => throw new IOException("disk full"));
+            var path = DllMod("ProviderBefore");
+            Build(path, "Claimed");
+            Stable();
+            Assert.True((bool)Get(child, "SaveFailed"));
+            File.Copy(path, DllMod("OtherOwner"));
+            Stable();
+            Assert.True(Active(Find("OtherOwner")));
+            OnSaveGUI(child, _ => { });
+            Stable();
+            Assert.Same(provider, Find("ProviderBefore"));
+            Assert.True(Active(provider));
+            Assert.True(Active(child));
+        }
+
+        [Fact]
+        public void Scan_TwoEntriesCannotOwnTheSameAssembly()
+        {
+            var path = DllMod("FirstOwner");
+            Build(path, "SameAssembly");
+            Stable();
+            File.Copy(path, DllMod("SecondOwner"));
+            Stable();
+            Assert.True(Active(Find("FirstOwner")));
+            Assert.False(Started(Find("SecondOwner")));
+        }
+
+        [Fact]
+        public void Scan_UnresolvableEntryTypeDoesNotLoadAnotherImageEveryPoll()
+        {
+            var path = DllMod("BrokenType");
+            Build(path, "BrokenType", md => md.Types.Last().BaseType = new dnlib.DotNet.TypeRefUser(
+                md, "", "UnknownBase", new dnlib.DotNet.AssemblyRefUser("MissingTypes")));
+            Stable();
+            var caches = Directory.GetFiles(Path.GetDirectoryName(path), "*.cache");
+            Assert.False(Started(Find("BrokenType")));
+            Stable();
+            Assert.Equal(caches, Directory.GetFiles(Path.GetDirectoryName(path), "*.cache"));
+        }
+
+        [Fact]
+        public void Toggle_RequiredModCannotStopDuringChildActivation()
+        {
+            var lib = Entry("Required");
+            var child = Entry("Consumer", "Required");
+            Func<object, bool, bool> toggle = (_, enabled) =>
+            {
+                if (enabled)
+                    entryType.GetProperty("Active").SetValue(lib, false);
+                return true;
+            };
+            var field = entryType.GetField("OnToggle");
+            field.SetValue(child, Delegate.CreateDelegate(field.FieldType, toggle.Target, toggle.Method));
+            Activate(child);
+            Assert.True(Active(lib));
+            Assert.True(Active(child));
+        }
+
+        [Fact]
+        public void Scan_WaitsForNestedDllAndForStableContentsBeforeRetryingADependent()
+        {
+            var path = DllMod("Nested", ",\"Requirements\":[\"Pending\"]", "lib/Nested.dll");
+            Stable();
+            var mod = Find("Nested");
+            WriteMod("Pending");
+            Scan();
+            Build(path, "Nested");
+            Scan();
+            Assert.False(Active(mod));
+            Scan();
+            Assert.True(Active(mod));
+            Assert.True(modEntries.IndexOf(Find("Pending")) < modEntries.IndexOf(mod));
+        }
+
+        [Fact]
+        public void Scan_BadImageAndLockedReplacementKeepRunningThenRecoverWithPreservedTimestamp()
+        {
+            var path = DllMod("Swap");
+            var custom = path + ".custom.cache.json";
+            File.WriteAllText(custom, "user data");
+            Build(path, "Swap");
+            var timestamp = File.GetLastWriteTimeUtc(path);
+            Stable();
+            var mod = Find("Swap");
+            var assembly = Get(mod, "Assembly");
+            File.WriteAllText(path, "incomplete");
+            Stable();
+            Assert.True(Active(mod));
+            Assert.Same(assembly, Get(mod, "Assembly"));
+            Build(path, "Swap");
+            File.SetLastWriteTimeUtc(path, timestamp);
+            using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Stable();
+            Assert.Same(assembly, Get(mod, "Assembly"));
+            Stable();
+            var updated = (Assembly)Get(mod, "Assembly");
+            Assert.NotSame(assembly, updated);
+            Assert.NotEmpty(updated.Location);
+            Assert.Equal("user data", File.ReadAllText(custom));
+            Assert.True((bool)Call(mod, "Reload"));
+            var manual = Get(mod, "Assembly");
+            Stable();
+            Assert.Same(manual, Get(mod, "Assembly"));
+        }
+
+        [Fact]
+        public void Scan_InvalidEntrySignatureNeverStartsAndFixedImageCanRetry()
+        {
+            var path = DllMod("Invalid");
+            Build(path, "Invalid", md => md.Types.Last().Methods.Last().MethodSig.RetType = md.CorLibTypes.Int32);
+            Stable();
+            var mod = Find("Invalid");
+            Assert.True((bool)Get(mod, "ErrorOnLoading"));
+            Assert.False((bool)Get(mod, "Loaded"));
+            Assert.False(Started(mod));
+            Build(path, "Invalid");
+            Stable();
+            Assert.True(Active(mod));
+            Assert.False((bool)Get(mod, "ErrorOnLoading"));
+        }
+
+        [Fact]
+        public void Reload_SaveFailureKeepsCallbacksAndRunningImage()
+        {
+            Build(DllMod("Save"), "Save");
+            Stable();
+            var mod = Find("Save");
+            var image = Get(mod, "Assembly");
+            OnSaveGUI(mod, _ => throw new IOException("disk full"));
+            Assert.False((bool)Call(mod, "Reload"));
+            Assert.Same(image, Get(mod, "Assembly"));
+            Assert.True(Active(mod));
+            Assert.NotNull(Get(mod, "OnSaveGUI"));
+            Assert.True((bool)Get(mod, "SaveFailed"));
+        }
+
+        [Fact]
+        public void Unload_SettingsApiReportsWriteFailuresEvenWhenModDoesNotRethrow()
+        {
+            WriteMod("NoSpace");
+            Stable();
+            var mod = Find("NoSpace");
+            Directory.CreateDirectory(Path.Combine(mods, "NoSpace", "Settings.xml"));
+            var settingsType = umm.Assembly.GetType("UnityModManagerNet.UnityModManager+ModSettings");
+            var settings = Activator.CreateInstance(settingsType);
+            OnSaveGUI(mod, m => settingsType.GetMethod("Save", new[] { entryType }).Invoke(settings, new[] { m }));
+            Assert.False((bool)Call(mod, "Unload"));
+            Assert.True(Active(mod));
+            Assert.True((bool)Get(mod, "SaveFailed"));
+        }
+
+        [Fact]
+        public void Unload_SaveFailureInUnloadCallbackKeepsModRunningUntilSaveSucceeds()
+        {
+            WriteMod("SaveOnUnload");
+            Stable();
+            var mod = Find("SaveOnUnload");
+            var path = Path.Combine(mods, "SaveOnUnload", "Settings.xml");
+            Directory.CreateDirectory(path);
+            var type = umm.GetNestedType("ModSettings");
+            var settings = Activator.CreateInstance(type);
+            void Save() => type.GetMethod("Save", new[] { entryType }).Invoke(settings, new[] { mod });
+            OnUnload(mod, _ => { Save(); return true; });
+            Assert.False((bool)Call(mod, "Unload"));
+            Assert.True(Active(mod));
+            Assert.True((bool)Get(mod, "SaveFailed"));
+            Directory.Delete(path);
+            Save();
+            Assert.True((bool)Call(mod, "Unload"));
+            Assert.False(Started(mod));
+        }
+
+        [Fact]
+        public void Unload_RejectsReentrantActivationAndNotifiesListenersOnce()
+        {
+            Build(DllMod("Reenter"), "Reenter");
+            Stable();
+            var mod = Find("Reenter");
+            OnUnload(mod, entry => { Activate(entry); return true; });
+            var changes = 0;
+            Action<object, bool> observe = (entry, enabled) => { if (entry == mod && !enabled) changes++; };
+            var evt = umm.GetEvent("toggleModsListen");
+            var listener = Delegate.CreateDelegate(evt.EventHandlerType, observe.Target, observe.Method);
+            evt.AddEventHandler(null, listener);
+            try
+            {
+                Assert.True((bool)Call(mod, "Unload"));
+                Assert.False(Active(mod));
+                Assert.False(Started(mod));
+                Assert.False((bool)Get(mod, "Loaded"));
+                Assert.Equal(1, changes);
+            }
+            finally { evt.RemoveEventHandler(null, listener); }
+        }
+
+        [Fact]
+        public void Scan_DuplicateIdAndManualUnloadAfterRefusalCanRecover()
+        {
+            WriteMod("Repeat");
+            Stable();
+            var original = Find("Repeat");
+            var alt = Directory.CreateDirectory(Path.Combine(mods, "alt")).FullName;
+            File.Copy(Path.Combine(mods, "Repeat", "Info.json"), Path.Combine(alt, "Info.json"));
+            Stable();
+            Assert.Same(original, Find("Repeat"));
+            OnUnload(original, _ => false);
+            Directory.Delete(Path.Combine(mods, "Repeat"), true);
+            Stable();
+            Assert.True(Active(original));
+            OnUnload(original, _ => true);
+            Assert.True((bool)Call(original, "Unload"));
+            Stable();
+            Assert.NotSame(original, Find("Repeat"));
+            Assert.True(Active(Find("Repeat")));
+        }
+
+        [Fact]
+        public void Unload_RefusalRestoresPreviousImageEvenWhenDisabledAndDiskIsIncomplete()
+        {
+            WriteMod("Parent");
+            var path = DllMod("Kid", ",\"Requirements\":[\"Parent\"]");
+            Build(path, "Kid");
+            Stable();
+            var child = Find("Kid");
+            Set(child, "Enabled", false);
+            var original = Get(child, "Assembly");
+            OnUnload(Find("Parent"), _ => false);
+            File.WriteAllText(path, "");
+            Assert.False((bool)Call(Find("Parent"), "Unload"));
+            Assert.Same(original, Get(child, "Assembly"));
+            Assert.True(Active(child));
+            Assert.False((bool)Get(child, "Enabled"));
+        }
+
+        [Fact]
+        public void Unload_FailedReactivationDoesNotStartDependent()
+        {
+            var lib = Entry("Broken");
+            var child = Entry("NeedsBroken", "Broken");
+            Activate(child);
+            Func<object, bool, bool> toggle = (_, enable) => !enable;
+            var field = entryType.GetField("OnToggle");
+            field.SetValue(lib, Delegate.CreateDelegate(field.FieldType, toggle.Target, toggle.Method));
+            OnUnload(lib, _ => false);
+            Assert.False((bool)Call(lib, "Unload"));
+            Assert.False(Active(lib));
+            Assert.False(Active(child));
+            Assert.False(Started(child));
+        }
+
+        [Fact]
+        public void Scan_ReenablesAlreadyLoadedChildAfterItsRequirementReturns()
+        {
+            var param = umm.GetProperty("Params", Any).GetValue(null);
+            var watching = param.GetType().GetField("HotReload");
+            var previous = watching.GetValue(param);
+            watching.SetValue(param, true);
+            try
+            {
+                WriteMod("PausedLib");
+                WriteMod("PausedChild", "PausedLib");
+                Stable();
+                var child = Find("PausedChild");
+                var lib = Find("PausedLib");
+                foreach (var item in new[] { child, lib })
+                {
+                    Set(item, "Enabled", false);
+                    entryType.GetProperty("Active").SetValue(item, false);
+                }
+                Set(child, "Enabled", true);
+                Activate(child);
+                Assert.False(Active(child));
+                Assert.False(Active(lib));
+                Set(lib, "Enabled", true);
+                Activate(lib);
+                Stable();
+                Assert.True(Active(child));
+            }
+            finally { watching.SetValue(param, previous); }
+        }
+
+        [Fact]
+        public void Save_StandaloneRetryClearsFailureAndAllowsUnload()
+        {
+            WriteMod("DirectSave");
+            Stable();
+            var mod = Find("DirectSave");
+            var path = Path.Combine(mods, "DirectSave", "Settings.xml");
+            Directory.CreateDirectory(path);
+            var type = umm.Assembly.GetType("UnityModManagerNet.UnityModManager+ModSettings");
+            var settings = Activator.CreateInstance(type);
+            void Save() => type.GetMethod("Save", new[] { entryType }).Invoke(settings, new[] { mod });
+            Save();
+            Assert.True((bool)Get(mod, "SaveFailed"));
+            Assert.False((bool)Call(mod, "Unload"));
+            Directory.Delete(path);
+            Save();
+            Assert.True(File.Exists(path));
+            Assert.False((bool)Get(mod, "SaveFailed"));
+            Assert.True((bool)Call(mod, "Unload"));
+        }
+
+        [Fact]
+        public void ManualReenableRestoresDependentsOnlyWhenAllRequirementsAreReady()
+        {
+            WriteMod("Left");
+            WriteMod("Right");
+            WriteMod("Both", "Left", "Right");
+            Stable();
+            var left = Find("Left");
+            var right = Find("Right");
+            Assert.True((bool)Call(left, "Unload"));
+            Set(left, "Enabled", false);
+            Assert.True((bool)Call(right, "Unload"));
+            Activate(right);
+            Stable();
+            Assert.False(Active(Find("Both")));
+            Assert.False(Active(left));
+            Set(left, "Enabled", true);
+            Activate(left);
+            Assert.True(Active(Find("Both")));
+        }
+
+        [Fact]
+        public void Scan_ReinstalledLibraryRebindsExistingAndNewConsumers()
+        {
+            void Consumer(string id)
+            {
+                Build(DllMod(id, ",\"Requirements\":[\"Api\"]"), id, md =>
+                {
+                    var api = new dnlib.DotNet.TypeRefUser(md, "", "Late",
+                        new dnlib.DotNet.AssemblyRefUser("Api", new Version(1, 0, 0, 0)));
+                    var getter = new dnlib.DotNet.MemberRefUser(md, "Value",
+                        dnlib.DotNet.MethodSig.CreateStatic(md.CorLibTypes.Boolean), api);
+                    var read = new dnlib.DotNet.MethodDefUser("Read", dnlib.DotNet.MethodSig.CreateStatic(md.CorLibTypes.Boolean),
+                        dnlib.DotNet.MethodAttributes.Public | dnlib.DotNet.MethodAttributes.Static);
+                    read.Body = new dnlib.DotNet.Emit.CilBody();
+                    read.Body.Instructions.Add(dnlib.DotNet.Emit.OpCodes.Call.ToInstruction(getter));
+                    read.Body.Instructions.Add(dnlib.DotNet.Emit.OpCodes.Ret.ToInstruction());
+                    md.Types.Last().Methods.Add(read);
+                });
+            }
+            bool Read(string id) => (bool)((Assembly)Get(Find(id), "Assembly")).GetType("Late").GetMethod("Read").Invoke(null, null);
+            void Library(bool value)
+            {
+                Build(DllMod("Api"), "Api", md =>
+                {
+                    var method = new dnlib.DotNet.MethodDefUser("Value", dnlib.DotNet.MethodSig.CreateStatic(md.CorLibTypes.Boolean),
+                        dnlib.DotNet.MethodAttributes.Public | dnlib.DotNet.MethodAttributes.Static);
+                    method.Body = new dnlib.DotNet.Emit.CilBody();
+                    method.Body.Instructions.Add((value ? dnlib.DotNet.Emit.OpCodes.Ldc_I4_1 : dnlib.DotNet.Emit.OpCodes.Ldc_I4_0).ToInstruction());
+                    method.Body.Instructions.Add(dnlib.DotNet.Emit.OpCodes.Ret.ToInstruction());
+                    md.Types.Last().Methods.Add(method);
+                });
+            }
+            Library(false);
+            Consumer("Existing");
+            Stable();
+            Assert.True(Active(Find("Existing")));
+            Assert.False(Read("Existing"));
+            Directory.Delete(Path.Combine(mods, "Api"), true);
+            Stable();
+            Library(true);
+            Consumer("New");
+            Stable();
+            Assert.True(Active(Find("Api")));
+            Assert.True(Active(Find("Existing")));
+            Assert.True(Read("Existing"));
+            Assert.True(Active(Find("New")));
+            Assert.True(Read("New"));
+        }
+
         [Fact]
         public void Unload_RequirementCycle_UnloadsBothWithoutRecursingForever()
         {

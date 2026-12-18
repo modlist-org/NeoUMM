@@ -81,6 +81,15 @@ namespace UnityModManagerNet
 
             private static UI mInstance = null;
 
+            static UI()
+            {
+                modListChanging = () =>
+                {
+                    modByIdCache = null;
+                    Instance?.ResetModSettings();
+                };
+            }
+
             public static UI Instance
             {
                 get { return mInstance; }
@@ -388,11 +397,12 @@ namespace UnityModManagerNet
             private int mPreviousShowModSettings = -1;
             private int mShowModSettings = -1;
 
-            // A mod left the list, so the open row's index may point at another mod now.
+            // Close before indexes change, while the old callbacks still exist.
             internal void ResetModSettings()
             {
-                mShowModSettings = -1;
-                mPreviousShowModSettings = -1;
+                ShowModSettings = -1;
+                mRowText?.Clear();
+                mLogExportIndex = 0;
             }
             private int ShowModSettings {
                 get { return mShowModSettings; }
@@ -680,9 +690,7 @@ namespace UnityModManagerNet
                     if (enabled != mod.Enabled)
                     {
                         mod.Enabled = enabled;
-                        if (mod.Toggleable)
-                            mod.Active = enabled;
-                        else if (enabled && !mod.Loaded)
+                        if (enabled || mod.Toggleable)
                             mod.Active = enabled;
                     }
                 }
@@ -703,7 +711,9 @@ namespace UnityModManagerNet
 
                 if (mod.NewestVersion != null)
                     IconLabel(Icon.Update, T("mods.update_to", "version", mod.NewestVersion), inlineAccent, GUILayout.ExpandWidth(false));
-                if (mod.ErrorOnLoading)
+                if (mod.SaveFailed)
+                    IconLabel(Icon.Error, T("mods.save_failed"), inlineDanger, GUILayout.ExpandWidth(false));
+                else if (mod.ErrorOnLoading)
                     IconLabel(Icon.Error, T("mods.failed"), inlineDanger, GUILayout.ExpandWidth(false));
                 else if (mod.Active && !mod.Enabled)
                     IconLabel(Icon.Warning, T("mods.off_after_restart"), inlineWarn, GUILayout.ExpandWidth(false));

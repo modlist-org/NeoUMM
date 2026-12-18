@@ -55,7 +55,9 @@ namespace TinyJson
                 splitArrayPool = new Stack<List<Slice>>();
         }
 
-        public static T FromJson<T>(this string json)
+        public static T FromJson<T>(this string json) => FromJson<T>(json, false);
+
+        internal static T FromJson<T>(string json, bool checkFields)
         {
             if (string.IsNullOrEmpty(json))
                 return default(T);
@@ -66,7 +68,7 @@ namespace TinyJson
             if (slice.Length == 0)
                 return default(T);
 
-            var result = ParseValue(typeof(T), json, slice.Start, slice.Length);
+            var result = ParseValue(typeof(T), json, slice.Start, slice.Length, checkFields);
             return result == null ? default(T) : (T)result;
         }
 
@@ -103,7 +105,7 @@ namespace TinyJson
                     return i;
                 }
             }
-            return end - 1;
+            return end;
         }
 
         //Splits { <value>:<value>, <value>:<value> } and [ <value>, <value> ] into a list of <value> slices
@@ -206,14 +208,18 @@ namespace TinyJson
             return ParseValue(type, json, slice.Start, slice.Length);
         }
 
-        static object ParseValue(Type type, string json, int start, int length)
+        static object ParseValue(Type type, string json, int start, int length, bool checkFields = false)
         {
+            if (checkFields && length == 0)
+                throw new FormatException("Missing field value.");
             if (length == 0 || EqualsLiteral(json, start, length, "null"))
             {
                 return null;
             }
             if (type == typeof(string))
             {
+                if (checkFields && (length < 2 || json[start] != '"' || SkipString(json, start, start + length) != start + length - 1))
+                    throw new FormatException("Expected a string.");
                 return ParseString(json, start, length);
             }
             if (type.IsPrimitive)
@@ -245,14 +251,18 @@ namespace TinyJson
             {
                 Type arrayType = type.GetElementType();
                 if (json[start] != '[' || json[start + length - 1] != ']')
+                {
+                    if (checkFields)
+                        throw new FormatException("Expected an array.");
                     return null;
+                }
 
                 List<Slice> elems = Split(json, start, length);
                 try
                 {
                     Array newArray = Array.CreateInstance(arrayType, elems.Count);
                     for (int i = 0; i < elems.Count; i++)
-                        newArray.SetValue(ParseValue(arrayType, json, elems[i].Start, elems[i].Length), i);
+                        newArray.SetValue(ParseValue(arrayType, json, elems[i].Start, elems[i].Length, checkFields), i);
                     return newArray;
                 }
                 finally
@@ -325,7 +335,7 @@ namespace TinyJson
             }
             if (json[start] == '{' && json[start + length - 1] == '}')
             {
-                return ParseObject(type, json, start, length);
+                return ParseObject(type, json, start, length, checkFields);
             }
 
             return null;
@@ -418,7 +428,7 @@ namespace TinyJson
             return nameToMember;
         }
 
-        static object ParseObject(Type type, string json, int start, int length)
+        static object ParseObject(Type type, string json, int start, int length, bool checkFields)
         {
             object instance = FormatterServices.GetUninitializedObject(type);
 
@@ -442,17 +452,22 @@ namespace TinyJson
                     propertyInfoCache.Add(type, nameToProperty);
                 }
 
+                var seen = checkFields ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
                 for (int i = 0; i < elems.Count; i += 2)
                 {
-                    if (elems[i].Length <= 2)
+                    var field = elems[i];
+                    if (!checkFields && field.Length <= 2)
                         continue;
-                    string key = json.Substring(elems[i].Start + 1, elems[i].Length - 2);
+                    string key = checkFields ? (string)ParseValue(typeof(string), json, field.Start, field.Length, true)
+                        : json.Substring(field.Start + 1, field.Length - 2);
+                    if (checkFields && (key == null || !seen.Add(key)))
+                        throw new FormatException($"Invalid or duplicate field '{key}'.");
                     Slice val = elems[i + 1];
 
                     FieldInfo fieldInfo;
                     PropertyInfo propertyInfo;
                     if (nameToField.TryGetValue(key, out fieldInfo))
-                        fieldInfo.SetValue(instance, ParseValue(fieldInfo.FieldType, json, val.Start, val.Length));
+                        fieldInfo.SetValue(instance, ParseValue(fieldInfo.FieldType, json, val.Start, val.Length, checkFields));
                     else if (nameToProperty.TryGetValue(key, out propertyInfo))
                         propertyInfo.SetValue(instance, ParseValue(propertyInfo.PropertyType, json, val.Start, val.Length), null);
                 }

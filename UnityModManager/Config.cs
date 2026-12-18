@@ -48,7 +48,7 @@ namespace UnityModManagerNet
             public bool AutoUpdate = false;
             public int ShowOnStart = 1;
             /// <summary>Watches the Mods folder: new mods load, changed dlls reload, removed folders unload.</summary>
-            public bool HotReload = true;
+            public bool HotReload = false;
             public float WindowWidth;
             public float WindowHeight;
             public float UIScale = 1f;
@@ -64,19 +64,22 @@ namespace UnityModManagerNet
 
             static string filepath => Path.Combine(ManagerDir, "Params.xml");
 
+            internal void Remember(ModEntry mod)
+            {
+                var p = ModParams.Find(x => x.Id == mod.Info.Id);
+                if (p == null)
+                    ModParams.Add(p = new Mod { Id = mod.Info.Id });
+                p.Enabled = mod.Enabled;
+                p.Hotkey = mod.Hotkey;
+            }
+
             public void Save()
             {
                 try
                 {
                     // Updated in place so mods missing this run keep their saved entry.
                     foreach (var mod in modEntries)
-                    {
-                        var p = ModParams.Find(x => x.Id == mod.Info.Id);
-                        if (p == null)
-                            ModParams.Add(p = new Mod { Id = mod.Info.Id });
-                        p.Enabled = mod.Enabled;
-                        p.Hotkey = mod.Hotkey;
-                    }
+                        Remember(mod);
                     var serializer = new XmlSerializer(typeof(Param));
                     Utils.WriteAtomic(filepath, stream =>
                     {

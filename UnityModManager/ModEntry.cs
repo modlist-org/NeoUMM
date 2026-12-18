@@ -1,5 +1,4 @@
-﻿using dnlib.DotNet;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -81,7 +80,7 @@ namespace UnityModManagerNet
             /// Show button to reload the mod [0.14.0]. NeoUMM reloads any loaded mod: Unload() takes back its Harmony
             /// patches, so [EnableReloading] is no longer needed.
             /// </summary>
-            public bool CanReload => mAssembly != null;
+            public bool CanReload => mAssembly != null || HasAssembly && mErrorOnLoading;
 
             /// <summary>
             /// Called to unload old data for reloading mod [0.14.0]
@@ -176,9 +175,21 @@ namespace UnityModManagerNet
             /// </summary>
             public bool Loaded => Assembly != null || !HasAssembly && mStarted;
 
-            bool mFirstLoading = true;
             bool mLoading = false;
-            static int mReloaderCount = 0; // Shared, so a mod hot added again never repeats an earlier copy's name.
+            bool mUnloading, mToggling, mCleanupFailed, mWaiting;
+            internal bool SaveFailed, SavingSettings;
+            bool mInstallationMissing;
+            internal bool InstallationMissing
+            {
+                // A full reinstall can replace both the folder and its settings between scans.
+                get => mInstallationMissing || mRunning != null && !File.Exists(mRunning.CachePath);
+                set => mInstallationMissing = value;
+            }
+            internal string RefusedChange;
+            ModEntry mBlockedBy;
+            internal string Manifest;
+            internal ModEntry PendingReplacement;
+            internal string FailedDigest;
 
             bool mActive = false;
 
@@ -190,6 +201,22 @@ namespace UnityModManagerNet
                 get => mActive;
                 set
                 {
+                    if (mUnloading || mToggling || mLoading || mCleanupFailed || value == mActive)
+                        return;
+                    if (value && (!Enabled || Loaded && !CheckInstallation()))
+                        return;
+                    if (value && mRunning != null)
+                    {
+                        try
+                        {
+                            if (InstallationMissing || mRunning.Digest != HotReload.Fingerprint(this))
+                            {
+                                Reload();
+                                return;
+                            }
+                        }
+                        catch (Exception e) { Logger.LogException("Checking DLL", e); return; }
+                    }
                     if (value && !Loaded)
                     {
                         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -198,51 +225,50 @@ namespace UnityModManagerNet
                         return;
                     }
 
-                    if (!mStarted || mErrorOnLoading)
+                    if (!mStarted)
                         return;
 
-                    try
+                    if (value && !ReadyToStart(false))
+                        return;
+                    if (!value && StartedDependents().Any(m => m.Active || m.mLoading || m.mToggling))
                     {
-                        if (value)
-                        {
-                            if (mActive)
-                                return;
-
-                            if (OnToggle == null || OnToggle(this, true))
-                            {
-                                mActive = true;
-                                this.Logger.Log($"Active.");
-                                GameScripts.OnModToggle(this, true);
-                                if (toggleModsListen != null) toggleModsListen(this, true);
-                            }
-                            else
-                            {
-                                this.Logger.Log($"Unsuccessfully.");
-                                this.Logger.NativeLog($"OnToggle(true) failed.");
-                            }
-                        }
-                        else if (!forbidDisableMods)
-                        {
-                            if (!mActive)
-                                return;
-
-                            if (OnToggle != null && OnToggle(this, false) || !HasAssembly)
-                            {
-                                mActive = false;
-                                this.Logger.Log($"Inactive.");
-                                GameScripts.OnModToggle(this, false);
-                                if (toggleModsListen != null) toggleModsListen(this, false);
-                            }
-                            else if (OnToggle != null)
-                            {
-                                this.Logger.NativeLog($"OnToggle(false) failed.");
-                            }
-                        }
+                        Logger.Log("Still required by active mods. Restart the game to disable it.");
+                        return;
                     }
-                    catch (Exception e)
+                    if (value || !forbidDisableMods && Toggleable)
+                        Toggle(value);
+                    if (mActive)
+                        ResumeDependents();
+                }
+            }
+
+            void Toggle(bool value)
+            {
+                if (mActive == value)
+                    return;
+                mToggling = true;
+                try
+                {
+                    if (OnToggle != null && !OnToggle(this, value))
                     {
-                        this.Logger.LogException("OnToggle", e);
+                        Logger.Error($"OnToggle({value}) failed.");
+                        return;
                     }
+                    mActive = value;
+                    Logger.Log(value ? "Active." : "Inactive.");
+                    GameScripts.OnModToggle(this, value);
+                    var listeners = toggleModsListen;
+                    if (listeners != null)
+                        foreach (ToggleModsListen listener in listeners.GetInvocationList())
+                            try { listener(this, value); }
+                            catch (Exception e) { Logger.LogException("toggleModsListen", e); }
+                }
+                catch (Exception e) { Logger.LogException("OnToggle", e); }
+                finally
+                {
+                    mToggling = false;
+                    if (value)
+                        mErrorOnLoading = !mActive;
                 }
             }
 
@@ -279,284 +305,148 @@ namespace UnityModManagerNet
                 }
             }
 
-            public bool Load()
+            bool CheckInstallation()
             {
-                if (Loaded)
-                    return !mErrorOnLoading;
-
-                // Two mods requiring each other would otherwise activate each other forever.
-                if (mLoading)
-                {
-                    this.Logger.Error($"Dependency cycle detected, already loading.");
-                    return false;
-                }
-
-                mLoading = true;
+                if (Manifest == null)
+                    return true;
                 try
                 {
-                    return LoadCore();
+                    if (ReadManifest(Path) == Manifest)
+                        return true;
+                    Logger.Error("Mod installation changed. Rescan or restart the game.");
                 }
-                finally
-                {
-                    mLoading = false;
-                }
+                catch (Exception e) { Logger.LogException("Checking installation", e); }
+                return false;
             }
 
-            bool LoadCore()
+            internal bool ReadyToStart(bool activate, ModEntry replacing = null)
             {
-                mErrorOnLoading = false;
-
-                this.Logger.Log($"Version '{Info.Version}'. Loading.");
-                if (string.IsNullOrEmpty(Info.AssemblyName) && !string.IsNullOrEmpty(Info.EntryMethod))
+                if (ManagerVersion > GetVersion() || gameVersion != VER_0 && GameVersion > gameVersion)
                 {
-                    mErrorOnLoading = true;
-                    this.Logger.Error($"{nameof(Info.AssemblyName)} is null.");
+                    Logger.Error($"Requires manager {ManagerVersion}, game {GameVersion} or higher.");
+                    return false;
                 }
-
-                if (!string.IsNullOrEmpty(Info.AssemblyName) && string.IsNullOrEmpty(Info.EntryMethod))
+                if (HasAssembly && string.IsNullOrEmpty(Info.EntryMethod))
                 {
-                    mErrorOnLoading = true;
-                    this.Logger.Error($"{nameof(Info.EntryMethod)} is null.");
+                    Logger.Error("EntryMethod is missing.");
+                    return false;
                 }
-
-                if (!string.IsNullOrEmpty(Info.ManagerVersion))
+                var departing = replacing?.StartedDependents();
+                foreach (var item in Requirements)
                 {
-                    if (ManagerVersion > GetVersion())
+                    var mod = FindMod(item.Key);
+                    if (mod != null && mod != replacing && departing?.Contains(mod) != true
+                        && (item.Value == null || mod.Version >= item.Value))
                     {
-                        mErrorOnLoading = true;
-                        this.Logger.Error($"Mod Manager must be version '{Info.ManagerVersion}' or higher.");
-                    }
-                }
-
-                if (!string.IsNullOrEmpty(Info.GameVersion))
-                {
-                    if (gameVersion != VER_0 && GameVersion > gameVersion)
-                    {
-                        mErrorOnLoading = true;
-                        this.Logger.Error($"Game must be version '{Info.GameVersion}' or higher.");
-                    }
-                }
-
-                if (Requirements.Count > 0)
-                {
-                    foreach (var item in Requirements)
-                    {
-                        var id = item.Key;
-                        var mod = FindMod(id);
-                        if (mod == null)
-                        {
-                            mErrorOnLoading = true;
-                            this.Logger.Error($"Required mod '{id}' missing.");
-                            continue;
-                        }
-                        else if (item.Value != null && item.Value > mod.Version)
-                        {
-                            mErrorOnLoading = true;
-                            this.Logger.Error($"Required mod '{id}' must be version '{item.Value}' or higher.");
-                            continue;
-                        }
-
-                        if (!mod.Active)
-                        {
-                            mod.Enabled = true;
+                        if (!mod.Active && activate && mod.Enabled && !mod.mLoading)
                             mod.Active = true;
-                            if (!mod.Active)
-                                this.Logger.Log($"Required mod '{id}' inactive.");
-                        }
+                        if (mod.Active && !mod.mUnloading && !mod.mToggling)
+                            continue;
                     }
+                    if (!mWaiting)
+                        Logger.Error($"Required mod '{item.Key}' ({item.Value}) missing, incompatible or inactive.");
+                    mWaiting = true;
+                    return false;
                 }
-
-                if (LoadAfter.Count > 0)
+                mWaiting = false;
+                if (activate)
                 {
                     foreach (var id in LoadAfter)
                     {
                         var mod = FindMod(id);
-                        if (mod == null)
-                        {
-                            this.Logger.Log($"Optional mod '{id}' not found.");
-                            continue;
-                        }
-
-                        if (!mod.Active && mod.Enabled)
-                        {
+                        if (mod != null && !mod.Active && mod.Enabled && !mod.mLoading)
                             mod.Active = true;
-                            if (!mod.Active)
-                                this.Logger.Log($"Optional mod '{id}' enabled, but inactive.");
-                        }
                     }
                 }
-
-                if (mErrorOnLoading)
-                    return false;
-
-                if (!HasAssembly)
-                {
-                    mStarted = true;
-                    Active = true;
-                    return true;
-                }
-
-                string assemblyPath = System.IO.Path.Combine(Path, Info.AssemblyName);
-                string pdbPath = System.IO.Path.ChangeExtension(assemblyPath, ".pdb");
-
-                var replacedAssemblyPath = string.Empty;
-                var commandArgs = CachedCommandLineArgs;
-                var idx = Array.IndexOf(commandArgs, $"--umm-{Info.Id}-assembly-path");
-                if (idx != -1 && commandArgs.Length > idx + 1)
-                {
-                    replacedAssemblyPath = assemblyPath = commandArgs[idx + 1];
-                }
-
-                if (File.Exists(assemblyPath))
-                {
-                    if (!string.IsNullOrEmpty(replacedAssemblyPath))
-                    {
-                        try
-                        {
-                            mAssembly = Assembly.LoadFrom(assemblyPath);
-                            mFirstLoading = false;
-                        }
-                        catch (Exception exception)
-                        {
-                            mErrorOnLoading = true;
-                            this.Logger.Error($"Error loading file '{assemblyPath}'.");
-                            this.Logger.LogException(exception);
-#if IL2CPP
-                            WarnIfMonoIncompatible(exception);
-#endif
-                            return false;
-                        }
-                    }
-                    else
-                    {
-                        try
-                        {
-                            // A mod hot added again finds its old assembly still loaded; it needs a fresh copy like a reload.
-                            if (mFirstLoading && started && IsLoadedInDomain(assemblyPath))
-                                mFirstLoading = false;
-                            if (mFirstLoading)
-                            {
-                                // Loaded from an unchanged copy, so the mod's own file can be replaced while the game runs. The copy's
-                                // name follows the file's time and both versions; a missing copy means one changed, and old copies go.
-                                var fi = new FileInfo(assemblyPath);
-                                var hash = (ushort)((long)fi.LastWriteTimeUtc.GetHashCode() + version.GetHashCode() + ManagerVersion.GetHashCode()).GetHashCode();
-                                var assemblyCachePath = assemblyPath + $".{hash}.cache";
-                                if (!File.Exists(assemblyCachePath))
-                                {
-                                    // Only this assembly's copies (and their .pdb), not other files the mod caches.
-                                    foreach (var filepath in Directory.GetFiles(System.IO.Path.GetDirectoryName(assemblyPath), System.IO.Path.GetFileName(assemblyPath) + ".*.cache*"))
-                                    {
-                                        try
-                                        {
-                                            File.Delete(filepath);
-                                        }
-                                        catch (Exception)
-                                        {
-                                        }
-                                    }
-                                    File.Copy(assemblyPath, assemblyCachePath, true);
-                                    if (File.Exists(pdbPath))
-                                    {
-                                        File.Copy(pdbPath, System.IO.Path.ChangeExtension(assemblyCachePath, ".pdb"), true);
-                                    }
-                                }
-                                mAssembly = Assembly.LoadFrom(assemblyCachePath);
-                            }
-                            else
-                            {
-                                var bytes = RenameForReload(assemblyPath, ++mReloaderCount);
-                                if (File.Exists(pdbPath))
-                                {
-                                    mAssembly = Assembly.Load(bytes, File.ReadAllBytes(pdbPath));
-                                }
-                                else
-                                {
-                                    mAssembly = Assembly.Load(bytes);
-                                }
-                            }
-
-                            mFirstLoading = false;
-                        }
-                        catch (Exception exception)
-                        {
-                            mErrorOnLoading = true;
-                            this.Logger.Error($"Error loading file '{assemblyPath}'.");
-                            this.Logger.LogException(exception);
-#if IL2CPP
-                            WarnIfMonoIncompatible(exception);
-#endif
-                            return false;
-                        }
-                    }
-
-                    try
-                    {
-                        object[] param = new object[] { this };
-                        Type[] types = new Type[] { typeof(ModEntry) };
-                        if (FindMethod(Info.EntryMethod, types, false) == null)
-                        {
-                            param = null;
-                            types = null;
-                        }
-
-                        if (!Invoke(Info.EntryMethod, out var result, param, types) || result != null && (bool)result == false)
-                        {
-                            mErrorOnLoading = true;
-                            this.Logger.Log($"Not loaded.");
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        mErrorOnLoading = true;
-                        this.Logger.Log(e.ToString());
-#if IL2CPP
-                        WarnIfMonoIncompatible(e);
-#endif
-                        return false;
-                    }
-
-                    mStarted = true;
-
-                    if (!mErrorOnLoading)
-                    {
-                        Active = true;
-                        return true;
-                    }
-                }
-                else
-                {
-                    mErrorOnLoading = true;
-                    this.Logger.Error($"File '{assemblyPath}' not found.");
-                }
-
-                return false;
+                return true;
             }
 
-            static bool IsLoadedInDomain(string assemblyPath)
+            public bool Load() => LoadChecked(null);
+
+            bool LoadChecked(string expected)
             {
+                if (Loaded)
+                    return !mErrorOnLoading;
+                if (!Enabled || mLoading || mUnloading || mCleanupFailed || !CheckInstallation())
+                    return false;
+                mLoading = true;
                 try
                 {
-                    var name = AssemblyName.GetAssemblyName(assemblyPath).Name;
-                    return AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == name);
+                    if (!ReadyToStart(!HotReload.Scanning) || !Prepare(expected, null))
+                    {
+                        mErrorOnLoading = true;
+                        return false;
+                    }
+                    var image = mPrepared;
+                    mPrepared = null;
+                    InstallationMissing = false;
+                    return StartImage(image, true);
                 }
-                catch (Exception)
+                finally
                 {
-                    return false;
+                    mLoading = false;
+                    if (mActive)
+                        ResumeDependents();
                 }
             }
 
-            // dnlib lives in its own method so Mono only loads it when a mod is reloaded.
-            static byte[] RenameForReload(string assemblyPath, int reloaderCount)
+            bool StartImage(Image image, bool activate)
             {
-                var modDef = ModuleDefMD.Load(File.ReadAllBytes(assemblyPath));
-                modDef.Assembly.Name += reloaderCount;
-                // Harmony finds a patch method by module id and token; a shared id would resolve it in the old copy.
-                modDef.Mvid = Guid.NewGuid();
-                using (var buf = new MemoryStream())
+                var loading = mLoading;
+                mLoading = true;
+                mRunning = image;
+                mAssembly = image?.Assembly;
+                FailedDigest = null;
+                mErrorOnLoading = false;
+                try
                 {
-                    modDef.Write(buf);
-                    return buf.ToArray();
+                    if (image != null)
+                    {
+                        if (!string.Equals(image.OriginalName, mAssembly.GetName().Name, StringComparison.OrdinalIgnoreCase))
+                            Retired.Add(image.OriginalName);
+                        var args = image.Entry.GetParameters().Length == 0 ? null : new object[] { this };
+                        if (image.Entry.Invoke(null, args) is bool ok && !ok)
+                            throw new InvalidOperationException($"{Info.EntryMethod} returned false.");
+                    }
+                    mStarted = true;
+                    if (activate)
+                        Toggle(true);
+                    return !activate || Active;
                 }
+                catch (Exception e)
+                {
+                    Logger.LogException("Starting mod", e);
+#if IL2CPP
+                    WarnIfMonoIncompatible(e);
+#endif
+                    FailedDigest = image?.Digest;
+                    Cleanup();
+                    mErrorOnLoading = true;
+                    return false;
+                }
+                finally { mLoading = loading; }
+            }
+
+            void ResumeDependents()
+            {
+                if (HotReload.Scanning || Params.HotReload)
+                    return;
+                foreach (var mod in modEntries)
+                    if (mod.mWaiting && mod.Enabled && !mod.mLoading && mod.Requirements.ContainsKey(Info.Id)
+                        && mod.ReadyToStart(false))
+                        mod.Active = true;
+            }
+
+            internal void ApplyStableChange(string digest)
+            {
+                if (mCleanupFailed || digest == null || digest == FailedDigest)
+                    return;
+                if (!Started)
+                    LoadChecked(digest);
+                else if (InstallationMissing || HasAssembly && mRunning?.Digest != digest)
+                    ReloadChecked(digest);
+                else if (!Active && mWaiting && ReadyToStart(false))
+                    Toggle(true);
             }
 
             /// <summary>
@@ -571,7 +461,10 @@ namespace UnityModManagerNet
                 {
                     foreach (var dependent in modEntries)
                     {
-                        if (dependent.mStarted && dependent.Requirements.ContainsKey(mod.Info.Id) && visited.Add(dependent))
+                        if ((dependent.mStarted || dependent.mLoading || dependent.mCleanupFailed) &&
+                            (dependent.Requirements.ContainsKey(mod.Info.Id) ||
+                            mod.mAssembly != null && dependent.mAssembly != null && dependent.mAssembly.GetReferencedAssemblies()
+                                .Any(r => r.Name == mod.mAssembly.GetName().Name)) && visited.Add(dependent))
                         {
                             Visit(dependent);
                             order.Add(dependent);
@@ -582,117 +475,164 @@ namespace UnityModManagerNet
                 return order;
             }
 
-            /// <summary>
-            /// Turns the mod off and takes back what it put into the game: its Harmony patches and, on Mono, its
-            /// MonoBehaviours. Mods that require it are unloaded first. The assembly itself stays in memory (Mono
-            /// can't unload one); Load() brings in a fresh copy. If any of them refuses, the ones already stopped are
-            /// started again. Each mod saves its settings only if its own folder is still there: saving would make a
-            /// removed folder again.
-            /// </summary>
-            internal bool Unload()
-            {
-                if (!mStarted)
-                    return true;
+            // OnHideGUI, OnUnload and OnDestroy may also call ModSettings.Save.
+            internal bool OwnsSettings => Manifest == null || !InstallationMissing && (mStarted || mLoading)
+                && ReadManifest(Path) == Manifest;
 
-                var order = StartedDependents();
-                order.Add(this);
-                var wasActive = order.Select(m => m.mActive).ToArray();
-                for (var i = 0; i < order.Count; i++)
+            internal bool SaveBeforeUnload()
+            {
+                if (!mStarted || mCleanupFailed)
+                    return true;
+                if (SavingSettings || OnSaveGUI == null || !Directory.Exists(Path))
+                    return !SaveFailed;
+                try
                 {
-                    if (order[i].UnloadSelf(wasActive[i]))
-                        continue;
-                    if (order[i] != this)
-                        this.Logger.Log($"Unloading canceled: '{order[i].Info.Id}' requires it and refused to turn off.");
-                    // Requirements first: the reverse of the unload order.
-                    var failed = new List<string>();
-                    for (var j = i - 1; j >= 0; j--)
-                    {
-                        if (!wasActive[j])
-                            continue;
-                        order[j].RetryLoad();
-                        if (!order[j].Active)
-                            failed.Add(order[j].Info.Id);
-                    }
-                    if (failed.Count > 0)
-                        UnityModManager.Logger.Error($"Could not start again after a canceled unload: {string.Join(", ", failed.ToArray())}. Restart the game.");
+                    if (!OwnsSettings)
+                        return !SaveFailed;
+                    SaveFailed = false;
+                    SavingSettings = true;
+                    OnSaveGUI(this);
+                    return !SaveFailed;
+                }
+                catch (Exception e)
+                {
+                    SaveFailed = true;
+                    Logger.LogException("OnSaveGUI", e);
                     return false;
                 }
-                return true;
+                finally { SavingSettings = false; }
             }
 
-            bool UnloadSelf(bool wasActive)
+            internal bool Unload() => UnloadForChange(null);
+
+            internal bool UnloadForChange(string change)
             {
+                var order = StartedDependents();
+                order.Add(this);
+                if (order.Any(m => m.mUnloading || m.mToggling || m.mLoading))
+                    return false;
+                var active = order.Select(m => m.Active).ToArray();
+                var images = order.Select(m => m.mRunning).ToArray();
+                foreach (var mod in order)
+                    mod.mUnloading = true;
+                try
+                {
+                    modListChanging?.Invoke();
+                    if (!order.All(m => m.SaveBeforeUnload()))
+                        return false;
+                    for (var i = 0; i < order.Count; i++)
+                    {
+                        if (order[i].UnloadSelf())
+                            continue;
+                        if (!order[i].SaveFailed)
+                        {
+                            RefusedChange = change;
+                            mBlockedBy = order[i];
+                        }
+                        // Restore exactly the images we stopped, even if the files are gone or mid-write.
+                        for (var j = i + 1; j < order.Count; j++)
+                            order[j].mUnloading = false;
+                        var failed = new List<string>();
+                        for (var j = i; j >= 0; j--)
+                        {
+                            var mod = order[j];
+                            mod.mUnloading = false;
+                            if (!mod.mCleanupFailed && mod.ReadyToStart(false))
+                            {
+                                if (j < i)
+                                    mod.StartImage(images[j], active[j]);
+                                else if (active[j])
+                                    mod.Toggle(true);
+                            }
+                            if (mod.mCleanupFailed || !mod.Started || mod.Active != active[j])
+                                failed.Add(mod.Info.Id);
+                        }
+                        if (failed.Count > 0)
+                            Logger.Error($"Could not restore {string.Join(", ", failed.ToArray())}. Restart the game.");
+                        return false;
+                    }
+                    foreach (var mod in order)
+                        mod.mWaiting = mod != this;
+                    foreach (var mod in modEntries)
+                    {
+                        if (order.Contains(mod) || order.Contains(mod.mBlockedBy))
+                        {
+                            mod.RefusedChange = null;
+                            mod.mBlockedBy = null;
+                        }
+                    }
+                    return true;
+                }
+                finally
+                {
+                    foreach (var mod in order)
+                        mod.mUnloading = false;
+                }
+            }
+
+            bool UnloadSelf()
+            {
+                if (mCleanupFailed)
+                    return Cleanup();
                 if (!mStarted)
                     return true;
-
-                this.Logger.Log("Unloading...");
+                Toggle(false);
+                if (SaveFailed)
+                    return false;
                 try
                 {
-                    if (OnSaveGUI != null && Directory.Exists(Path))
-                        OnSaveGUI.Invoke(this);
-                }
-                catch (Exception e)
-                {
-                    this.Logger.LogException("OnSaveGUI", e);
-                }
-
-                if (OnToggle != null)
-                {
-                    var b = forbidDisableMods;
-                    forbidDisableMods = false;
-                    Active = false;
-                    forbidDisableMods = b;
-                }
-                else
-                {
-                    mActive = false;
-                }
-
-                bool refused;
-                try
-                {
-                    refused = Active || OnUnload != null && !OnUnload.Invoke(this);
-                }
-                catch (Exception e)
-                {
-                    this.Logger.LogException("OnUnload", e);
-                    refused = true;
-                }
-                if (refused)
-                {
-                    this.Logger.Log("Unloading canceled: the mod refused to turn off.");
-                    if (wasActive && !mActive)
+                    if (Active || OnUnload != null && !OnUnload(this))
                     {
-                        if (OnToggle != null)
-                            Active = true;
-                        else
-                            mActive = true;
+                        Logger.Error("Unloading canceled: the mod refused to turn off.");
+                        return false;
                     }
+                }
+                catch (Exception e)
+                {
+                    Logger.LogException("OnUnload", e);
                     return false;
                 }
+                return !SaveFailed && Cleanup();
+            }
 
-                var oldAssembly = mAssembly;
-                if (oldAssembly != null)
+            bool Cleanup()
+            {
+                try
                 {
-                    UnpatchFrom(oldAssembly);
-#if !IL2CPP
-                    DestroyBehavioursFrom(oldAssembly);
-#endif
-                }
-
-                mCache.Clear();
-                var AccessCacheType = typeof(HarmonyLib.Traverse).Assembly.GetType("HarmonyLib.AccessCache");
-                var accessCache = typeof(HarmonyLib.Traverse).GetField("Cache", BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null);
-                if (AccessCacheType != null && accessCache != null)
-                {
-                    string[] fields = { "declaredFields", "declaredProperties", "declaredMethods", "inheritedFields", "inheritedProperties", "inheritedMethods" };
-                    foreach (var field in fields)
+                    if (mAssembly != null)
                     {
-                        var accessCacheDict = AccessCacheType.GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(accessCache) as System.Collections.IDictionary;
-                        accessCacheDict?.Clear();
+#if !IL2CPP
+                        // OnDestroy can register listeners and patches, or create another component.
+                        bool removed = !LoadableTypes(mAssembly).Any(t => t != null && t.IsSubclassOf(typeof(UnityEngine.MonoBehaviour)))
+                            || DestroyBehavioursFrom(mAssembly);
+#endif
+                        if (toggleModsListen != null)
+                            foreach (ToggleModsListen handler in toggleModsListen.GetInvocationList())
+                                if (handler.Method.Module.Assembly == mAssembly || handler.Target?.GetType().Assembly == mAssembly)
+                                    toggleModsListen -= handler;
+                        if (!UnpatchFrom(mAssembly))
+                            throw new InvalidOperationException("Harmony cleanup incomplete. Restart the game.");
+#if !IL2CPP
+                        if (!removed)
+                            throw new InvalidOperationException("Mod behaviours still exist. Restart the game.");
+#endif
+                        if (mRunning != null)
+                        {
+                            Retired.Add(mRunning.OriginalName);
+                            Retired.Add(mAssembly.GetName().Name);
+                        }
                     }
+                    ClearCaches();
                 }
-
+                catch (Exception e)
+                {
+                    mCleanupFailed = mErrorOnLoading = true;
+                    Logger.LogException("Cleanup failed. Restart the game", e);
+                    return false;
+                }
+                mCleanupFailed = false;
+                mRunning = null;
+                mActive = false;
                 mAssembly = null;
                 mStarted = false;
                 mErrorOnLoading = false;
@@ -710,9 +650,24 @@ namespace UnityModManagerNet
                 OnSessionStart = null;
                 OnSessionStop = null;
                 CustomRequirements = null;
-
-                this.Logger.Log("Unloaded.");
+                Logger.Log("Unloaded.");
                 return true;
+            }
+
+            void ClearCaches()
+            {
+                mCache.Clear();
+                var AccessCacheType = typeof(HarmonyLib.Traverse).Assembly.GetType("HarmonyLib.AccessCache");
+                var accessCache = typeof(HarmonyLib.Traverse).GetField("Cache", BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null);
+                if (AccessCacheType != null && accessCache != null)
+                {
+                    string[] fields = { "declaredFields", "declaredProperties", "declaredMethods", "inheritedFields", "inheritedProperties", "inheritedMethods" };
+                    foreach (var field in fields)
+                    {
+                        var accessCacheDict = AccessCacheType.GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(accessCache) as System.Collections.IDictionary;
+                        accessCacheDict?.Clear();
+                    }
+                }
             }
 
             /// <summary>
@@ -728,8 +683,9 @@ namespace UnityModManagerNet
                 return patches;
             }
 
-            static void UnpatchFrom(Assembly assembly)
+            static bool UnpatchFrom(Assembly assembly)
             {
+                bool complete = true;
                 var harmony = new HarmonyLib.Harmony("neoumm.unload");
                 foreach (var original in HarmonyLib.Harmony.GetAllPatchedMethods().ToArray())
                 {
@@ -746,99 +702,116 @@ namespace UnityModManagerNet
                         }
                         catch (Exception e)
                         {
+                            complete = false;
                             UnityModManager.Logger.Error($"Could not unpatch {original.DeclaringType?.FullName}.{original.Name}: {e.Message}");
                         }
                     }
+                    var remaining = HarmonyLib.Harmony.GetPatchInfo(original);
+                    if (remaining != null && AllPatches(remaining).Any(p => p.PatchMethod?.DeclaringType?.Assembly == assembly))
+                        complete = false;
                 }
+                return complete;
             }
 
 #if !IL2CPP
-            static void DestroyBehavioursFrom(Assembly assembly)
+            static bool DestroyBehavioursFrom(Assembly assembly)
             {
-                foreach (var behaviour in UnityEngine.Object.FindObjectsOfType<UnityEngine.MonoBehaviour>())
-                {
-                    if (behaviour != null && behaviour.GetType().Assembly == assembly)
-                        UnityEngine.Object.Destroy(behaviour);
-                }
+                bool IsModBehaviour(UnityEngine.MonoBehaviour b) =>
+                    b != null && b.GetType().Assembly == assembly && b.gameObject.scene.IsValid();
+                foreach (var behaviour in UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.MonoBehaviour>())
+                    if (IsModBehaviour(behaviour))
+                        UnityEngine.Object.DestroyImmediate(behaviour);
+                return !UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.MonoBehaviour>().Any(IsModBehaviour);
             }
 #endif
 
-            /// <summary>
-            /// Hot reload: the dll changed on disk. A loaded mod reloads and one that failed gets another try; a
-            /// mod the user turned off stays off.
-            /// </summary>
+            internal void RetryLoad()
+            {
+                if (Enabled && !Loaded)
+                    Active = true;
+            }
+
             internal void ReloadFromDisk()
             {
-                if (!Enabled)
-                    return;
-                if (mAssembly != null)
+                if (Started)
                     Reload();
                 else
                     RetryLoad();
             }
 
-            /// <summary>
-            /// Loads an enabled mod that is not loaded: one that failed because a mod it requires was missing, or one
-            /// unloaded along with a library that is back now.
-            /// </summary>
-            internal void RetryLoad()
-            {
-                if (!Enabled || Loaded)
-                    return;
-                mErrorOnLoading = false;
-                mStarted = false;
-                Active = true;
-            }
+            internal bool Reload() => ReloadChecked(null);
 
-            /// <summary>
-            /// Unloads the mod and loads its dll again from disk. Static fields marked [SaveOnReload] carry over.
-            /// Refused while started mods require it: they would keep running on the old copy.
-            /// </summary>
-            internal bool Reload()
+            bool ReloadChecked(string expected)
             {
-                if (!mStarted)
+                if (!Enabled || mCleanupFailed || mUnloading || mLoading || mToggling || !CheckInstallation())
                     return false;
-
+                if (!Started)
+                    return LoadChecked(expected);
                 var dependents = StartedDependents();
                 if (dependents.Count > 0)
                 {
-                    this.Logger.Log($"Not reloading: {string.Join(", ", dependents.Select(m => m.Info.Id).ToArray())} require it and can't move to a new copy. Restart the game to load the new version.");
+                    RefusedChange = expected;
+                    mBlockedBy = dependents[0];
+                    Logger.Log($"Not reloading: {string.Join(", ", dependents.Select(m => m.Info.Id).ToArray())} require it. Restart the game.");
                     return false;
                 }
-
                 var oldAssembly = mAssembly;
-                if (!Unload() || !Load())
+                if (!ReadyToStart(false) || !Prepare(expected, this))
                     return false;
-                if (oldAssembly == null)
-                    return true;
-
-                foreach (var type in oldAssembly.GetTypes())
+                if (!UnloadForChange(expected))
+                    return false;
+                var image = mPrepared;
+                mPrepared = null;
+                InstallationMissing = false;
+                if (!StartImage(image, true))
                 {
-                    var t = Assembly.GetType(type.FullName);
-                    if (t == null)
-                        continue;
-                    foreach (var field in type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
-                    {
-                        if (!field.GetCustomAttributes(typeof(SaveOnReloadAttribute), true).Any())
-                            continue;
-                        var f = t.GetField(field.Name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                        if (f == null)
-                            continue;
-                        this.Logger.Log($"Copying field '{field.DeclaringType.Name}.{field.Name}'");
-                        try
-                        {
-                            if (field.FieldType == f.FieldType)
-                                f.SetValue(null, field.GetValue(null));
-                            else if (field.FieldType.IsEnum && f.FieldType.IsEnum)
-                                f.SetValue(null, Enum.ToObject(f.FieldType, Convert.ToInt32(field.GetValue(null))));
-                        }
-                        catch (Exception ex)
-                        {
-                            this.Logger.Error(ex.ToString());
-                        }
-                    }
+                    Logger.Error("Reload failed. Restart the game.");
+                    return false;
                 }
+                if (oldAssembly != null)
+                    CopyFields(oldAssembly);
+                ResumeDependents();
                 return true;
+            }
+
+            void CopyFields(Assembly oldAssembly)
+            {
+                foreach (var type in LoadableTypes(oldAssembly))
+                {
+                    if (type == null)
+                        continue;
+                    try { CopyFieldsFrom(type); }
+                    catch (Exception e) { Logger.LogException(type.FullName, e); }
+                }
+            }
+
+            static Type[] LoadableTypes(Assembly assembly)
+            {
+                try { return assembly.GetTypes(); }
+                catch (ReflectionTypeLoadException e) { return e.Types; }
+            }
+
+            void CopyFieldsFrom(Type type)
+            {
+                var t = Assembly.GetType(type.FullName);
+                if (t == null)
+                    return;
+                foreach (var field in type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (!field.GetCustomAttributes(typeof(SaveOnReloadAttribute), true).Any())
+                        continue;
+                    var f = t.GetField(field.Name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (f == null)
+                        continue;
+                    try
+                    {
+                        if (field.FieldType == f.FieldType)
+                            f.SetValue(null, field.GetValue(null));
+                        else if (field.FieldType.IsEnum && f.FieldType.IsEnum)
+                            f.SetValue(null, Enum.ToObject(f.FieldType, Convert.ToInt32(field.GetValue(null))));
+                    }
+                    catch (Exception e) { Logger.LogException(field.Name, e); }
+                }
             }
 
             public bool Invoke(string namespaceClassnameMethodname, out object result, object[] param = null, Type[] types = null)

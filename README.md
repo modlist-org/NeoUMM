@@ -31,6 +31,13 @@ Run **UMM**, **MelonLoader**, and **BepInEx** mods in one runtime — across **M
 - **Safe desktop installer & CLI** — Previews migrations from UMM, MelonLoader (+ UMMBridge), or BepInEx before touching anything, journals every operation with **50-step rollback**, and manages mod profiles & auto-updates.
 - **In-game overlay (`Ctrl + F10`)** — Manage mods, browse/install mods, edit `MelonPreferences`, export per-mod logs, and check for NeoUMM updates in English, 한국어, or 简体中文.
 
+**Hot reload (experimental, off by default).** Enable it in the overlay settings to watch UMM mod folders.
+NeoUMM checks `Info.json` and the actual entry DLL (including `--umm-<id>-assembly-path`) every two seconds.
+It waits for two matching scans. Hashing large DLLs can take time on the game thread.
+Changes to other files, dynamically loaded dependencies and replacements between scans can go unnoticed.
+Save settings before replacing a folder. Restart the game if a library is still in use, a binding is ambiguous,
+or a mod cannot undo its changes. Assemblies stay in memory. IL2CPP cannot remove mod components.
+
 <details>
 <summary><strong>Screenshots</strong> — Migration preview, In-game overlay, Profiles, Settings</summary>
 
