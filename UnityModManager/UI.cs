@@ -387,6 +387,13 @@ namespace UnityModManagerNet
 
             private int mPreviousShowModSettings = -1;
             private int mShowModSettings = -1;
+
+            // A mod left the list, so the open row's index may point at another mod now.
+            internal void ResetModSettings()
+            {
+                mShowModSettings = -1;
+                mPreviousShowModSettings = -1;
+            }
             private int ShowModSettings {
                 get { return mShowModSettings; }
                 set
@@ -717,9 +724,17 @@ namespace UnityModManagerNet
                 if (!forbidDisableMods)
                     GUILayout.Space(toggleSwitch.fixedWidth + toggleSwitch.margin.right);
                 GUILayout.BeginVertical(panel);
-                if (mod.CanReload && IconButton(Icon.Reload, T("mods.reload"), button, GUILayout.ExpandWidth(false)))
+                if (mod.CanReload)
                 {
-                    mod.Reload();
+                    GUILayout.BeginHorizontal();
+                    if (IconButton(Icon.Reload, T("mods.reload"), button, GUILayout.ExpandWidth(false)))
+                        mod.Reload();
+                    if (IconButton(Icon.Close, T("mods.unload"), button, GUILayout.ExpandWidth(false)) && mod.Unload())
+                    {
+                        mod.Enabled = false;
+                        next = -1;
+                    }
+                    GUILayout.EndHorizontal();
                 }
                 if (mod.Active && mod.OnGUI != null)
                 {
@@ -1204,6 +1219,11 @@ namespace UnityModManagerNet
                     GUILayout.Label(T("settings.auto_update_hint"), valueLabel);
                     GUILayout.EndHorizontal();
                 }
+
+                Setting(T("settings.hot_reload"));
+                Params.HotReload = GUILayout.Toggle(Params.HotReload, "", toggleSwitch);
+                GUILayout.Label(T("settings.hot_reload_hint"), valueLabel);
+                GUILayout.EndHorizontal();
 
                 Setting(T("settings.open_on_startup"));
                 ToggleGroup(Params.ShowOnStart, Array.ConvertAll(mShowOnStartStrings, s => T(s)), i => { Params.ShowOnStart = i; }, GUI.skin.button, GUILayout.ExpandWidth(false));

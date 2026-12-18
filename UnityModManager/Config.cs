@@ -47,6 +47,8 @@ namespace UnityModManagerNet
             /// <summary>Updates the installer finds when checking are queued at once; the next start installs them.</summary>
             public bool AutoUpdate = false;
             public int ShowOnStart = 1;
+            /// <summary>Watches the Mods folder: new mods load, changed dlls reload, removed folders unload.</summary>
+            public bool HotReload = true;
             public float WindowWidth;
             public float WindowHeight;
             public float UIScale = 1f;

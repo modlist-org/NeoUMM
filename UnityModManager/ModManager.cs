@@ -17,7 +17,6 @@ namespace UnityModManagerNet
     public partial class UnityModManager
     {
         private static readonly Version VER_0 = new Version();
-        private static readonly Version VER_0_13 = new Version(0, 13);
 
         /// <summary>
         /// Contains version of UnityEngine
@@ -102,6 +101,7 @@ namespace UnityModManagerNet
 
         internal static void TickUpdate(float deltaTime)
         {
+            HotReload.Poll();
             foreach (var mod in modEntries)
             {
                 if (mod.Active && mod.OnUpdate != null)
@@ -850,50 +850,9 @@ namespace UnityModManagerNet
 
                 foreach (string dir in Directory.GetDirectories(modsPath))
                 {
-                    string jsonPath = Path.Combine(dir, Config.ModInfo);
-                    if (!File.Exists(jsonPath))
-                    {
-                        jsonPath = Path.Combine(dir, Config.ModInfo.ToLowerInvariant());
-                    }
-                    if (File.Exists(jsonPath))
-                    {
-                        countMods++;
-                        Logger.Log($"Reading file '{jsonPath}'.");
-                        try
-                        {
-                            //ModInfo modInfo = JsonUtility.FromJson<ModInfo>(File.ReadAllText(jsonPath));
-                            ModInfo modInfo = TinyJson.JSONParser.FromJson<ModInfo>(File.ReadAllText(jsonPath));
-                            if (modInfo == null || string.IsNullOrEmpty(modInfo.Id))
-                            {
-                                Logger.Error($"Id is null.");
-                                continue;
-                            }
-                            if (mods.ContainsKey(modInfo.Id))
-                            {
-                                Logger.Error($"Id '{modInfo.Id}' already uses another mod.");
-                                continue;
-                            }
-                            if (string.IsNullOrEmpty(modInfo.AssemblyName))
-                            {
-                                if (File.Exists(Path.Combine(dir, modInfo.Id + ".dll")))
-                                {
-                                    modInfo.AssemblyName = modInfo.Id + ".dll";
-                                }
-                            }
-
-                            mods.Add(modInfo.Id, new ModEntry(modInfo, dir + Path.DirectorySeparatorChar));
-                        }
-                        catch (Exception exception)
-                        {
-                            Logger.Error($"Error parsing file '{jsonPath}'.");
-                            Logger.LogException(exception);
-                            continue;
-                        }
-                    }
-                    else
-                    {
-                        //Logger.Log($"File not found '{jsonPath}'.");
-                    }
+                    var mod = ReadMod(dir, id => mods.ContainsKey(id));
+                    if (mod != null)
+                        mods.Add(mod.Info.Id, mod);
                 }
 
                 if (mods.Count > 0)
@@ -905,6 +864,52 @@ namespace UnityModManagerNet
             else
             {
                 Logger.Log($"Directory '{modsPath}' not exists.");
+            }
+        }
+
+        /// <summary>
+        /// Reads one mod folder's Info.json; null when it has none or it can't be used.
+        /// </summary>
+        static ModEntry ReadMod(string dir, Func<string, bool> idTaken)
+        {
+            string jsonPath = Path.Combine(dir, Config.ModInfo);
+            if (!File.Exists(jsonPath))
+            {
+                jsonPath = Path.Combine(dir, Config.ModInfo.ToLowerInvariant());
+            }
+            if (!File.Exists(jsonPath))
+                return null;
+
+            countMods++;
+            Logger.Log($"Reading file '{jsonPath}'.");
+            try
+            {
+                ModInfo modInfo = TinyJson.JSONParser.FromJson<ModInfo>(File.ReadAllText(jsonPath));
+                if (modInfo == null || string.IsNullOrEmpty(modInfo.Id))
+                {
+                    Logger.Error($"Id is null.");
+                    return null;
+                }
+                if (idTaken(modInfo.Id))
+                {
+                    Logger.Error($"Id '{modInfo.Id}' already uses another mod.");
+                    return null;
+                }
+                if (string.IsNullOrEmpty(modInfo.AssemblyName))
+                {
+                    if (File.Exists(Path.Combine(dir, modInfo.Id + ".dll")))
+                    {
+                        modInfo.AssemblyName = modInfo.Id + ".dll";
+                    }
+                }
+
+                return new ModEntry(modInfo, dir + Path.DirectorySeparatorChar);
+            }
+            catch (Exception exception)
+            {
+                Logger.Error($"Error parsing file '{jsonPath}'.");
+                Logger.LogException(exception);
+                return null;
             }
         }
 
