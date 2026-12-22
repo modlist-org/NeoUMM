@@ -4,11 +4,11 @@
     {
       "id": "tuf",
       "name": "TUF",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "description": "Mods listed on The Universal Forums (tuforums.com).",
       "games": ["adofai"],
       "url": "tuf.json",
-      "sha256": "bd1c672f4517f6502a177702c48dc7682b783c5bf3349b2d9c7319b47abc226d"
+      "sha256": "e149a71c2636a427b3f73a49d69e92411f8ddab5aeedb0ff47c1b08dc4fe7547"
     }
   ]
 }

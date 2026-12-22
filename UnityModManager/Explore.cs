@@ -30,7 +30,7 @@ namespace UnityModManagerNet
             // "--option=value", so one starting with '-' can't become a flag.
             public static string Word(string text) => "\"" + (text ?? "").Replace("\"", "").Replace("\\", "").Trim() + "\"";
 
-            static int Run(string args, int timeout, out string output, out string error)
+            static int Run(string args, int timeout, out string output, out string error, Action<string> onLine = null)
             {
                 // Avoid a trailing backslash escaping the closing quote in Windows argv parsing.
                 var gameArg = root.Length > 3 ? root.TrimEnd('\\', '/') : root.EndsWith("\\", StringComparison.Ordinal) ? root + "\\" : root;
@@ -51,7 +51,18 @@ namespace UnityModManagerNet
                     p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (err) err.AppendLine(e.Data); };
                     p.BeginErrorReadLine();
                     string text = null;
-                    var read = new Thread(() => { try { text = p.StandardOutput.ReadToEnd(); } catch (Exception) { } }) { IsBackground = true };
+                    var read = new Thread(() =>
+                    {
+                        try
+                        {
+                            if (onLine == null)
+                                text = p.StandardOutput.ReadToEnd();
+                            else
+                                while (p.StandardOutput.ReadLine() is string line)
+                                    lock (done) done.Enqueue(() => onLine(line));
+                        }
+                        catch (Exception) { }
+                    }) { IsBackground = true };
                     read.Start();
                     if (!p.WaitForExit(timeout))
                     {
@@ -69,7 +80,7 @@ namespace UnityModManagerNet
             }
 
             /// <summary>Runs a command in the background; <paramref name="then"/> gets (worked, output or error) on the main thread.</summary>
-            public static void Ask(string args, Action<bool, string> then)
+            public static void Ask(string args, Action<bool, string> then, Action<string> onLine = null)
             {
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
@@ -77,7 +88,7 @@ namespace UnityModManagerNet
                     string text;
                     try
                     {
-                        ok = Run(args, 120000, out var output, out var error) == 0;
+                        ok = Run(args, 120000, out var output, out var error, onLine) == 0;
                         text = ok ? output : error;
                     }
                     catch (Exception e)
@@ -85,7 +96,8 @@ namespace UnityModManagerNet
                         ok = false;
                         text = e.Message;
                     }
-                    lock (done) done.Enqueue(() => then(ok, text));
+                    if (then != null)
+                        lock (done) done.Enqueue(() => then(ok, text));
                 });
             }
 
@@ -169,9 +181,18 @@ namespace UnityModManagerNet
             class FoundMod
             {
                 // branch: the one the installed mod follows, or the one an install takes when none is picked.
-                public string provider, slug, name, version, summary, author, installed, branch;
+                public string provider, slug, name, version, summary, description, logo, author, installed, branch;
+                public Texture2D texture;
+                public string rich_description;
+                internal string Description => rich_description ?? (string.IsNullOrEmpty(description) ? summary : description)?.Replace('<', '＜');
                 public bool compatible, queued;
                 public List<FoundBranch> branches;
+            }
+
+            class FoundLogo
+            {
+                public int index;
+                public string path;
             }
 
             class FoundProvider
@@ -216,6 +237,60 @@ namespace UnityModManagerNet
             // mExploreProvider: the id of the provider searched, or empty for all of them.
             string mExploreQuery = "", mExploreError, mExploreProvider = "";
             FoundMod[] mExplore;
+            FoundMod mDetailsMod;
+            Window_GUI mDetailsWindow;
+            static GUIStyle exploreDescription, exploreShade;
+
+#if IL2CPP
+            [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
+#endif
+            void DrawDetailsHeader(Window_GUI popup)
+            {
+                var mod = mDetailsMod;
+                GUILayout.BeginHorizontal();
+                if (mod.texture != null)
+                {
+                    var size = Scale(36);
+                    var rect = GUILayoutUtility.GetRect(size, size, GUIStyle.none, GUILayout.ExpandWidth(false));
+                    GUI.Label(rect, new GUIContent("", mod.texture, ""), GUIStyle.none);
+                    GUILayout.Space(Scale(10));
+                }
+                GUILayout.Label(mod.name, title, GUILayout.ExpandWidth(false));
+                GUILayout.FlexibleSpace();
+                if (IconButton(Icon.Close, T("close"), button, GUILayout.ExpandWidth(false)))
+                    popup.Close();
+                GUILayout.EndHorizontal();
+                GUILayout.Space(Scale(8));
+                GUILayout.Box(GUIContent.none, divider);
+            }
+
+            void ClearExplore()
+            {
+                foreach (var mod in mExplore ?? noMods)
+                    if (mod.texture != null)
+                        Destroy(mod.texture);
+                mExplore = null;
+                mDetailsWindow?.Close();
+            }
+
+            void LoadExploreLogos()
+            {
+                var page = mExplore;
+                var mods = Array.FindAll(page, m => m.logo != null && m.logo.StartsWith("https://", StringComparison.Ordinal) && m.logo.Length <= 2048);
+                if (mods.Length == 0)
+                    return;
+                var args = new StringBuilder("logos --");
+                foreach (var mod in mods)
+                    args.Append(' ').Append(Installer.Word(mod.logo));
+                Installer.Ask(args.ToString(), null, text =>
+                {
+                    if (page != mExplore)
+                        return;
+                    var logo = TinyJson.JSONParser.FromJson<FoundLogo>(text);
+                    if (logo != null && logo.index >= 0 && logo.index < mods.Length && !string.IsNullOrEmpty(logo.path))
+                        mods[logo.index].texture = Utils.LoadTexture(logo.path);
+                });
+            }
             FoundProvider[] mProviders = new FoundProvider[0];
             int mExplorePage = 1, mExplorePages, mExploreRequest;
             bool mExploreMore, mExploreBusy;
@@ -281,7 +356,9 @@ namespace UnityModManagerNet
                         mExplore = mExplore ?? noMods;
                         return;
                     }
+                    ClearExplore();
                     mExplore = found.mods.ToArray();
+                    LoadExploreLogos();
                     mExplorePage = page;
                     mExplorePages = found.pages;
                     mExploreMore = found.more;
@@ -585,6 +662,15 @@ namespace UnityModManagerNet
                 if (string.IsNullOrEmpty(version) && (selected == null || selected.@default))
                     version = mod.version;
                 GUILayout.BeginHorizontal(row);
+                var body = mod.Description;
+                GUILayout.BeginHorizontal(GUILayout.ExpandWidth(true));
+                if (!string.IsNullOrEmpty(mod.logo))
+                {
+                    var size = Scale(40);
+                    var rect = GUILayoutUtility.GetRect(size, size, GUIStyle.none, GUILayout.ExpandWidth(false));
+                    if (mod.texture != null)
+                        GUI.Label(rect, new GUIContent("", mod.texture, ""), GUIStyle.none);
+                }
                 GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(mod.name, modName, GUILayout.ExpandWidth(false));
@@ -600,6 +686,19 @@ namespace UnityModManagerNet
                 if (summary)
                     GUILayout.Label(mod.summary, detail);
                 GUILayout.EndVertical();
+                GUILayout.EndHorizontal();
+                if (!string.IsNullOrEmpty(body) && GUI.Button(GUILayoutUtility.GetLastRect(), GUIContent.none, GUIStyle.none))
+                {
+                    mDetailsMod = mod;
+                    mDetailsWindow ??= new Window_GUI(_ => GUILayout.Label(mDetailsMod.Description, exploreDescription),
+                        () => mDetailsMod = null, null, 0x4E554D44)
+                    {
+                        header = DrawDetailsHeader
+                    };
+                    mDetailsWindow.Params.Width = Scale(720);
+                    mDetailsWindow.Params.Height = Scale(500);
+                    mDetailsWindow.Opened = true;
+                }
 
                 // Beside the middle of the two lines. Not flexible space: that would stretch the rows of a short list
                 // over the whole scroll view.

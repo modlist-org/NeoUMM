@@ -43,6 +43,7 @@ namespace UnityModManagerNet
                         mOpened = value;
                         if (value)
                         {
+                            mScrollPosition = Vector2.zero;
                             Reset();
                         }
                     }
@@ -53,6 +54,7 @@ namespace UnityModManagerNet
                 internal string title;
                 internal int unique;
                 internal Action<Window_GUI> onGui;
+                internal Action<Window_GUI> header;
                 internal Action onClose;
                 private GUI.WindowFunction mWindowDelegate;
 
@@ -101,11 +103,13 @@ namespace UnityModManagerNet
 
                 private void WindowFunction(int windowId)
                 {
+                    header?.Invoke(this);
                     if (title != null)
                         GUILayout.Label(title, h1);
                     if (!Recalculating)
                         mScrollPosition = GUILayout.BeginScrollView(mScrollPosition);
-                    onGui.Invoke(this);
+                    if (Opened)
+                        onGui.Invoke(this);
                     if (!Recalculating)
                         GUILayout.EndScrollView();
                     //if (GUILayout.Button("Close", button))

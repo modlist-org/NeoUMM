@@ -49,6 +49,7 @@ enum Msg {
     Scanned(u64, Box<Scan>),
     /// A page of mods, errors, whether a next page exists, and how many pages there are (when known).
     Remote(u64, Vec<RemoteMod>, Vec<String>, bool, Option<u64>),
+    Logo(u64, String, rune::Pixels),
     Updates(u64, bool, ops::ModCheck),
     Modules(Vec<Module>, Vec<IndexEntry>),
     Running(bool),
@@ -94,6 +95,8 @@ struct App {
     consent: bool,
     migrated: Option<String>,
     remote: Vec<RemoteMod>,
+    mod_details: Option<usize>,
+    logos: std::collections::HashMap<String, rune::Pixels>,
     remote_errors: Vec<String>,
     /// Explore's page (from 1), whether there is a next one, and how many there are when the providers say.
     remote_page: u64,
@@ -149,6 +152,8 @@ fn init() -> App {
         consent: false,
         migrated: None,
         remote: Vec::new(),
+        mod_details: None,
+        logos: Default::default(),
         remote_errors: Vec::new(),
         remote_page: 1,
         remote_more: false,
@@ -498,7 +503,25 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
             }
             Msg::Remote(seq, v, e, more, pages) => {
                 if seq == s.remote_seq {
+                    s.mod_details = None;
+                    s.logos.retain(|url, _| v.iter().any(|m| m.logo == *url));
+                    let urls: Vec<_> = v.iter().filter(|m| !m.logo.is_empty() && !s.logos.contains_key(&m.logo)).map(|m| m.logo.clone()).collect();
+                    let tx = s.tx.clone();
+                    if !urls.is_empty() {
+                        std::thread::spawn(move || provider::load_logos(&urls, |i, path| {
+                            if let Ok((w, h, bytes)) = provider::logo_pixels(path) {
+                                let pixels = rune::Pixels::new();
+                                pixels.set(w, h, bytes);
+                                let _ = tx.send(Msg::Logo(seq, urls[i].clone(), pixels));
+                            }
+                        }));
+                    }
                     (s.remote, s.remote_errors, s.remote_more, s.remote_pages) = (v, e, more, pages);
+                }
+            }
+            Msg::Logo(seq, url, pixels) => {
+                if seq == s.remote_seq {
+                    s.logos.insert(url, pixels);
                 }
             }
             Msg::Updates(seq, manual, check) => {
@@ -806,7 +829,27 @@ fn page(s: &App, k: &Kit) -> El {
     if s.wizard.is_none() && s.scan.is_some() {
         root = root.on_drop_files(|s: &mut App, files: &[std::path::PathBuf], _: &mut Tx| s.install_files(files.to_vec())).accepts_extensions(&["zip", "dll"]);
     }
-    rune_kit::root(root, Vec::new())
+    let mut layers = Vec::new();
+    if let Some(m) = s.mod_details.and_then(|i| s.remote.get(i)) {
+        let body = if m.description.is_empty() { &m.summary } else { &m.description };
+        let description = rune_kit::Markdown::new(body.clone()).html_as_text(false)
+            .on_link_tx(|_: &mut App, url, tx| {
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    let _ = tx.open_url(url);
+                }
+            });
+        let content = col().key("mod-description").w_full().px(20.0).pb(16.0)
+            .child(description.build(k).w_full()).scroll(ScrollSpec { stick_bottom: false })
+            .shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k));
+        let mut dialog = rune_kit::Dialog::new("mod-details", m.name.clone()).open(true).width(680.0).fit();
+        if !m.author.is_empty() {
+            dialog = dialog.description(m.author.clone());
+        }
+        dialog
+            .close_label(t!("dismiss")).on_close(|s: &mut App| s.mod_details = None)
+            .child(content).build(k, &mut layers);
+    }
+    rune_kit::root(root, layers)
 }
 
 fn status_bar(s: &App, k: &Kit) -> El {
@@ -1142,7 +1185,7 @@ fn explore_screen(s: &App, k: &Kit) -> El {
     }
     let st = s.scan.as_ref().map(|x| &x.st);
     let mut found = Vec::new();
-    for m in &s.remote {
+    for (index, m) in s.remote.iter().enumerate() {
         let installed = st.and_then(|st| st.find(&m.slug)).filter(|i| i.provider == m.provider);
         let mut badges = row().gap(6.0).center_y().child(Badge::new(format!("from {}", ps.iter().find(|p| p.id == m.provider).map_or(m.provider.as_str(), |p| p.name.as_str()))).build(k));
         if !m.compatible(&gv) {
@@ -1174,17 +1217,36 @@ fn explore_screen(s: &App, k: &Kit) -> El {
         }
         .on_press(move |s: &mut App| s.install(t!("job.installing"), &pid, slug.clone(), pick.clone()))
         .build(k);
-        let action = match picked.filter(|_| m.branches.len() > 1) {
-            Some(b) => row().gap(8.0).center_y().child(branch_picker(k, &m.branches, &b.name, move |s: &mut App, name| drop(s.explore_branch.insert(id.clone(), name)))).child(action),
-            None => action,
-        };
-        let about = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(4.0)
-            .child(row().gap(8.0).center_y().child(text(m.name.clone()).font(k.ty.ui_medium).color(theme::text_strong())).child(muted(k, version.clone())).child(muted(k, if m.author.is_empty() { String::new() } else { format!("· {}", m.author) })).child(badges))
-            .child(text(m.summary.clone()).font(k.ty.small).color(k.c.text_muted).wrap().max_lines(2));
-        found.push(row().key(format!("remote-{}-{}", m.provider, m.slug)).w_full().py(9.0).gap(12.0).center_y().child(about).child(action));
+        let mut metadata = row().w_full().gap(8.0).center_y()
+            .child(text(m.name.clone()).font(k.ty.ui_medium).color(theme::text_strong()).truncate())
+            .child(muted(k, version.clone()).truncate());
+        if !m.author.is_empty() {
+            metadata = metadata.child(muted(k, format!("· {}", m.author)).truncate().grow(1.0));
+        }
+        let badges = badges.key(format!("badges-{id}"));
+        let mut about = col().grow(1.0).min_w(0.0).gap(4.0).child(metadata);
+        if !m.summary.is_empty() {
+            about = about.child(muted(k, m.summary.clone()).w_full().truncate());
+        }
+        let mut info = row().grow(1.0).min_w(0.0).gap(10.0).center_y();
+        if !m.logo.is_empty() {
+            let slot = el().size(40.0, 40.0);
+            info = info.child(match s.logos.get(&m.logo) {
+                Some(pixels) => slot.pixels_fit(pixels, rune::SurfaceFit::Fit),
+                None => slot,
+            });
+        }
+        info = info.child(about).child(badges);
+        if !m.description.is_empty() || !m.summary.is_empty() || !m.author.is_empty() {
+            info = info.key(format!("details-{id}")).cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut App| s.mod_details = Some(index));
+        }
+        let mut header = row().w_full().gap(8.0).center_y().child(info);
+        if let Some(b) = picked.filter(|_| m.branches.len() > 1) {
+            header = header.child(branch_picker(k, &m.branches, &b.name, move |s: &mut App, name| drop(s.explore_branch.insert(id.clone(), name))));
+        }
+        found.push(header.key(format!("remote-{}-{}", m.provider, m.slug)).py(9.0)
+            .child(row().w(120.0).justify_end().child(action)));
     }
     out = out.child(rows("remote", found));
     if ps.is_empty() {
@@ -1703,6 +1765,8 @@ fn demo_remote() -> Vec<RemoteMod> {
         name: name.into(),
         version: v.into(),
         summary: summary.into(),
+        description: summary.into(),
+        logo: String::new(),
         author: author.into(),
         downloads: 0,
         deps: vec![],
@@ -1825,6 +1889,56 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explore_badges_stay_clear_of_branch_picker() {
+        let mut s = init();
+        s.demo = true;
+        scene(&mut s, Screen::Explore);
+        let m = &mut s.remote[1];
+        m.name = "ADOFAI Renderer".into();
+        m.author = "ADOFAI Editor Forum, kyulio, square3ang +2".into();
+        m.summary = "Lossless, stutter-free, and high-quality video rendering for ADOFAI. ".repeat(5);
+        m.logo = "test".into();
+        let mut rt = rune::Runtime::new(s, view, (960.0, 720.0), rune::Env::new(false, 1.0));
+        rt.frame(0.0);
+        let [x, y, width, height] = rt.presented("details-modlist/quartz-0").unwrap().0;
+        assert!(height <= 44.0, "expected two lines, got {height} pt");
+        let [bx, by, bw, bh] = rt.presented("badges-modlist/quartz-0").unwrap().0;
+        assert!((by + bh / 2.0 - y - height / 2.0).abs() <= 0.5);
+        assert!(bw > 0.0 && bx + bw <= x + width + 0.5);
+    }
+
+    #[test]
+    fn explore_opens_description_dialog_without_moving_rows() {
+        let mut s = init();
+        s.demo = true;
+        scene(&mut s, Screen::Explore);
+        let m = &mut s.remote[0];
+        m.description = "# Title\n\n**First** line\n\n- Second line".into();
+        m.logo = "test".into();
+        let key = format!("{}/{}", m.provider, m.slug);
+        let pixels = rune::Pixels::new();
+        pixels.set(1, 1, vec![255; 4]);
+        s.logos.insert(m.logo.clone(), pixels);
+        let mut rt = rune::Runtime::new(s, view, (1200.0, 800.0), rune::Env::new(false, 1.0));
+        rt.frame(0.0);
+        let before = rt.presented("remote-modlist-quartz-0").unwrap().0;
+        rt.click(&format!("details-{key}"));
+        assert_eq!(rt.state.mod_details, Some(0));
+        rt.frame(0.0);
+        assert!(rt.presented("mod-description").unwrap().0[3] > 0.0);
+        assert_eq!(rt.presented("remote-modlist-quartz-0").unwrap().0, before);
+        rt.click("close");
+        assert!(rt.state.mod_details.is_none());
+        rt.state.remote[0].description = "Long description\n\n".repeat(100);
+        rt.frame(0.0);
+        rt.click(&format!("details-{key}"));
+        assert_eq!(rt.state.mod_details, Some(0));
+        rt.frame(0.0);
+        let [_, y, _, height] = rt.presented("mod-description").unwrap().0;
+        assert!(height > 0.0 && y >= 0.0 && y + height <= 800.0);
+    }
 
     #[test]
     fn first_scan_checks_installed_mods_and_reports_provider_failure() {

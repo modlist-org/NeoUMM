@@ -53,6 +53,8 @@ enum Cmd {
     Revert { id: String },
     /// Mods in the game folder.
     List,
+    #[command(hide = true)]
+    Logos { urls: Vec<String> },
     /// Mods on the providers.
     Search {
         query: Option<String>,
@@ -252,6 +254,7 @@ fn provider_for(s: &settings::Settings, game_id: &str, id: Option<&str>, slug: &
 /// What the in-game Explore tab shows of a mod.
 #[derive(serde::Serialize)]
 struct Found {
+    rich_description: String,
     #[serde(flatten)]
     r: provider::RemoteMod,
     compatible: bool,
@@ -263,11 +266,63 @@ struct Found {
     queued: bool,
 }
 
+// Unity IMGUI accepts a small set of rich-text tags. Only emit tags we generate.
+fn unity_description(markdown: &str) -> String {
+    use pulldown_cmark::{BlockQuoteKind, Event, Options, Parser, Tag, TagEnd};
+    let mut out = String::new();
+    let mut link = None;
+    for event in Parser::new_ext(markdown, Options::ENABLE_GFM) {
+        match event {
+            Event::Start(Tag::Strong | Tag::Heading { .. }) => out.push_str("<b>"),
+            Event::End(TagEnd::Strong) => out.push_str("</b>"),
+            Event::End(TagEnd::Heading(_)) => out.push_str("</b>\n\n"),
+            Event::Start(Tag::Emphasis) => out.push_str("<i>"),
+            Event::End(TagEnd::Emphasis) => out.push_str("</i>"),
+            Event::Start(Tag::Item) => out.push_str("• "),
+            Event::Start(Tag::BlockQuote(Some(kind))) => {
+                let color = match kind {
+                    BlockQuoteKind::Warning | BlockQuoteKind::Caution => "#E8B65A",
+                    _ => "#7CD6A0",
+                };
+                out.push_str(&format!("<color={color}><b>{kind:?}</b></color>\n"));
+            }
+            Event::Start(Tag::BlockQuote(None)) => out.push_str("│ "),
+            Event::Text(t) | Event::Code(t) => out.push_str(&t.replace('<', "＜")),
+            Event::Start(Tag::Link { dest_url, .. }) => link = Some(dest_url),
+            Event::End(TagEnd::Link) => {
+                if let Some(url) = link.take()
+                    && url.starts_with("https://") && !out.ends_with(url.as_ref())
+                {
+                    out.push_str(&format!(" ({})", url.replace('<', "＜")));
+                }
+            }
+            Event::SoftBreak => out.push(' '),
+            Event::HardBreak => out.push('\n'),
+            Event::End(TagEnd::Item | TagEnd::CodeBlock) if !out.ends_with('\n') => out.push('\n'),
+            Event::End(TagEnd::List(_)) if out.ends_with("\n\n") => {}
+            Event::End(TagEnd::List(_)) => out.push('\n'),
+            Event::End(TagEnd::Paragraph) => out.push_str("\n\n"),
+            Event::Rule => out.push_str("────────\n"),
+            _ => {}
+        }
+    }
+    out.trim().to_owned()
+}
+
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     let mut s = settings::load();
     let (m, gid) = (module(), pick(&cli, &s));
     match &cli.cmd {
+        Cmd::Logos { urls } => {
+            provider::load_logos(urls, |index, path| {
+                use std::io::Write;
+                let mut out = std::io::stdout().lock();
+                let _ = writeln!(out, "{}", serde_json::json!({ "index": index, "path": path }));
+                let _ = out.flush();
+            });
+            return Ok(());
+        }
         Cmd::Detect => {
             let found = detect();
             if cli.json {
@@ -482,6 +537,7 @@ pub fn run() -> Result<()> {
                 let mods: Vec<Found> = all
                     .into_iter()
                     .map(|r| Found {
+                        rich_description: unity_description(if r.description.is_empty() { &r.summary } else { &r.description }),
                         compatible: r.compatible(&g.version),
                         installed: st.find(&r.slug).map(|i| i.version.clone()).unwrap_or_default(),
                         branch: match st.find(&r.slug) {
@@ -843,6 +899,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unity_renders_markdown_without_accepting_raw_tags() {
+        let text = unity_description("# Hello\n\n- **bold** and *italic*\n- `<size=500>`");
+        assert!(text.starts_with("<b>Hello</b>\n\n• <b>bold</b> and <i>italic</i>"));
+        assert!(!text.contains("<size="));
+        let note = unity_description("- Done\n\n> [!WARNING]\n> Read this");
+        assert!(note.contains("<b>Warning</b>"));
+        assert!(!note.contains("\n\n\n"));
+    }
+
+    #[test]
     fn pick_and_game_use_explicit_non_adofai_folder() {
         let t = tempfile::tempdir().unwrap();
         #[cfg(target_os = "macos")]
@@ -871,9 +937,10 @@ mod tests {
     #[test]
     fn found_json_uses_empty_strings_not_nulls() {
         let f = Found {
+            rich_description: String::new(),
             r: provider::RemoteMod {
                 provider: "modlist".into(), slug: "x".into(), name: "X".into(), version: "1.0".into(),
-                summary: String::new(), author: String::new(), downloads: 0, deps: vec![], loaders: vec![],
+                summary: String::new(), description: String::new(), logo: String::new(), author: String::new(), downloads: 0, deps: vec![], loaders: vec![],
                 game_versions: vec![], page_url: String::new(), branches: vec![], deprecated_after: None,
                 download_url: String::new(), sha256: None,
             },

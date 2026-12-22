@@ -251,6 +251,14 @@ namespace UnityModManagerNet
 
                 hint = Inline(Label(small, cText3), line);
                 detail = Label(small, cText2);
+                exploreShade = new GUIStyle();
+                var shade = new Color32 { a = 155 };
+                Background(exploreShade, Rounded(shade, shade, r10));
+                exploreShade.border = Slice(r10);
+                exploreDescription = Label(body, cText);
+                exploreDescription.padding = Pad(2, 14, 10, 12);
+                exploreDescription.wordWrap = true;
+                exploreDescription.richText = true;
                 // Same left margin as modName, so a mod's detail line starts under its name.
                 detail.margin = Pad(4, 0, 0, 2);
                 muted = Label(small, cText3);

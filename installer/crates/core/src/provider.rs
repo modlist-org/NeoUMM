@@ -62,6 +62,8 @@ pub struct Fields {
     #[serde(default)]
     pub summary: Option<String>,
     #[serde(default)]
+    pub logo: Option<String>,
+    #[serde(default)]
     pub author: Option<String>,
     #[serde(default)]
     pub downloads: Option<String>,
@@ -95,6 +97,8 @@ pub struct RemoteMod {
     pub name: String,
     pub version: String,
     pub summary: String,
+    pub description: String,
+    pub logo: String,
     pub author: String,
     pub downloads: u64,
     pub deps: Vec<String>,
@@ -182,12 +186,16 @@ fn agent() -> ureq::Agent {
 
 /// GETs a URL, following redirects only to HTTPS. Returns the body and the final URL.
 pub fn fetch(url: &str) -> Result<(Vec<u8>, String)> {
+    fetch_limited(&agent(), url, MAX_DOWNLOAD)
+}
+
+fn fetch_limited(client: &ureq::Agent, url: &str, limit: u64) -> Result<(Vec<u8>, String)> {
     let mut url = url.to_string();
     for _ in 0..10 {
         if !url.starts_with("https://") {
             bail!("refusing a non-HTTPS address: {url}");
         }
-        let resp = match agent().get(&url).call() {
+        let resp = match client.get(&url).call() {
             Ok(r) => r,
             Err(ureq::Error::Status(code, _)) => bail!("{url}: HTTP {code}"),
             Err(e) => return Err(anyhow!("{url}: {e}")),
@@ -198,13 +206,73 @@ pub fn fetch(url: &str) -> Result<(Vec<u8>, String)> {
             continue;
         }
         let mut body = Vec::new();
-        resp.into_reader().take(MAX_DOWNLOAD + 1).read_to_end(&mut body)?;
-        if body.len() as u64 > MAX_DOWNLOAD {
-            bail!("{url}: download exceeds {} GiB limit", MAX_DOWNLOAD >> 30);
+        resp.into_reader().take(limit + 1).read_to_end(&mut body)?;
+        if body.len() as u64 > limit {
+            bail!("{url}: download exceeds {limit} bytes");
         }
         return Ok((body, url));
     }
     bail!("too many redirects")
+}
+
+fn logo_url(cfg: &ProviderConfig, logo: &str) -> String {
+    let url = resolve_redirect(base(cfg), logo);
+    if url.starts_with("https://") { url } else { String::new() }
+}
+
+fn rounded_logo(image: image::DynamicImage) -> image::RgbaImage {
+    let side = image.width().min(image.height());
+    let square = image.crop_imm((image.width() - side) / 2, (image.height() - side) / 2, side, side);
+    let mut logo = square.thumbnail(96, 96).into_rgba8();
+    // Antialias the 8 pt corners of the 40 pt logo, preserving transparent artwork.
+    let radius = 19.2;
+    for (x, y, pixel) in logo.enumerate_pixels_mut() {
+        let dx = (radius - x.min(95 - x) as f32 - 0.5).max(0.0);
+        let dy = (radius - y.min(95 - y) as f32 - 0.5).max(0.0);
+        let coverage = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+        pixel[3] = (pixel[3] as f32 * coverage).round() as u8;
+    }
+    logo
+}
+
+/// Share HTTPS connections and return each thumbnail as soon as it is ready.
+pub fn load_logos(urls: &[String], ready: impl Fn(usize, &std::path::Path) + Sync) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let client = ureq::AgentBuilder::new().redirects(0).timeout(Duration::from_secs(10)).user_agent(UA).build();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..urls.len().min(6) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(url) = urls.get(i) else { break };
+                if let Ok(path) = logo_path(&client, url) {
+                    ready(i, &path);
+                }
+            });
+        }
+    });
+}
+
+fn logo_path(client: &ureq::Agent, url: &str) -> Result<std::path::PathBuf> {
+    let path = cache_path(url).ok_or_else(|| anyhow!("no cache directory"))?.with_extension("rounded.png");
+    if !path.is_file() {
+        let (bytes, _) = fetch_limited(client, url, 4 << 20)?;
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(4096);
+        limits.max_image_height = Some(4096);
+        limits.max_alloc = Some(96 << 20);
+        reader.limits(limits);
+        let mut png = std::io::Cursor::new(Vec::new());
+        rounded_logo(reader.decode()?).write_to(&mut png, image::ImageFormat::Png)?;
+        crate::fsx::atomic_write_nosync(&path, png.get_ref())?;
+    }
+    Ok(path)
+}
+
+pub fn logo_pixels(path: &std::path::Path) -> Result<(u32, u32, Vec<u8>)> {
+    let img = image::open(path)?.into_rgba8();
+    Ok((img.width(), img.height(), img.into_raw()))
 }
 
 fn resolve_redirect(current: &str, loc: &str) -> String {
@@ -355,6 +423,8 @@ fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value) -> RemoteMod {
         name: s(m, "name"),
         version: s(latest, "version"),
         summary: s(m, "summary"),
+        description: s(m, "description"),
+        logo: logo_url(cfg, &s(m, "logo")),
         author,
         downloads: m["downloads"].as_u64().unwrap_or(0),
         deps: m["dependencies"]
@@ -414,9 +484,9 @@ fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> R
     let v = get_json(&url)?;
     let items = at(&v, &api.items).as_array().cloned().unwrap_or_default();
     for m in &items {
-        let summary = text(m, &f.summary).unwrap_or_default();
+        let description = text(m, &f.summary).unwrap_or_default();
         // A markdown description: its first line of prose.
-        let summary = summary
+        let summary = description
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty() && !l.starts_with(['#', '!', '<', '[']))
@@ -430,6 +500,8 @@ fn mapped_page(cfg: &ProviderConfig, api: &JsonApi, query: &str, page: u64) -> R
             name: text(m, &Some(f.name.clone())).unwrap_or_default(),
             version: text(m, &Some(f.version.clone())).unwrap_or_default(),
             summary,
+            description,
+            logo: logo_url(cfg, &text(m, &f.logo).unwrap_or_default()),
             author: text(m, &f.author).unwrap_or_default(),
             downloads: text(m, &f.downloads).and_then(|d| d.parse().ok()).unwrap_or(0),
             deps: f.deps.as_deref().map(|p| at(m, p)).and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.as_str().map(str::to_string)).collect(),
@@ -636,6 +708,26 @@ mod tests {
         assert!(r.has_update(Some(&r.branches[0]), "3"));
         assert!(!r.has_update(Some(&r.branches[1]), "0.4.1-BETA"));
         assert_eq!(r.branches[3].version, "0.4.0-INDEV");
+    }
+
+    #[test]
+    fn logo_masks_corners_and_keeps_alpha() {
+        let logo = rounded_logo(image::RgbaImage::from_pixel(96, 96, image::Rgba([0, 0, 0, 120])).into());
+        assert_eq!(logo.get_pixel(0, 0)[3], 0);
+        assert_eq!(logo.get_pixel(95, 95)[3], 0);
+        assert_eq!(logo.get_pixel(48, 0)[3], 120);
+        assert_eq!(logo.get_pixel(48, 48)[3], 120);
+    }
+
+    #[test]
+    fn explore_keeps_full_descriptions_and_resolves_logos() {
+        let cfg = ProviderConfig { id: "modlist".into(), name: "modlist.org".into(), format: MODLIST.into(), url: "https://x".into(), enabled: true, api: None, module: String::new() };
+        let m = serde_json::json!({"summary":"short","description":"one\ntwo","logo":"/logos/a.png"});
+        let remote = modlist_mod(&cfg, &m, &Value::Null);
+        assert_eq!(remote.description, "one\ntwo");
+        assert_eq!(remote.logo, "https://x/logos/a.png");
+        assert!(logo_url(&cfg, "file:///a").is_empty());
+        assert!(logo_url(&cfg, "").is_empty());
     }
 
     #[test]

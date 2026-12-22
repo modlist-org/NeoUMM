@@ -12,6 +12,7 @@ sha2.workspace = true
 flate2.workspace = true
 zip.workspace = true
 ureq.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 dirs.workspace = true
 anyhow.workspace = true
 reflink-copy.workspace = true

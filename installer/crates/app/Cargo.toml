@@ -14,7 +14,7 @@ neoumm-core.workspace = true
 neoumm-payload.workspace = true
 neoumm-cli.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }
-rune-kit.workspace = true
+rune-kit = { workspace = true, features = ["markdown"] }
 anyhow.workspace = true
 
 [target.'cfg(windows)'.dependencies]

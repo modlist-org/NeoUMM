@@ -174,6 +174,7 @@ namespace UnityModManagerNet
 
             private void OnDestroy()
             {
+                ClearExplore();
                 Logger.Log("Destroying when exit.");
                 SaveSettingsAndParams();
                 Logger.WriteBuffers();
@@ -207,7 +208,10 @@ namespace UnityModManagerNet
 
                 if (mOpened && Param.EscapeHotkey.Up())
                 {
-                    ToggleWindow();
+                    if (mDetailsWindow?.Opened == true)
+                        mDetailsWindow.Close();
+                    else
+                        ToggleWindow();
                 }
 
                 foreach (var mod in modEntries)
@@ -552,7 +556,11 @@ namespace UnityModManagerNet
                 }
                 GUILayout.EndHorizontal();
 
-                if (mTooltip != null && Event.current.type == EventType.Repaint)
+                if (mDetailsWindow?.Opened == true)
+                {
+                    GUI.Box(new Rect(0, 0, mWindowRect.width, mWindowRect.height), "", exploreShade);
+                }
+                else if (mTooltip != null && Event.current.type == EventType.Repaint)
                 {
                     var size =  tooltipBox.CalcSize(mTooltip) + Vector2.one * 10;
                     var pos = Event.current.mousePosition;
@@ -1430,6 +1438,7 @@ namespace UnityModManagerNet
 
                 if (!open)
                 {
+                    mDetailsWindow?.Close();
                     var i = ShowModSettings;
                     ShowModSettings = -1;
                     mShowModSettings = i;
