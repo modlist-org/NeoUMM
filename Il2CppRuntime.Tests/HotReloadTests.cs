@@ -363,6 +363,61 @@ namespace Il2CppRuntime.Tests
             Assert.False(Started(Find("SecondOwner")));
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Scan_BootstrapsLoadTheirOwnCopiesAndReloadIndependently(bool preload)
+        {
+            string library = "Provider" + Guid.NewGuid().ToString("N");
+            string bootstrap = library + ".Entry";
+            string file = bootstrap + ".dll";
+            void Reference(dnlib.DotNet.ModuleDefMD md, string name, bool invoke = false)
+            {
+                var type = new dnlib.DotNet.TypeRefUser(md, "", "Late",
+                    new dnlib.DotNet.AssemblyRefUser(name, new Version(1, 0, 0, 0)));
+                if (!invoke)
+                {
+                    md.Types.Last().Fields.Add(new dnlib.DotNet.FieldDefUser("Ref",
+                        new dnlib.DotNet.FieldSig(new dnlib.DotNet.ClassSig(type)), dnlib.DotNet.FieldAttributes.Static));
+                    return;
+                }
+                var call = new dnlib.DotNet.MemberRefUser(md, "Load",
+                    dnlib.DotNet.MethodSig.CreateStatic(md.CorLibTypes.Boolean), type);
+                md.Types.Last().Methods.First().Body.Instructions[0] = dnlib.DotNet.Emit.OpCodes.Call.ToInstruction(call);
+            }
+            void Stub(dnlib.DotNet.ModuleDefMD md)
+            {
+                Reference(md, library, invoke: true);
+                md.Types.Last().Methods.First().MethodSig.Params.Add(new dnlib.DotNet.ClassSig(new dnlib.DotNet.Importer(md).Import(entryType)));
+            }
+            var provider = DllMod(library, file: library + ".dll");
+            Build(provider, library, md => Reference(md, bootstrap));
+            var copy = Path.Combine(mods, library, file);
+            Build(copy, bootstrap, Stub);
+            if (preload)
+                Assembly.LoadFrom(copy);
+            var first = DllMod("First", $",\"LoadAfter\":[\"{library}\"]", file);
+            var second = DllMod("Second", $",\"Requirements\":[\"{library}\"]", file);
+            Build(first, bootstrap, Stub);
+            Build(second, bootstrap, Stub);
+            Stable();
+            var a = Find("First");
+            var b = Find("Second");
+            Assert.True(Active(a));
+            Assert.True(Active(b));
+            var old = (Assembly)Get(a, "Assembly");
+            var other = (Assembly)Get(b, "Assembly");
+            Assert.StartsWith(first + ".neoumm.", old.Location);
+            Assert.StartsWith(second + ".neoumm.", other.Location);
+            Assert.True((bool)Call(a, "Reload"));
+            Assert.NotSame(old, Get(a, "Assembly"));
+            Assert.True(Active(b));
+            Assert.Same(other, Get(b, "Assembly"));
+            Build(DllMod("Ambiguous"), "Ambiguous", md => Reference(md, bootstrap));
+            Stable();
+            Assert.False(Started(Find("Ambiguous")));
+        }
+
         [Fact]
         public void Scan_UnresolvableEntryTypeDoesNotLoadAnotherImageEveryPoll()
         {

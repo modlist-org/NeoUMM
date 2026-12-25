@@ -405,8 +405,18 @@ namespace UnityModManagerNet
                         if (!string.Equals(image.OriginalName, mAssembly.GetName().Name, StringComparison.OrdinalIgnoreCase))
                             Retired.Add(image.OriginalName);
                         var args = image.Entry.GetParameters().Length == 0 ? null : new object[] { this };
-                        if (image.Entry.Invoke(null, args) is bool ok && !ok)
-                            throw new InvalidOperationException($"{Info.EntryMethod} returned false.");
+                        if (image.BootstrapProvider != null)
+                            AppDomain.CurrentDomain.AssemblyResolve += image.ResolveProvider;
+                        try
+                        {
+                            if (image.Entry.Invoke(null, args) is bool ok && !ok)
+                                throw new InvalidOperationException($"{Info.EntryMethod} returned false.");
+                        }
+                        finally
+                        {
+                            if (image.BootstrapProvider != null)
+                                AppDomain.CurrentDomain.AssemblyResolve -= image.ResolveProvider;
+                        }
                     }
                     mStarted = true;
                     if (activate)
@@ -463,7 +473,9 @@ namespace UnityModManagerNet
                     {
                         if ((dependent.mStarted || dependent.mLoading || dependent.mCleanupFailed) &&
                             (dependent.Requirements.ContainsKey(mod.Info.Id) ||
-                            mod.mAssembly != null && dependent.mAssembly != null && dependent.mAssembly.GetReferencedAssemblies()
+                            mod.mAssembly != null && dependent.mAssembly != null &&
+                            !(mod.mRunning?.BootstrapProvider != null && mod.mAssembly == mod.mRunning.Assembly) &&
+                            dependent.mAssembly.GetReferencedAssemblies()
                                 .Any(r => r.Name == mod.mAssembly.GetName().Name)) && visited.Add(dependent))
                         {
                             Visit(dependent);
@@ -618,8 +630,10 @@ namespace UnityModManagerNet
 #endif
                         if (mRunning != null)
                         {
-                            Retired.Add(mRunning.OriginalName);
-                            Retired.Add(mAssembly.GetName().Name);
+                            if (mRunning.BootstrapProvider == null)
+                                Retired.Add(mRunning.OriginalName);
+                            if (mRunning.BootstrapProvider == null || mAssembly != mRunning.Assembly)
+                                Retired.Add(mAssembly.GetName().Name);
                         }
                     }
                     ClearCaches();
