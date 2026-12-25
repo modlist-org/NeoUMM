@@ -11,6 +11,17 @@ namespace UnityModManagerNet
     {
         public partial class ModEntry
         {
+#if IL2CPP
+            // Bind ModEntry to this manager before the default context can supply a different copy.
+            sealed class BootstrapContext : System.Runtime.Loader.AssemblyLoadContext
+            {
+                internal BootstrapContext() : base(isCollectible: true) { }
+
+                protected override Assembly Load(AssemblyName name) =>
+                    name.Name == typeof(ModEntry).Assembly.GetName().Name ? typeof(ModEntry).Assembly : null;
+            }
+#endif
+
             sealed class Image
             {
                 internal Assembly Assembly;
@@ -219,9 +230,7 @@ namespace UnityModManagerNet
                 {
 #if IL2CPP
                     // LoadFile permanently roots each copy on CoreCLR.
-                    var context = new System.Runtime.Loader.AssemblyLoadContext(cache, isCollectible: true);
-                    context.Resolving += (_, name) => name.Name == typeof(ModEntry).Assembly.GetName().Name ? typeof(ModEntry).Assembly : null;
-                    assembly = context.LoadFromAssemblyPath(cache);
+                    assembly = new BootstrapContext().LoadFromAssemblyPath(cache);
 #else
                     assembly = Assembly.LoadFile(cache);
                     LoadedBootstrapPaths.Add(cache);
