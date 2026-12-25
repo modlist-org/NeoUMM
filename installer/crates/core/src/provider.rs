@@ -582,7 +582,7 @@ fn modlist_download(cfg: &ProviderConfig, slug: &str, v: &Value, want: &Want) ->
     }
     if !files.is_empty() {
         let i = pick_file(&files, want).ok_or_else(|| {
-            anyhow!("{slug} {} has no file for {} / game {}", m.version, want.os, want.game_version)
+            anyhow!("{slug} {} has no file for {}", m.version, want.os)
         })?;
         url.push_str(&format!("&file={i}"));
     }
@@ -591,22 +591,21 @@ fn modlist_download(cfg: &ProviderConfig, slug: &str, v: &Value, want: &Want) ->
     Ok((m, d))
 }
 
-/// Which file of a modlist.org version suits this game: right OS, right game version, then the loader NeoUMM runs
-/// most directly (UMM, then MelonLoader, then generic, then BepInEx).
+/// Require a matching or generic OS. Prefer game version compatibility, then loader and platform specificity.
 pub fn pick_file(files: &[Value], want: &Want) -> Option<u64> {
-    let rank = |f: &Value| -> Option<(u8, u8)> {
+    let rank = |f: &Value| -> Option<(bool, u8, u8)> {
         let os_ok = f["platform"].as_str().is_none_or(|p| p == want.os);
-        let gv_ok = f["gameVersion"].as_str().is_none_or(|g| version::in_range(g, want.game_version));
-        if !os_ok || !gv_ok {
+        if !os_ok {
             return None;
         }
+        let mismatch = f["gameVersion"].as_str().is_some_and(|g| !version::in_range(g, want.game_version));
         let loader = match f["loader"].as_str() {
             Some("umm") => 0,
             Some("melonloader") => 1,
             None => 2,
             _ => 3,
         };
-        Some((loader, u8::from(f["platform"].is_null())))
+        Some((mismatch, loader, u8::from(f["platform"].is_null())))
     };
     files.iter().filter_map(|f| Some((rank(f)?, f["index"].as_u64()?))).min().map(|(_, i)| i)
 }
@@ -636,9 +635,10 @@ mod tests {
             json!({"index": 2, "platform": "linux"}),
         ];
         assert_eq!(pick_file(&files, &want), Some(2));
-        let files = [json!({"index": 0, "gameVersion": "2.9.5-2.9.8"}), json!({"index": 1, "gameVersion": "3.1.0-3.4.0"})];
+        assert_eq!(pick_file(&files[..2], &want), None);
+        let files = [json!({"index": 0, "loader": "umm", "gameVersion": "2.9.5-2.9.8"}), json!({"index": 1, "gameVersion": "3.1.0-3.4.0"})];
         assert_eq!(pick_file(&files, &want), Some(1));
-        assert_eq!(pick_file(&[json!({"index": 0, "gameVersion": "2.8.1"})], &want), None);
+        assert_eq!(pick_file(&files[..1], &want), Some(0));
     }
 
     #[test]
