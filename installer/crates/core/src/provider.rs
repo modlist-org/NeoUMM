@@ -334,7 +334,7 @@ pub const PAGE_SIZE: u64 = 30;
 
 /// Page `page` (from 1) of the mods a provider lists for a game, matching `query` (name, slug or summary): one
 /// request. modlist.org searches on its side; a mapped API does when its list URL has `{query}`, else the page is
-/// filtered here.
+/// filtered here. modlist.org's list includes its mods for every game, and has only those for a game it doesn't list.
 pub fn list_page(cfg: &ProviderConfig, game: &str, query: &str, page: u64) -> Result<Page> {
     let page = page.max(1);
     let q = query.trim();

@@ -1,10 +1,10 @@
 //! Modules: bundles of providers and provider formats, as data.
-//! - The base module is built in and holds modlist.org, for the officially supported games (the ones it lists). So
-//!   is TUF, shipped as its index copy (only for ADOFAI).
+//! - The base module is built in and holds modlist.org, for every game: a game it doesn't list gets the mods it has
+//!   for every game. TUF is built in too, shipped as its index copy (only for ADOFAI).
 //! - Other modules come from a module index and live in `<app data>/modules/<id>.json`. A module names the games it
 //!   is for, and is only offered (and downloaded) when one of them is installed. A newer index copy of a built-in
 //!   module is downloaded the same way.
-//! - A module can also be loaded by hand from a file or address ([`load`]); that is how another game gets Explore.
+//! - A module can also be loaded by hand from a file or address ([`load`]); that is how another game gets its own mods.
 //!
 //! Modules are JSON only. They describe where mods are listed and downloaded; they can never run code, so a module
 //! from anywhere can at worst list mods, whose downloads are hash-recorded like any other.
@@ -193,7 +193,7 @@ pub fn install(index_url: &str, e: &IndexEntry) -> Result<Module> {
 }
 
 /// Installs a module from a file or an `https://` address, not from the index: how a game outside modlist.org gets
-/// Explore.
+/// its own mods in Explore.
 pub fn load(src: &str) -> Result<Module> {
     let bytes = if src.starts_with("https://") { crate::provider::fetch(src)?.0 } else { std::fs::read(src.strip_prefix("file://").unwrap_or(src)).with_context(|| format!("read {src}"))? };
     let m: Module = serde_json::from_slice(fsx::strip_bom(&bytes)).with_context(|| format!("{src} is not a module"))?;
@@ -265,8 +265,8 @@ mod tests {
             let ids = |g: &str| providers(&s, g).into_iter().map(|p| p.id).collect::<Vec<_>>();
             assert_eq!(ids("adofai"), ["modlist", "tuf"]);
             assert_eq!(ids("rhythm-doctor"), ["modlist"]);
-            // modlist.org only lists its own games.
-            assert!(ids("hollowknight").is_empty());
+            // Any other game gets modlist.org's mods for every game.
+            assert_eq!(ids("hollowknight"), ["modlist"]);
             assert!(providers(&s, "adofai")[1].api.is_some());
 
             // A newer index copy is wanted, only for its games, and hash-checked.
@@ -285,15 +285,15 @@ mod tests {
             assert!(remove("tuf").unwrap_err().to_string().contains("built in"));
             assert_eq!(ids("adofai"), ["modlist", "tuf"]);
 
-            // A module loaded by hand gives another game Explore; it can't take a built-in module's place.
+            // A module loaded by hand gives another game its own mods; it can't take a built-in module's place.
             let f = t.join("hk.json");
             std::fs::write(&f, r#"{"schema":1,"id":"hk","name":"HK","version":"1.0.0","games":["hollowknight"],"providers":[{"id":"hkmods","name":"HK mods","format":"modlist","url":"https://example.org"}]}"#).unwrap();
             load(f.to_str().unwrap()).unwrap();
-            assert_eq!(ids("hollowknight"), ["hkmods"]);
+            assert_eq!(ids("hollowknight"), ["modlist", "hkmods"]);
             std::fs::write(&f, r#"{"schema":1,"id":"tuf","name":"Fake","version":"9.0.0"}"#).unwrap();
             assert!(load(f.to_str().unwrap()).is_err());
             remove("hk").unwrap();
-            assert!(ids("hollowknight").is_empty());
+            assert_eq!(ids("hollowknight"), ["modlist"]);
         });
     }
 

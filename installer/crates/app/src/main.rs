@@ -1249,10 +1249,10 @@ fn explore_screen(s: &App, k: &Kit) -> El {
             .child(row().w(120.0).justify_end().child(action)));
     }
     out = out.child(rows("remote", found));
-    if ps.is_empty() {
-        out = out.child(muted(k, t!("explore.no_providers")));
-    } else if s.remote.is_empty() && s.busy.is_empty() {
-        out = out.child(muted(k, t!("explore.empty")));
+    if s.remote.is_empty() && s.busy.is_empty() {
+        // A game modlist.org doesn't list only gets its mods for every game, until a module or provider is added.
+        let own = s.scan.as_ref().is_none_or(|x| x.game.official) || ps.iter().any(|p| p.module != "base");
+        out = out.child(muted(k, if own { t!("explore.empty") } else { t!("explore.only_every_game") }));
     }
     out
 }

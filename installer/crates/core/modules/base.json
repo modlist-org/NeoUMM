@@ -2,9 +2,9 @@
   "schema": 1,
   "id": "base",
   "name": "Base",
-  "version": "1.0.0",
-  "description": "modlist.org, for every game it lists.",
-  "games": ["adofai", "rhythm-doctor", "dancing-line"],
+  "version": "1.1.0",
+  "description": "modlist.org: the games it lists, and mods for every game.",
+  "games": [],
   "providers": [
     { "id": "modlist", "name": "modlist.org", "format": "modlist", "url": "https://modlist.org" }
   ]
