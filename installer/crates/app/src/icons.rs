@@ -4,6 +4,18 @@
 
 use rune::Icon;
 
+pub static HISTORY: Icon = Icon {
+    name: "lucide-history",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4-1v5l3 2"/></g>"#,
+};
+
+pub static UNDO: Icon = Icon {
+    name: "lucide-undo-2",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 14-5-5 5-5M4 9h10a6 6 0 0 1 0 12H9"/></g>"#,
+};
+
 /// `puzzle`
 pub static MODS: Icon = Icon {
     name: "lucide-puzzle",

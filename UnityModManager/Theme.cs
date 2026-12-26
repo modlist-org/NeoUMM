@@ -20,9 +20,9 @@ namespace UnityModManagerNet
             static readonly Color32 cLineStrong = Rgb(0x3D3D44);
             static readonly Color32 cText = Rgb(0xE4E4E7);
             static readonly Color32 cTextStrong = Rgb(0xF6F6F7);
-            static readonly Color32 cText2 = Rgb(0xA0A0A8);
-            static readonly Color32 cText3 = Rgb(0x6F6F78);
-            static readonly Color32 cAccent = Rgb(0x7CD6A0);
+            static readonly Color32 cText2 = Rgb(0xB0BBC4);
+            static readonly Color32 cText3 = Rgb(0x91A0AA);
+            static readonly Color32 cAccent = Rgb(0x79E4B8);
             static readonly Color32 cAccentHover = Rgb(0x98E3B6);
             static readonly Color32 cOnAccent = Rgb(0x0D1511);
             static readonly Color32 cWarn = Rgb(0xE8B65A);
@@ -38,7 +38,7 @@ namespace UnityModManagerNet
 
             static GUIStyle title, versionLabel, tab, divider, hint, detail, muted, inlineMuted, inlineWarn, inlineDanger, inlineAccent,
                 modName, modNameOff, link, chip, primary, option, search, placeholder, toggleSwitch, row, panel, logLine, logError,
-                section, settingLabel, valueLabel, sliderRow, dropdownList, chipPrimary, segments, segment, page, fit, badge, tagDanger;
+                section, settingLabel, settingHint, valueLabel, sliderRow, dropdownList, chipPrimary, segments, segment, page, fit, badge, tagDanger, resizeOutline;
 
             static Color32 Rgb(int rgb) => new Color32 { r = (byte)(rgb >> 16), g = (byte)(rgb >> 8), b = (byte)rgb, a = 255 };
             static string Html(Color32 c) => $"#{c.r:X2}{c.g:X2}{c.b:X2}";
@@ -220,8 +220,9 @@ namespace UnityModManagerNet
                 question.margin = Pad(6, 0, 4, 0);
 
                 // The manager's own styles.
-                const int header = 40, line = 30;
-                title = Label(17, cTextStrong, true);
+                const int header = 44, line = 32;
+                title = Label(20, cTextStrong, true);
+                title.richText = true;
                 title.fixedHeight = Scale(header);
                 title.alignment = TextAnchor.MiddleLeft;
                 title.margin = new RectOffset();
@@ -232,16 +233,17 @@ namespace UnityModManagerNet
                 versionLabel.margin = Pad(8, 0, 0, 0);
                 versionLabel.padding = Pad(0, 0, 3, 0);
 
-                var underline = Mathf.Max(2, Scale(2));
-                tab = Label(body, cText2);
+                tab = Label(body, cText2, true);
                 tab.hover.textColor = cText;
                 Background(tab, null);
+                tab.hover.background = control;
+                var activeTab = Rounded(Rgb(0x1D2E2C), Rgb(0x1D2E2C), r8);
                 foreach (var on in new[] { tab.onNormal, tab.onHover, tab.onActive, tab.onFocused })
-                    Look(on, Paint(1, underline + 2, (x, y) => y > 2 ? (Color)cAccent : Color.clear), cTextStrong);
-                tab.border = RectOffset(0, 0, 1, underline);
-                tab.fixedHeight = Scale(header);
+                    Look(on, activeTab, cAccent);
+                tab.border = Slice(r8);
+                tab.fixedHeight = Scale(34);
                 tab.alignment = TextAnchor.MiddleCenter;
-                tab.padding = Pad(10, 10, 0, 0);
+                tab.padding = Pad(8, 8, 0, 0);
                 tab.margin = Pad(2, 2, 0, 0);
 
                 divider = new GUIStyle();
@@ -251,10 +253,13 @@ namespace UnityModManagerNet
 
                 hint = Inline(Label(small, cText3), line);
                 detail = Label(small, cText2);
+                detail.wordWrap = true;
                 exploreShade = new GUIStyle();
                 var shade = new Color32 { a = 155 };
                 Background(exploreShade, Rounded(shade, shade, r10));
                 exploreShade.border = Slice(r10);
+                resizeOutline = new GUIStyle { border = Slice(r10) };
+                Background(resizeOutline, Rounded(new Color32(), cAccent, r10));
                 exploreDescription = Label(body, cText);
                 exploreDescription.padding = Pad(2, 14, 10, 12);
                 exploreDescription.wordWrap = true;
@@ -371,17 +376,22 @@ namespace UnityModManagerNet
                 logError = CopyStyle(logLine);
                 Text(logError, small, cDanger);
 
-                section = Label(15, cTextStrong, true);
-                section.margin = Pad(0, 0, 20, 6);
+                section = Label(16, cTextStrong, true);
+                section.margin = Pad(0, 0, 14, 8);
                 settingLabel = Label(body, cText);
-                settingLabel.fixedWidth = Scale(220);
+                settingLabel.fixedWidth = Scale(200);
                 settingLabel.fixedHeight = Scale(line);
                 settingLabel.alignment = TextAnchor.MiddleLeft;
                 settingLabel.wordWrap = false;
                 settingLabel.margin = Pad(0, 12, 3, 3);
+                settingHint = CopyStyle(detail);
+                settingHint.alignment = TextAnchor.MiddleLeft;
+                settingHint.margin = Pad(0, 0, 3, 3);
+                settingHint.padding = Pad(0, 0, 8, 8);
                 valueLabel = CopyStyle(settingLabel);
                 valueLabel.fixedWidth = 0;
-                sliderRow = new GUIStyle { fixedWidth = Scale(240), fixedHeight = Scale(line), margin = Pad(0, 12, 3, 3) };
+                sliderRow = new GUIStyle { stretchWidth = true, fixedHeight = Scale(line), margin = Pad(0, 12, 3, 3) };
+                valueLabel.stretchWidth = false;
                 Text(valueLabel, small, cText3);
             }
 

@@ -255,7 +255,7 @@ namespace UnityModManagerNet
                     GUI.Label(rect, new GUIContent("", mod.texture, ""), GUIStyle.none);
                     GUILayout.Space(Scale(10));
                 }
-                GUILayout.Label(mod.name, title, GUILayout.ExpandWidth(false));
+                GUILayout.Label(mod.name, title, GUILayout.MinWidth(1), GUILayout.ExpandWidth(false));
                 GUILayout.FlexibleSpace();
                 if (IconButton(Icon.Close, T("close"), button, GUILayout.ExpandWidth(false)))
                     popup.Close();
@@ -341,7 +341,7 @@ namespace UnityModManagerNet
                 mExploreError = null;
                 var request = ++mExploreRequest;
                 var provider = mExploreProvider.Length > 0 ? " --provider=" + Installer.Word(mExploreProvider) : "";
-                Installer.Ask("--json search --page " + page + provider + " -- " + Installer.Word(mExploreQuery), (ok, text) =>
+                Installer.Ask("--json search --language=" + Installer.Word(CurrentLanguage) + " --page " + page + provider + " -- " + Installer.Word(mExploreQuery), (ok, text) =>
                 {
                     // Answers can come out of order: only the last search's counts.
                     if (request != mExploreRequest)
@@ -570,13 +570,7 @@ namespace UnityModManagerNet
                 if (enter)
                     e.Use();
                 GUILayout.BeginHorizontal();
-                GUI.SetNextControlName("umm explore");
-                var field = WithIcon(search);
-                mExploreQuery = GUILayout.TextField(mExploreQuery, field, GUILayout.Width(Scale(280)));
-                var fieldRect = GUILayoutUtility.GetLastRect();
-                DrawIcon(Icon.Search, fieldRect.x + field.padding.left, fieldRect.center.y, search, cText3);
-                if (mExploreQuery.Length == 0 && e.type == EventType.Repaint && GUI.GetNameOfFocusedControl() != "umm explore")
-                    GUI.Label(fieldRect, T("explore.find"), WithIcon(placeholder));
+                mExploreQuery = SearchField("umm explore", mExploreQuery, T("explore.find"), 0.32f);
                 if (enter)
                     Explore(1);
                 if (mProviders.Length > 1)
@@ -603,9 +597,10 @@ namespace UnityModManagerNet
                 GUILayout.EndHorizontal();
                 GUILayout.Space(Scale(6));
 
+                mScrollPosition[tabId].x = 0;
                 mScrollPosition[tabId] = GUILayout.BeginScrollView(mScrollPosition[tabId]);
                 if (mExploreError != null)
-                    GUILayout.Label($"<color={Html(cDanger)}>{mExploreError}</color>", detail);
+                    GUILayout.Label($"<color={Html(cDanger)}>{mExploreError}</color>", detail, GUILayout.MinWidth(1));
                 var mods = mExplore ?? noMods;
                 for (var i = 0; i < mods.Length; i++)
                 {
@@ -621,10 +616,11 @@ namespace UnityModManagerNet
                 {
                     GUILayout.BeginHorizontal();
                     GUILayout.FlexibleSpace();
-                    GUI.enabled = mExplorePage > 1 && !mExploreBusy;
+                    var enabled = GUI.enabled;
+                    GUI.enabled = enabled && mExplorePage > 1 && !mExploreBusy;
                     if (IconButton(Icon.Previous, "", page, GUILayout.ExpandWidth(false)))
                         Explore(mExplorePage - 1);
-                    GUI.enabled = true;
+                    GUI.enabled = enabled;
                     // ‹ 1 … 4 5 [6] 7 8 … 12 ›, the installer's; without a page count, only the current page.
                     var last = Math.Max(mExplorePages, mExplorePage);
                     var shown = 0;
@@ -638,10 +634,10 @@ namespace UnityModManagerNet
                             Explore(n);
                         shown = n;
                     }
-                    GUI.enabled = (mExploreMore || mExplorePage < last) && !mExploreBusy;
+                    GUI.enabled = enabled && (mExploreMore || mExplorePage < last) && !mExploreBusy;
                     if (IconButton(Icon.Next, "", page, GUILayout.ExpandWidth(false)))
                         Explore(mExplorePage + 1);
-                    GUI.enabled = true;
+                    GUI.enabled = enabled;
                     GUILayout.FlexibleSpace();
                     GUILayout.EndHorizontal();
                 }
@@ -664,33 +660,40 @@ namespace UnityModManagerNet
                 GUILayout.BeginHorizontal(row);
                 var body = mod.Description;
                 GUILayout.BeginHorizontal(GUILayout.ExpandWidth(true));
+                var logoRect = new Rect();
                 if (!string.IsNullOrEmpty(mod.logo))
                 {
                     var size = Scale(40);
-                    var rect = GUILayoutUtility.GetRect(size, size, GUIStyle.none, GUILayout.ExpandWidth(false));
-                    if (mod.texture != null)
-                        GUI.Label(rect, new GUIContent("", mod.texture, ""), GUIStyle.none);
+                    logoRect = GUILayoutUtility.GetRect(size, size, GUIStyle.none, GUILayout.ExpandWidth(false));
+                    GUILayout.Space(Scale(6));
                 }
                 GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(mod.name, modName, GUILayout.ExpandWidth(false));
-                GUILayout.Label(version ?? "", inlineMuted, GUILayout.ExpandWidth(false));
+                // A zero minimum tells Unity's wrapping layout to measure the longest word again.
+                GUILayout.Label(mod.name, modName, GUILayout.MinWidth(1), GUILayout.ExpandWidth(false));
+                GUILayout.Label(version ?? "", inlineMuted, GUILayout.MinWidth(1), GUILayout.ExpandWidth(false));
                 if (!string.IsNullOrEmpty(mod.author))
-                    GUILayout.Label("· " + mod.author, inlineMuted, GUILayout.ExpandWidth(false));
+                    GUILayout.Label("· " + mod.author, inlineMuted, GUILayout.MinWidth(1), GUILayout.ExpandWidth(false));
                 var source = Array.Find(mProviders, p => p.id == mod.provider);
-                GUILayout.Label("from " + (source != null ? source.name : mod.provider), badge, GUILayout.ExpandWidth(false));
+                GUILayout.Label(source != null ? source.name : mod.provider, badge, GUILayout.ExpandWidth(false));
                 if (!mod.compatible)
                     IconLabel(Icon.Error, T("explore.wrong_version"), tagDanger, GUILayout.ExpandWidth(false));
                 GUILayout.EndHorizontal();
                 var summary = !string.IsNullOrEmpty(mod.summary);
                 if (summary)
-                    GUILayout.Label(mod.summary, detail);
+                    GUILayout.Label(mod.summary, detail, GUILayout.MinWidth(1), GUILayout.ExpandWidth(true));
                 GUILayout.EndVertical();
                 GUILayout.EndHorizontal();
-                if (!string.IsNullOrEmpty(body) && GUI.Button(GUILayoutUtility.GetLastRect(), GUIContent.none, GUIStyle.none))
+                var infoRect = GUILayoutUtility.GetLastRect();
+                if (mod.texture != null && !string.IsNullOrEmpty(mod.logo))
+                {
+                    logoRect.y = Mathf.Round(infoRect.center.y - logoRect.height / 2);
+                    GUI.Label(logoRect, new GUIContent("", mod.texture, ""), GUIStyle.none);
+                }
+                if (!string.IsNullOrEmpty(body) && mDetailsWindow?.Opened != true && GUI.Button(infoRect, GUIContent.none, GUIStyle.none))
                 {
                     mDetailsMod = mod;
-                    mDetailsWindow ??= new Window_GUI(_ => GUILayout.Label(mDetailsMod.Description, exploreDescription),
+                    mDetailsWindow ??= new Window_GUI(_ => GUILayout.Label(mDetailsMod.Description, exploreDescription, GUILayout.MinWidth(1), GUILayout.ExpandWidth(true)),
                         () => mDetailsMod = null, null, 0x4E554D44)
                     {
                         header = DrawDetailsHeader
@@ -718,7 +721,7 @@ namespace UnityModManagerNet
                 {
                     GUILayout.BeginHorizontal(segments, GUILayout.ExpandWidth(false));
                     foreach (var b in mod.branches)
-                        if (GUILayout.Toggle(b.name == branch, b.name, segment, GUILayout.ExpandWidth(false)) && b.name != branch)
+                        if (GUILayout.Toggle(b.name == branch, b.name, segment, GUILayout.MinWidth(Scale(32)), GUILayout.ExpandWidth(false)) && b.name != branch)
                             mBranches[slug] = branch = b.name;
                     GUILayout.EndHorizontal();
                 }

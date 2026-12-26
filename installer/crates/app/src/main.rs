@@ -2,7 +2,9 @@
 //! CLI. Work that touches the network or the disk runs on a thread and wakes the window when it is done.
 //!
 //! Headless: `neoumm-installer --snap out.png --scene mods` (scenes: wizard, preview, mods, explore, profiles,
-//! settings) renders a screen with sample data.
+//! history, settings) renders a screen with sample data.
+
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod icons;
 #[cfg(windows)]
@@ -32,7 +34,15 @@ enum Screen {
     Mods,
     Explore,
     Profiles,
+    History,
     Settings,
+}
+
+enum Confirm {
+    Remove(String, String),
+    Apply(String),
+    DeleteProfile(String),
+    Revert(String, String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -46,7 +56,7 @@ enum Wizard {
 enum Msg {
     Job(u64, Box<Msg>),
     Detected(Vec<GameInstall>),
-    Scanned(u64, Box<Scan>),
+    Scanned(u64, bool, Box<Scan>),
     /// A page of mods, errors, whether a next page exists, and how many pages there are (when known).
     Remote(u64, Vec<RemoteMod>, Vec<String>, bool, Option<u64>),
     Logo(u64, String, rune::Pixels),
@@ -91,6 +101,7 @@ struct App {
     screen: Screen,
     wizard: Option<Wizard>,
     games: Vec<GameInstall>,
+    game_search: TextEdit,
     scan: Option<Scan>,
     consent: bool,
     migrated: Option<String>,
@@ -104,7 +115,9 @@ struct App {
     remote_pages: Option<u64>,
     provider_tab: usize,
     updates: Vec<(String, String, String)>,
-    branches: Vec<(String, String, Vec<Branch>)>,
+    confirm: Option<Confirm>,
+    expanded: Option<String>,
+    advanced: bool,
     /// Explore: the branch picked for a mod (provider/slug) before installing it.
     explore_branch: std::collections::HashMap<String, String>,
     installed_modules: Vec<Module>,
@@ -122,6 +135,7 @@ struct App {
     game_seq: u64,
     busy: Vec<(u64, String)>,
     notice: Option<(String, bool)>,
+    notice_until: Option<std::time::Instant>,
     search: TextEdit,
     explore: TextEdit,
     path: TextEdit,
@@ -148,6 +162,7 @@ fn init() -> App {
         screen: Screen::Mods,
         wizard: None,
         games: Vec::new(),
+        game_search: TextEdit::new(""),
         scan: None,
         consent: false,
         migrated: None,
@@ -160,7 +175,9 @@ fn init() -> App {
         remote_pages: None,
         provider_tab: 0,
         updates: Vec::new(),
-        branches: Vec::new(),
+        confirm: None,
+        expanded: None,
+        advanced: false,
         explore_branch: Default::default(),
         installed_modules: Vec::new(),
         available_modules: Vec::new(),
@@ -174,6 +191,7 @@ fn init() -> App {
         game_seq: 0,
         busy: Vec::new(),
         notice: None,
+        notice_until: None,
         search: TextEdit::new(""),
         explore: TextEdit::new(""),
         path: TextEdit::new(""),
@@ -208,6 +226,10 @@ impl App {
     }
 
     fn rescan(&mut self, g: GameInstall) {
+        self.scan_game(g, false);
+    }
+
+    fn scan_game(&mut self, g: GameInstall, manual: bool) {
         *self.watch.lock().unwrap() = Some(g.clone());
         self.scan_seq += 1;
         let seq = self.scan_seq;
@@ -222,7 +244,7 @@ impl App {
             if setup.loaders.iter().any(|l| l.kind == "neoumm") {
                 let _ = neoumm_core::game::install_helper(&g.root);
             }
-            Msg::Scanned(seq, Box::new(Scan {
+            Msg::Scanned(seq, manual, Box::new(Scan {
                 mods: layout::scan(&g.root),
                 st: state::load(&g.root).unwrap_or_default(),
                 report: module_of(&g).load_report(&g),
@@ -398,8 +420,22 @@ fn setup(s: &mut App, waker: Waker) {
     });
 }
 
-fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
+fn notify(s: &mut App, tx: &mut Tx, message: String) {
+    let duration = Duration::from_secs(4);
+    s.notice = Some((message, false));
+    s.notice_until = Some(std::time::Instant::now() + duration);
+    tx.wake_after(duration);
+}
+
+fn poll(s: &mut App, _: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    if s.notice_until.is_some_and(|until| std::time::Instant::now() >= until) {
+        s.notice_until = None;
+        if matches!(s.notice, Some((_, false))) {
+            s.notice = None;
+            changed = true;
+        }
+    }
     while let Ok(msg) = s.rx.try_recv() {
         changed = true;
         let msg = match msg {
@@ -443,7 +479,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 }
                 s.games = v;
             }
-            Msg::Scanned(seq, x) => {
+            Msg::Scanned(seq, manual, x) => {
                 if seq != s.scan_seq {
                     continue;
                 }
@@ -475,7 +511,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                     && !s.runtime_tried.contains(&x.game.root))
                     .then(|| (x.runtime.clone().unwrap_or_default(), x.boot.version.clone()));
                 s.scan = Some(*x);
-                check_updates(s, false);
+                check_updates(s, manual);
                 // Changes queued while the game ran, and it isn't running now (it closed while the app was shut).
                 if queued && !s.running && !s.pending_tried {
                     s.pending_tried = true;
@@ -495,7 +531,10 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
             }
             Msg::SelfUpdated(r) => {
                 match r {
-                    Ok(Some(v)) => s.notice = Some((t!("release.updated", version = v), false)),
+                    Ok(Some(v)) => {
+                        s.notice_until = None;
+                        s.notice = Some((t!("release.updated", version = v), false));
+                    }
                     Ok(None) => {}
                     // Offline, or no release yet: nothing to tell.
                     Err(e) => eprintln!("release check: {e}"),
@@ -531,20 +570,19 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
                 if !check.errors.is_empty() {
                     s.notice = Some((check.errors.join("\n"), true));
                 } else if manual && check.updates.is_empty() {
-                    s.notice = Some((t!("updates.none").into(), false));
+                    notify(s, tx, t!("updates.none").into());
                 }
                 s.updates = check.updates.into_iter().map(|(i, to)| (i.slug, i.version, to)).collect();
-                s.branches = check.branches.into_iter().map(|(i, on, b)| (i.slug, on, b)).collect();
             }
             Msg::Modules(m, a) => {
                 s.installed_modules = m;
                 s.available_modules = a;
             }
             Msg::Done(r) => {
-                s.notice = Some(match r {
-                    Ok(m) => (m, false),
-                    Err(e) => (e, true),
-                });
+                match r {
+                    Ok(m) => notify(s, tx, m),
+                    Err(e) => s.notice = Some((e, true)),
+                }
                 if let Some(g) = s.game() {
                     s.rescan(g);
                 }
@@ -587,9 +625,9 @@ mod theme {
     pub fn line_strong() -> Color { rgb(0x3D3D44) }
     pub fn text() -> Color { rgb(0xE4E4E7) }
     pub fn text_strong() -> Color { rgb(0xF6F6F7) }
-    pub fn text2() -> Color { rgb(0xA0A0A8) }
-    pub fn text3() -> Color { rgb(0x6F6F78) }
-    pub fn accent() -> Color { rgb(0x7CD6A0) }
+    pub fn text2() -> Color { rgb(0xB0BBC4) }
+    pub fn text3() -> Color { rgb(0x91A0AA) }
+    pub fn accent() -> Color { rgb(0x79E4B8) }
     pub fn accent_hover() -> Color { rgb(0x98E3B6) }
     pub fn switch_hover() -> Color { rgb(0x4A4A52) }
     pub fn switch_on() -> Color { rgb(0x449F70) }
@@ -630,7 +668,7 @@ fn kit(_dark: bool) -> &'static Kit {
             v.clear();
         }
         k.radius = rune_kit::Radius { xs: 4.0, sm: 6.0, md: 6.0, lg: 8.0, xl: 10.0 };
-        // Pretendard: 14 body, 13 small, 15 section, 17 title; strong is the SemiBold face.
+        // Pretendard: 14 body, 13 small, 16 section; strong is the SemiBold face.
         let t = &mut k.ty;
         let size = |s: &mut rune::tok::TextStyle, px: f32, w: f32| {
             s.size = px;
@@ -642,8 +680,8 @@ fn kit(_dark: bool) -> &'static Kit {
         size(&mut t.small, 13.0, 400.0);
         size(&mut t.small_medium, 13.0, 600.0);
         size(&mut t.body, 14.0, 400.0);
-        size(&mut t.body_medium, 15.0, 600.0);
-        size(&mut t.text_xsmall_medium, 12.0, 600.0);
+        size(&mut t.body_medium, 16.0, 600.0);
+        size(&mut t.text_xsmall_medium, 13.0, 600.0);
         k
     })
 }
@@ -666,7 +704,8 @@ fn scroll_bar(k: &Kit) -> rune_kit::ScrollBarStyle {
 }
 
 fn title(k: &Kit) -> El {
-    text("NeoUMM").font(rune::tok::TextStyle { size: 17.0, ..k.ty.body_medium }).color(theme::text_strong())
+    let font = rune::tok::TextStyle { size: 21.0, ..k.ty.body_medium };
+    row().center_y().child(text("Neo").font(font).color(theme::accent())).child(text("UMM").font(font).color(theme::text_strong()))
 }
 
 fn heading(k: &Kit, s: impl Into<String>) -> El {
@@ -756,13 +795,13 @@ fn copyable(k: &Kit, s: String) -> El {
         .focusable(true)
         .px(4.0).py(4.0)
         .radius(6.0)
-        .hover(k.c.surface_raised)
+        .hover(theme::control_hover())
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |a: &mut App, tx: &mut Tx| {
             tx.copy(copy.clone());
-            a.notice = Some((t!("copied").into(), false));
+            notify(a, tx, t!("copied").into());
         })
-        .child(rune::icon(&icons::COPY, 14.0).color(k.c.text_muted));
+        .child(rune::icon(&icons::COPY, 16.0).color(k.c.text_muted));
     row().w_full().gap(6.0).center_y().min_w(0.0).child(text(s).font(k.ty.mono).color(k.c.text_strong).selectable(true).wrap().shrink().min_w(0.0)).child(icon)
 }
 
@@ -770,7 +809,6 @@ fn check_updates(s: &mut App, manual: bool) {
     let Some(scan) = &s.scan else { return };
     if !manual && scan.st.mods.is_empty() {
         s.updates.clear();
-        s.branches.clear();
         return;
     }
     let (g, mods, ps, seq) = (scan.game.clone(), scan.st.mods.clone(), s.providers(), s.scan_seq);
@@ -783,14 +821,27 @@ fn branch_picker(k: &Kit, branches: &[Branch], on: &str, f: impl Fn(&mut App, St
     SegmentedControl::new(&names, names.iter().position(|n| n == on)).fit().label(t!("branch")).on_pick(move |s: &mut App, i: usize, _: &mut Tx| f(s, names[i].clone())).build(k)
 }
 
-/// NeoUMM's footer: a line, the hint (what is going on) on the left, the actions on the right.
 fn footer(s: &App, k: &Kit) -> El {
-    let mut r = row().key("footer").w_full().gap(8.0).center_y().child(status_bar(s, k).grow(1.0).min_w(0.0));
+    let mut r = row().key("footer").w_full().gap(12.0).center_y();
+    if !s.busy.is_empty() || s.notice.is_some() {
+        r = r.child(status_bar(s, k).grow(1.0).min_w(0.0));
+    } else {
+        if let Some(name) = s.scan.as_ref().and_then(|x| x.st.active_profile.as_ref()) {
+            r = r.child(Button::new(name.clone()).icon(&icons::PROFILES).variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut App| s.screen = Screen::Profiles).build(k).key("active-profile"));
+        }
+        r = r.child(spacer());
+    }
     if s.scan.is_some() {
-        r = r
-            .child(Button::new(t!("updates.check")).icon(&icons::UPDATE).on_press(|s: &mut App| check_updates(s, true)).build(k))
+        r = r.child(if s.running { tag(k, t!("game.running"), "success") } else { launch_actions(s, k) });
+    }
+    col().w_full().gap(9.0).child(el().w_full().h(1.0).fill(theme::line())).child(r)
+}
+
+fn launch_actions(s: &App, k: &Kit) -> El {
+    row().gap(8.0).center_y()
             .child(
-                Button::new(t!("play.vanilla")).icon(&icons::PLAY)
+                Button::new(t!("play.vanilla")).variant(ButtonVariant::GhostMuted)
                     .disabled(s.running)
                     .on_press(|s: &mut App| s.change(t!("job.launching"), |g| module_of(g).launch(g, true).map(|()| t!("play.vanilla_started").into())))
                     .build(k),
@@ -807,10 +858,8 @@ fn footer(s: &App, k: &Kit) -> El {
                             module_of(g).launch(g, false).map(|()| t!("play.started").into())
                         })
                     })
-                    .build(k),
-            );
-    }
-    col().w_full().gap(12.0).child(el().w_full().h(1.0).fill(theme::line())).child(r)
+                    .build(k).key("launch"),
+            )
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -826,10 +875,13 @@ fn page(s: &App, k: &Kit) -> El {
     };
     let mut root = col().key("page").w_full().h_full().fill(k.c.page).child(body);
     // A zip or DLL dropped on the window installs, as "Install from file" does.
-    if s.wizard.is_none() && s.scan.is_some() {
+    if s.wizard.is_none() && s.scan.is_some() && s.confirm.is_none() {
         root = root.on_drop_files(|s: &mut App, files: &[std::path::PathBuf], _: &mut Tx| s.install_files(files.to_vec())).accepts_extensions(&["zip", "dll"]);
     }
     let mut layers = Vec::new();
+    if let Some(action) = &s.confirm {
+        confirmation(s, k, action).build(k, &mut layers);
+    }
     if let Some(m) = s.mod_details.and_then(|i| s.remote.get(i)) {
         let body = if m.description.is_empty() { &m.summary } else { &m.description };
         let description = rune_kit::Markdown::new(body.clone()).html_as_text(false)
@@ -861,78 +913,98 @@ fn status_bar(s: &App, k: &Kit) -> El {
         r = r.child(tag(k, format!("{b}…"), "info"));
     }
     if let Some((m, err)) = &s.notice {
-        r = r.child(text(m.clone()).font(k.ty.small).color(if *err { k.c.danger.fg } else { k.c.text_muted }).wrap().grow(1.0).min_w(0.0));
-        r = r.child(Button::new(t!("dismiss")).variant(ButtonVariant::GhostFaint).control_size(ControlSize::Mini).on_press(|s: &mut App| s.notice = None).build(k));
+        r = r.child(text(m.clone()).font(k.ty.small).color(if *err { k.c.danger.fg } else { k.c.text_base }).wrap().shrink().min_w(0.0));
+        r = r.child(rune_kit::IconButton::new(&icons::CLOSE).label(t!("dismiss")).variant(rune_kit::IconButtonVariant::Ghost)
+            .on_press(|s: &mut App| s.notice = None).build(k).key("dismiss-notice"));
     }
     r
 }
 
 fn shell(s: &App, k: &Kit) -> El {
-    let tabs = [t!("tab.mods"), t!("tab.explore"), t!("tab.profiles"), t!("tab.settings")];
-    let glyphs = [&icons::MODS, &icons::EXPLORE, &icons::PROFILES, &icons::SETTINGS];
-    let sel = [Screen::Mods, Screen::Explore, Screen::Profiles, Screen::Settings].iter().position(|x| *x == s.screen);
-    // NeoUMM's header: the title with the version beside it, then tabs that are text with an accent underline.
-    let mut head = row().key("head").w_full().h(40.0).gap(0.0).center_y().child(title(k)).child(muted(k, format!("installer {}", env!("CARGO_PKG_VERSION"))).pl(8.0));
+    let tabs = [t!("tab.mods"), t!("tab.explore"), t!("tab.profiles"), t!("history.title"), t!("tab.settings")];
+    let glyphs = [&icons::MODS, &icons::EXPLORE, &icons::PROFILES, &icons::HISTORY, &icons::SETTINGS];
+    let screens = [Screen::Mods, Screen::Explore, Screen::Profiles, Screen::History, Screen::Settings];
+    let sel = screens.iter().position(|x| *x == s.screen);
+    let mut head = row().key("head").w_full().h(54.0).gap(12.0).center_y().child(title(k));
     if let Some(x) = &s.scan {
         // The game in use, and the way to another one.
-        head = head.child(
+        head = head.child(el().w(1.0).h(22.0).fill(theme::line_strong())).child(
             row()
+                .key("switch-game")
                 .role("button")
                 .label(t!("settings.another_game"))
                 .focusable(true)
-                .ml(8.0)
-                .px(6.0)
-                .py(3.0)
-                .gap(6.0)
+                .px(8.0)
+                .py(6.0)
+                .gap(10.0)
+                .shrink().min_w(0.0)
                 .radius(6.0)
                 .center_y()
                 .cursor(rune::Cursor::Pointer)
-                .hover(k.c.surface_raised)
-                .on_press(|s: &mut App| s.wizard = Some(Wizard::Detect))
-                .child(muted(k, format!("{} {}", x.game.name, x.game.version)))
-                .child(rune::icon(&icons::SWITCH, 14.0).color(k.c.text_muted)),
+                .hover(theme::control())
+                .on_press(choose_game)
+                .child(heading(k, x.game.name.clone()).truncate().shrink().min_w(0.0))
+                .child(muted(k, x.game.version.clone()))
+                .child(rune::icon(&icons::SWITCH, 18.0).color(theme::accent())),
         );
-        if s.running {
-            head = head.child(el().pl(8.0).child(tag(k, t!("game.running"), "success")));
-        }
     }
-    head = head.child(spacer());
+    let mut nav = row().key("tabs").w_full().center_y().gap(4.0);
     for (i, name) in tabs.iter().enumerate() {
         let on = sel == Some(i);
-        head = head.child(
-            col()
+        let c = if on { theme::accent() } else { theme::text2() };
+        nav = nav.child(
+            row().center_y().gap(6.0)
                 .key(format!("tab-{i}"))
-                .h(40.0)
-                .px(10.0)
-                .mx(2.0)
+                .role("button").label(*name).focusable(true)
+                .h(34.0).px(12.0)
+                .radius(6.0)
+                .fill(if on { k.c.success.bg } else { rune::Color::TRANSPARENT })
+                .hover(if on { k.c.success.bg } else { theme::control() })
                 .cursor(rune::Cursor::Pointer)
-                .child(el().grow(1.0))
-                .child({
-                    let c = if on { theme::text_strong() } else { theme::text2() };
-                    row().gap(6.0).center_y().child(rune::icon(glyphs[i], 16.0).color(c)).child(text(*name).font(if on { k.ty.ui_medium } else { k.ty.ui }).color(c))
-                })
-                .child(el().grow(1.0))
-                .child(el().w_full().h(2.0).fill(if on { theme::accent() } else { rune::Color::TRANSPARENT }))
+                .child(rune::icon(glyphs[i], 16.0).color(c))
+                .child(text(*name).font(k.ty.ui_medium).color(c))
                 .on_press(move |s: &mut App| {
-                    s.screen = [Screen::Mods, Screen::Explore, Screen::Profiles, Screen::Settings][i];
+                    s.screen = screens[i];
                     if s.screen == Screen::Explore && s.remote.is_empty() {
                         s.load_remote();
                     }
-                    if s.screen == Screen::Settings && s.installed_modules.is_empty() {
+                    if s.screen == Screen::Settings && s.advanced && s.installed_modules.is_empty() {
                         s.load_modules(false);
                     }
                 }),
         );
     }
+    nav = nav.child(spacer()).child(Button::new(t!("refresh")).icon(&icons::RELOAD).variant(ButtonVariant::GhostMuted)
+        .disabled(s.scan.is_none() || !s.busy.is_empty()).on_press(|s: &mut App| {
+            if let Some(g) = s.game() {
+                s.scan_game(g, true);
+                if s.screen == Screen::Explore {
+                    s.go_page(s.remote_page.max(1));
+                }
+            }
+        }).build(k).key("refresh"));
+    let mut head = col().w_full().child(head).child(nav);
+    if let Some(x) = &s.scan {
+        let tools = match s.screen {
+            Screen::Mods => Some(mods_toolbar(s, x, k)),
+            Screen::Explore => Some(explore_toolbar(s, k)),
+            Screen::Profiles => Some(profile_toolbar(s, x, k)),
+            _ => None,
+        };
+        if let Some(tools) = tools {
+            head = head.child(tools.mt(14.0));
+        }
+    }
     let content = match s.screen {
         Screen::Mods => mods_screen(s, k),
         Screen::Explore => explore_screen(s, k),
         Screen::Profiles => profiles_screen(s, k),
+        Screen::History => history_screen(s, k),
         Screen::Settings => settings_screen(s, k),
     };
     // Scroll containers inset by 6 pt so 2+2 pt outer focus rings aren't clipped at the viewport edge even at fractional DPI scales.
-    let mut out = col().key("shell").w_full().h_full().px(12.0).pt(4.0).pb(14.0).gap(10.0).child(head.px(6.0)).child(el().w_full().px(6.0).mt(-10.0).child(el().w_full().h(1.0).fill(theme::line()))).child(
-        col().key(format!("screen-{}", sel.unwrap_or(0))).w_full().mt(-6.0).pl(6.0).pr(16.0).py(6.0).gap(10.0).child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)),
+    let mut out = col().key("shell").w_full().h_full().px(14.0).pb(10.0).gap(10.0).child(head.px(6.0)).child(
+        col().key(format!("screen-{}", sel.unwrap_or(0))).w_full().pl(6.0).pr(10.0).py(6.0).gap(10.0).child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)),
     );
     // Explore's pages stay under the list, outside its scroll.
     if s.screen == Screen::Explore && (s.remote_page > 1 || s.remote_more) {
@@ -941,21 +1013,17 @@ fn shell(s: &App, k: &Kit) -> El {
     out.child(footer(s, k).px(6.0))
 }
 
-fn mods_screen(s: &App, k: &Kit) -> El {
-    let Some(x) = &s.scan else { return muted(k, t!("job.reading_folder")) };
-    let mut out = col().key("mods").w_full().gap(10.0);
-    // NeoUMM's top bar: search 280 wide and Clear, then the counts.
-    let failed_n = x.report.as_ref().map_or(0, |r| r.failed.len());
+fn mods_toolbar(s: &App, x: &Scan, k: &Kit) -> El {
     let mut toolbar = row()
         .key("toolbar")
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(TextInput::new(&s.search).placeholder(t!("mods.search")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.search).width(Some(240.0)).build(k));
+        .child(TextInput::new(&s.search).placeholder(t!("mods.search")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.search).build(k).grow(1.0).min_w(0.0));
     if !s.search.text.is_empty() {
-        toolbar = toolbar.child(Button::new(t!("clear")).icon(&icons::CLOSE).variant(ButtonVariant::GhostMuted).on_press(|s: &mut App| s.search = Default::default()).build(k));
+        toolbar = toolbar.child(rune_kit::IconButton::new(&icons::CLOSE).label(t!("clear")).on_press(|s: &mut App| s.search = Default::default()).build(k));
     }
-    toolbar = toolbar.child(spacer());
+    toolbar = toolbar.child(muted(k, tn!("mods.count", x.mods.len())).px(6.0));
     // Compact Vanilla UMM toggle (per-profile, Mono games only) tucked right in the toolbar.
     if x.game.runtime == neoumm_core::game::Runtime::Mono {
         let on = x.st.vanilla_umm;
@@ -980,7 +1048,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
             .child(text(label_text).font(k.ty.small_medium).color(if on { k.c.warning.fg } else { k.c.text_muted }));
         toolbar = toolbar.child(pill);
     }
-    toolbar = toolbar
+    toolbar
         .child(
             Button::new(t!("mods.install_file"))
                 .icon(&icons::MANUAL)
@@ -994,21 +1062,11 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                 })
                 .build(k),
         )
-        .child(
-            Button::new(t!("refresh"))
-                .icon(&icons::RELOAD)
-                .on_press(|s: &mut App| {
-                    if let Some(g) = s.game() {
-                        s.rescan(g);
-                    }
-                })
-                .build(k),
-        )
-        .child(muted(k, tn!("mods.count", x.mods.len())));
-    if failed_n > 0 {
-        toolbar = toolbar.child(row().gap(6.0).center_y().child(rune::icon(&icons::ERROR, 14.0).color(theme::danger())).child(text(t!("mods.failed_n", count = failed_n)).font(k.ty.small).color(theme::danger())));
-    }
-    out = out.child(toolbar);
+}
+
+fn mods_screen(s: &App, k: &Kit) -> El {
+    let Some(x) = &s.scan else { return muted(k, t!("job.reading_folder")) };
+    let mut out = col().key("mods").w_full().gap(10.0);
 
     if x.game.runtime == neoumm_core::game::Runtime::Mono && x.st.vanilla_umm && x.vanilla_umm.is_none() {
         out = out.child(
@@ -1077,23 +1135,23 @@ fn mods_screen(s: &App, k: &Kit) -> El {
         }
         let dismissed = r.failed.clone();
         buttons = buttons.child(
-            Button::new(t!("dismiss"))
-                .icon(&icons::CLOSE)
-                .variant(ButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
+            rune_kit::IconButton::new(&icons::CLOSE).label(t!("dismiss"))
+                .variant(rune_kit::IconButtonVariant::Ghost)
                 .on_press(move |s: &mut App| s.failed_dismissed = dismissed.clone())
                 .build(k),
         );
         out = out.child(c.child(buttons));
     }
 
-    let q = s.search.text.to_lowercase();
+    let q = s.search.text.trim().to_lowercase();
+    let mut matched = false;
     let failed: Vec<String> = x.report.as_ref().map(|r| r.failed.iter().map(|f| f.to_lowercase()).collect()).unwrap_or_default();
     for kind in [ModKind::Umm, ModKind::Melon, ModKind::Plugin, ModKind::Bepinex] {
-        let list: Vec<&FoundMod> = x.mods.iter().filter(|m| m.kind == kind && (q.is_empty() || m.name.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q))).collect();
+        let list: Vec<&FoundMod> = x.mods.iter().filter(|m| m.kind == kind && (q.is_empty() || m.name.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q) || m.key.to_lowercase().contains(&q))).collect();
         if list.is_empty() {
             continue;
         }
+        matched = true;
         let mut hdr = section(k, kind.label(), list.len());
         if x.st.vanilla_umm && kind != ModKind::Umm {
             hdr = hdr.child(tag(k, t!("vanilla_umm.not_loaded"), "warning"));
@@ -1108,7 +1166,7 @@ fn mods_screen(s: &App, k: &Kit) -> El {
             let mut r = row()
                 .key(format!("mod-{}", m.key))
                 .w_full()
-                .py(9.0)
+                .py(10.0).px(12.0).hover(theme::control())
                 .gap(10.0)
                 .center_y()
                 .child(switch(k, on, m.name.clone(), false, move |s: &mut App| {
@@ -1116,70 +1174,72 @@ fn mods_screen(s: &App, k: &Kit) -> El {
                     s.change(t!("job.toggling"), move |g| ops::set_enabled(g, &key, !on).map(outcome));
                 }).mr(2.0))
                 // NeoUMM: a mod's name is bright when it is on, muted when off.
-                .child(text(m.name.clone()).font(k.ty.ui_medium).color(if on { theme::text_strong() } else { theme::text2() }))
-                .child(muted(k, version));
-            if let Some(i) = managed {
-                r = r.child(Badge::new(if i.provider == ops::LOCAL { t!("source.manual").to_string() } else { i.provider.clone() }).build(k));
-                if let Some((_, _, to)) = s.updates.iter().find(|u| u.0 == i.slug) {
-                    let (slug, pid, pick) = (i.slug.clone(), i.provider.clone(), i.pick());
-                    r = r.child(link(k, &icons::UPDATE, t!("mods.update_to", version = to), move |s: &mut App| {
-                        s.updates.retain(|u| u.0 != slug);
-                        s.install(t!("job.updating"), &pid, slug.clone(), pick.clone());
-                    }));
-                }
-                // Picking another branch reinstalls from it; updates follow it from then on.
-                if let Some((_, on, bs)) = s.branches.iter().find(|b| b.0 == i.slug) {
-                    let (slug, pid, now) = (i.slug.clone(), i.provider.clone(), on.clone());
-                    r = r.child(branch_picker(k, bs, on, move |s: &mut App, name| {
-                        if name != now {
-                            s.updates.retain(|u| u.0 != slug);
-                            s.install(t!("job.switching_branch"), &pid, slug.clone(), Pick::Named(name));
-                        }
-                    }));
-                }
+                .child(col().grow(1.0).min_w(0.0).gap(3.0)
+                    .child(row().w_full().center_y().gap(8.0)
+                        .child(text(m.name.clone()).font(k.ty.ui_medium).color(if on { theme::text_strong() } else { theme::text2() }).truncate().shrink().min_w(0.0))
+                        .child(muted(k, version).truncate()))
+                    .child(muted(k, m.key.clone()).w_full().truncate_middle()));
+            if let Some(i) = managed
+                && let Some((_, _, to)) = s.updates.iter().find(|u| u.0 == i.slug) {
+                let (slug, pid, pick) = (i.slug.clone(), i.provider.clone(), i.pick());
+                r = r.child(link(k, &icons::UPDATE, t!("mods.update_to", version = to), move |s: &mut App| {
+                    s.updates.retain(|u| u.0 != slug);
+                    s.install(t!("job.updating"), &pid, slug.clone(), pick.clone());
+                }));
             }
             if failed.contains(&m.id.to_lowercase()) || failed.contains(&m.name.to_lowercase()) {
                 r = r.child(tag(k, t!("mods.failed"), "danger"));
             }
             let target = managed.map(|i| i.slug.clone()).unwrap_or(m.key.clone());
-            r = r.child(spacer()).child(muted(k, m.key.clone())).child(
-                Button::new(t!("remove")).icon(&icons::DELETE)
-                    .on_press(move |s: &mut App| {
-                        let target = target.clone();
-                        s.change(t!("job.removing"), move |g| ops::uninstall(g, &target).map(outcome));
-                    })
-                    .build(k),
+            let name = m.name.clone();
+            let source = match managed.map(|i| i.provider.as_str()) {
+                None | Some(ops::LOCAL) => t!("source.manual"),
+                Some("modlist") => "modlist.org",
+                Some(id) => id,
+            };
+            r = r.child(muted(k, source).w(90.0).truncate()).child(
+                rune_kit::IconButton::new(&icons::DELETE).label(format!("{} {}", t!("remove"), name))
+                    .variant(rune_kit::IconButtonVariant::GhostDanger)
+                    .on_press(move |s: &mut App| s.confirm = Some(Confirm::Remove(target.clone(), name.clone())))
+                    .build(k).key(format!("remove-{}", m.key)),
             );
             group.push(r);
         }
-        out = out.child(rows(format!("group-{}", kind.label()), group));
+        out = out.child(rows(format!("group-{}", kind.label()), group).fill(theme::panel()).clip_rounded(9.0));
     }
     if x.mods.is_empty() {
-        out = out.child(muted(k, t!("mods.empty")));
+        out = out.child(row().gap(12.0).center_y().child(muted(k, t!("mods.empty")))
+            .child(Button::new(t!("tab.explore")).icon(&icons::EXPLORE).on_press(|s: &mut App| {
+                s.screen = Screen::Explore;
+                if s.remote.is_empty() { s.load_remote(); }
+            }).build(k)));
+    } else if !matched {
+        out = out.child(muted(k, t!("mods.no_match", query = s.search.text)).wrap().w_full());
     }
     out
 }
 
-fn explore_screen(s: &App, k: &Kit) -> El {
+fn explore_toolbar(s: &App, k: &Kit) -> El {
     let ps = s.providers();
     let enabled: Vec<_> = ps.iter().filter(|p| p.enabled).collect();
     let mut names = vec![t!("explore.all").to_string()];
     names.extend(enabled.iter().map(|p| p.name.clone()));
     let tab = s.provider_tab.min(enabled.len());
-    let gv = s.scan.as_ref().map(|x| x.game.version.clone()).unwrap_or_default();
-    let mut out = col().key("explore").w_full().gap(10.0).child(
-        row()
+    row()
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(TextInput::new(&s.explore).placeholder(t!("explore.search_enter")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.explore).on_submit(|s: &mut App, _: &mut Tx| s.load_remote()).width(Some(280.0)).build(k))
+            .child(TextInput::new(&s.explore).placeholder(t!("explore.search_enter")).leading_icon(&icons::SEARCH).on_edit(|s: &mut App| &mut s.explore).on_submit(|s: &mut App, _: &mut Tx| s.load_remote()).build(k).grow(1.0).min_w(0.0))
             .child(SegmentedControl::new(&names, Some(tab)).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
                 s.provider_tab = i;
                 s.load_remote();
             }).build(k))
-            .child(spacer())
-            .child(Button::new(t!("refresh")).icon(&icons::RELOAD).on_press(|s: &mut App| s.load_remote()).build(k)),
-    );
+}
+
+fn explore_screen(s: &App, k: &Kit) -> El {
+    let ps = s.providers();
+    let gv = s.scan.as_ref().map(|x| x.game.version.clone()).unwrap_or_default();
+    let mut out = col().key("explore").w_full().gap(10.0);
     for e in &s.remote_errors {
         out = out.child(text(e.clone()).font(k.ty.small).color(k.c.danger.fg).wrap());
     }
@@ -1187,7 +1247,7 @@ fn explore_screen(s: &App, k: &Kit) -> El {
     let mut found = Vec::new();
     for (index, m) in s.remote.iter().enumerate() {
         let installed = st.and_then(|st| st.find(&m.slug)).filter(|i| i.provider == m.provider);
-        let mut badges = row().gap(6.0).center_y().child(Badge::new(format!("from {}", ps.iter().find(|p| p.id == m.provider).map_or(m.provider.as_str(), |p| p.name.as_str()))).build(k));
+        let mut badges = row().gap(6.0).center_y().child(Badge::new(ps.iter().find(|p| p.id == m.provider).map_or(m.provider.as_str(), |p| p.name.as_str())).build(k));
         if !m.compatible(&gv) {
             badges = badges.child(tag(k, t!("explore.wrong_version"), "danger"));
         }
@@ -1238,21 +1298,21 @@ fn explore_screen(s: &App, k: &Kit) -> El {
         }
         info = info.child(about).child(badges);
         if !m.description.is_empty() || !m.summary.is_empty() || !m.author.is_empty() {
-            info = info.key(format!("details-{id}")).cursor(rune::Cursor::Pointer)
+            info = info.key(format!("details-{id}")).role("button").label(m.name.clone()).focusable(true).cursor(rune::Cursor::Pointer)
                 .on_press(move |s: &mut App| s.mod_details = Some(index));
         }
         let mut header = row().w_full().gap(8.0).center_y().child(info);
         if let Some(b) = picked.filter(|_| m.branches.len() > 1) {
             header = header.child(branch_picker(k, &m.branches, &b.name, move |s: &mut App, name| drop(s.explore_branch.insert(id.clone(), name))));
         }
-        found.push(header.key(format!("remote-{}-{}", m.provider, m.slug)).py(9.0)
+        found.push(header.key(format!("remote-{}-{}", m.provider, m.slug)).py(12.0).px(12.0).hover(theme::control())
             .child(row().w(120.0).justify_end().child(action)));
     }
-    out = out.child(rows("remote", found));
+    out = out.child(rows("remote", found).fill(theme::panel()).clip_rounded(9.0));
     if s.remote.is_empty() && s.busy.is_empty() {
         // A game modlist.org doesn't list only gets its mods for every game, until a module or provider is added.
         let own = s.scan.as_ref().is_none_or(|x| x.game.official) || ps.iter().any(|p| p.module != "base");
-        out = out.child(muted(k, if own { t!("explore.empty") } else { t!("explore.only_every_game") }));
+        out = out.child(muted(k, if own { t!("explore.empty") } else { t!("explore.only_every_game") }).w_full().wrap());
     }
     out
 }
@@ -1293,56 +1353,140 @@ fn pager(s: &App, k: &Kit) -> El {
     r.child(Button::new("›").control_size(ControlSize::Small).variant(ButtonVariant::GhostMuted).disabled(!idle || !next).on_press_tx(go(cur + 1)).build(k)).child(spacer())
 }
 
+fn confirmation(s: &App, k: &Kit, action: &Confirm) -> rune_kit::Dialog {
+    let (title, button) = match action {
+        Confirm::Remove(_, name) => (t!("mods.confirm", name = name), t!("remove")),
+        Confirm::DeleteProfile(name) => (t!("profile.delete", name = name), t!("remove")),
+        Confirm::Apply(name) => (t!("profile.confirm", name = name), t!("profile.use")),
+        Confirm::Revert(_, description) => (t!("history.confirm", name = description), t!("history.revert")),
+    };
+    let mut dialog = rune_kit::Dialog::new("confirmation", title).open(true).width(520.0).fit()
+        .close_label(t!("cancel")).on_close(|s: &mut App| s.confirm = None);
+    if let Confirm::Apply(name) = action {
+        if let Some(x) = &s.scan && let Some(p) = x.st.profiles.get(name) {
+            dialog = dialog.description(t!("profile.about")).child(profile_list(x, p, false, k)
+                .px(20.0).pb(12.0).scroll(ScrollSpec { stick_bottom: false }).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)));
+        }
+    } else if matches!(action, Confirm::Revert(..)) {
+        dialog = dialog.description(t!("history.about"));
+    }
+    dialog.footer(row().gap(8.0)
+        .child(Button::new(t!("cancel")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.confirm = None).build(k).key("cancel"))
+        .child(Button::new(button).variant(ButtonVariant::Contrast)
+            .disabled(s.running && matches!(action, Confirm::Revert(..)))
+            .on_press(|s: &mut App| match s.confirm.take() {
+                Some(Confirm::Remove(target, _)) => s.change(t!("job.removing"), move |g| ops::uninstall(g, &target).map(outcome)),
+                Some(Confirm::DeleteProfile(name)) => s.change(t!("job.deleting_profile"), move |g| ops::profile_delete(g, &name).map(outcome)),
+                Some(Confirm::Apply(name)) => s.change(t!("job.switching_profile"), move |g| ops::profile_apply(g, &name, &|| module_of(g).bootstrap(g)).map(outcome)),
+                Some(Confirm::Revert(id, _)) => s.change(t!("job.reverting"), move |g| {
+                    if g.running() {
+                        anyhow::bail!("{}", t!("wizard.close_game"));
+                    }
+                    let v = journal::revert(&g.root, &id)?;
+                    let c: usize = v.iter().map(|t| t.conflicts.len()).sum();
+                    Ok(if c > 0 { t!("history.reverted_conflicts", count = v.len(), kept = c) } else { t!("history.reverted_n", count = v.len()) })
+                }),
+                None => {}
+            }).build(k).key("confirm")))
+}
+
+// Active profiles follow live edits. Legacy profiles only change which installed mods are off.
+fn profile_mods<'a>(x: &'a Scan, p: &'a state::Profile, active: bool) -> Vec<(&'a str, bool)> {
+    if !active && p.snapshot.is_some() {
+        return p.mods.iter().flatten().map(|key| (key.as_str(), !p.off.contains(key))).collect();
+    }
+    x.mods.iter().map(|m| (m.key.as_str(), if active { m.enabled } else { !p.off.contains(&m.key) })).collect()
+}
+
+fn profile_list(x: &Scan, p: &state::Profile, active: bool, k: &Kit) -> El {
+    let mods = profile_mods(x, p, active);
+    let vanilla = if active { x.st.vanilla_umm } else { p.vanilla_umm };
+    let mut list = col().key("profile-list").w_full().gap(6.0)
+        .child(heading(k, if vanilla { t!("vanilla_umm.badge") } else { "NeoUMM" }));
+    if mods.is_empty() {
+        list = list.child(muted(k, t!("explore.empty")));
+    }
+    let records = if active || p.snapshot.is_none() { &x.st.mods } else { &p.records };
+    let by_key: std::collections::HashMap<_, _> = records.iter()
+        .flat_map(|m| m.keys().into_iter().map(move |key| (key, m))).collect();
+    for &(key, enabled) in &mods {
+        let live = x.mods.iter().find(|m| m.key == key);
+        let installed = by_key.get(key);
+        let name = installed.map(|m| format!("{} {}", m.name, m.version))
+            .unwrap_or_else(|| live.map_or(key, |m| m.name.as_str()).to_string());
+        let unsupported = installed.map_or_else(|| live.is_some_and(|m| m.kind != ModKind::Umm), |m| m.loader != "umm");
+        let status = if !enabled { t!("profile.disabled") } else if vanilla && unsupported {
+            t!("vanilla_umm.not_loaded")
+        } else { t!("profile.enabled") };
+        list = list.child(row().w_full().gap(8.0).center_y().child(label(k, name).wrap().grow(1.0).min_w(0.0)).child(muted(k, status)));
+    }
+    list
+}
+
 fn profiles_screen(s: &App, k: &Kit) -> El {
     let Some(x) = &s.scan else { return el() };
-    let mut out = col().key("profiles").w_full().gap(10.0).child(muted(
-        k,
-        t!("profile.about"),
-    ));
-    for (name, p) in &x.st.profiles {
+    let mut out = col().key("profiles").w_full().gap(10.0).child(muted(k, t!("profile.about")).w_full().wrap());
+    let mut profiles: Vec<_> = x.st.profiles.iter().collect();
+    profiles.sort_by_key(|(name, _)| x.st.active_profile.as_ref() != Some(name));
+    for (name, p) in profiles {
         let active = x.st.active_profile.as_deref() == Some(name.as_str());
         let (n1, n2) = (name.clone(), name.clone());
-        let mut r = row().key(format!("profile-{name}")).w_full().gap(10.0).center_y().child(heading(k, name.clone())).child(muted(k, match &p.mods {
-            Some(m) => format!("{} · {}", tn!("mods.count", m.len()), t!("profile.off", count = p.off.len())),
-            None => t!("profile.off", count = p.off.len()),
-        }));
-        if p.vanilla_umm {
-            r = r.child(tag(k, t!("vanilla_umm.badge"), "warning"));
+        let open = s.expanded.as_ref() == Some(name);
+        let n = name.clone();
+        let mods = profile_mods(x, p, active);
+        let off = mods.iter().filter(|(_, on)| !on).count();
+        let mut expand = row().key(format!("expand-{name}")).grow(1.0).min_w(0.0).h(36.0).px(10.0).gap(10.0).center_y()
+            .role("button").label(name.clone()).focusable(true).cursor(rune::Cursor::Pointer)
+            .radius(6.0).hover(theme::control())
+            .on_press(move |s: &mut App| s.expanded = (!open).then(|| n.clone()))
+            .child(text(format!("{}  {name}", if open { "▾" } else { "▸" })).font(k.ty.ui_medium).color(theme::text_strong()).truncate().shrink().min_w(0.0))
+            .child(muted(k, format!("{} · {}", tn!("mods.count", mods.len()), t!("profile.off", count = off))));
+        let vanilla = if active { x.st.vanilla_umm } else { p.vanilla_umm };
+        if vanilla {
+            expand = expand.child(tag(k, t!("vanilla_umm.badge"), "warning"));
         }
-        r = r.child(spacer());
         if active {
-            r = r.child(tag(k, t!("profile.active"), "success")).child(Button::new(t!("profile.update")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
+            expand = expand.child(spacer()).child(tag(k, t!("profile.active"), "success"));
+        }
+        let mut r = row().key(format!("profile-{name}")).w_full().gap(10.0).center_y().child(expand);
+        if active {
+            r = r.child(Button::new(t!("profile.update")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
                 let n = n1.clone();
                 s.change(t!("job.saving_profile"), move |g| ops::profile_save(g, &n).map(outcome));
             }).build(k));
         } else {
             r = r
-                .child(Button::new(t!("profile.use")).control_size(ControlSize::Small).on_press(move |s: &mut App| {
-                    let n = n1.clone();
-                    s.change(t!("job.switching_profile"), move |g| ops::profile_apply(g, &n, &|| module_of(g).bootstrap(g)).map(outcome));
-                }).build(k))
-                .child(Button::new(t!("remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).on_press(move |s: &mut App| {
-                    let n = n2.clone();
-                    s.change(t!("job.deleting_profile"), move |g| ops::profile_delete(g, &n).map(outcome));
-                }).build(k));
+                .child(Button::new(t!("profile.use")).variant(ButtonVariant::Contrast).control_size(ControlSize::Small)
+                    .on_press(move |s: &mut App| s.confirm = Some(Confirm::Apply(n1.clone()))).build(k).key(format!("apply-{name}")))
+                .child(Button::new(t!("remove")).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small)
+                    .on_press(move |s: &mut App| s.confirm = Some(Confirm::DeleteProfile(n2.clone()))).build(k));
         }
-        out = out.child(card(k, format!("pc-{name}")).child(r));
+        let mut panel = card(k, format!("pc-{name}")).child(r);
+        if active {
+            panel = panel.border(1.0, k.c.success.border);
+        }
+        if open {
+            panel = panel.child(profile_list(x, p, active, k));
+        }
+        out = out.child(panel);
     }
-    out.child(
-        row()
+    out
+}
+
+fn profile_toolbar(s: &App, x: &Scan, k: &Kit) -> El {
+    row()
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(TextInput::new(&s.profile).placeholder(t!("profile.name")).on_edit(|s: &mut App| &mut s.profile).width(Some(200.0)).build(k))
-            .child(Button::new(t!("profile.save")).on_press(|s: &mut App| {
+            .child(TextInput::new(&s.profile).placeholder(t!("profile.name")).on_edit(|s: &mut App| &mut s.profile).build(k).grow(1.0).min_w(0.0))
+            .child(Button::new(t!("profile.save")).disabled(s.profile.text.trim().is_empty() || x.st.profiles.contains_key(s.profile.text.trim())).on_press(|s: &mut App| {
                 let name = s.profile.text.trim().to_string();
                 if name.is_empty() {
                     return;
                 }
                 s.profile = TextEdit::new("");
                 s.change(t!("job.saving_profile"), move |g| ops::profile_save(g, &name).map(outcome));
-            }).build(k)),
-    )
+            }).build(k))
 }
 
 fn settings_screen(s: &App, k: &Kit) -> El {
@@ -1381,10 +1525,15 @@ fn settings_screen(s: &App, k: &Kit) -> El {
                         s.change(t!("job.installing_runtime"), |g| neoumm_core::game::update_runtime(g, &module_of(g).bootstrap(g)).map(outcome));
                     }
                 }).build(k))
-                .child(Button::new(t!("settings.another_game")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k)),
+                .child(Button::new(t!("settings.another_game")).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(choose_game).build(k)),
         );
         out = out.child(c);
     }
+    settings_options(s, k, out.child(muted(k, format!("NeoUMM Installer {}", env!("CARGO_PKG_VERSION")))))
+}
+
+fn advanced_settings(s: &App, k: &Kit) -> El {
+    let mut out = col().key("advanced").w_full().gap(12.0);
     // Providers
     let mut pc = card(k, "providers").child(heading(k, t!("providers.title")));
     for p in s.providers() {
@@ -1477,77 +1626,114 @@ fn settings_screen(s: &App, k: &Kit) -> El {
                 load_module(s, src);
             }).build(k)),
     );
-    out = out.child(mc);
-    // History
+    out.child(mc)
+}
+
+// Journals persist English descriptions. Translate on display so old entries follow language changes too.
+fn history_description(tx: &Transaction) -> String {
+    let d = tx.description.as_str();
+    match tx.kind.as_str() {
+        "migrate" => t!("history.migrate").into(),
+        "install" | "runtime" => t!("history.install", name = d.strip_prefix("Install ").unwrap_or(d)),
+        "uninstall" => t!("history.remove", name = d.strip_prefix("Remove ").unwrap_or(d)),
+        "toggle" if let Some(key) = d.strip_prefix("Enable ") => t!("history.enable", name = key),
+        "toggle" if let Some(key) = d.strip_prefix("Disable ") => t!("history.disable", name = key),
+        "toggle" => t!("history.toggle", name = d),
+        "profile" if let Some(name) = d.strip_prefix("Switch to profile ") => t!("history.switch", name = name),
+        "profile" if let Some(name) = d.strip_prefix("Save profile ") => t!("history.save", name = name),
+        "profile" if let Some(name) = d.strip_prefix("Delete profile ") => t!("history.delete", name = name),
+        "vanilla-umm" if let Some(v) = d.strip_prefix("Update Vanilla UMM to ") => t!("history.update", version = v),
+        "vanilla-umm" if let Some(v) = d.strip_prefix("Enable Vanilla UMM mode") => t!("history.enable", name = format!("Vanilla UMM{v}")),
+        "vanilla-umm" if d.starts_with("Disable Vanilla UMM") => t!("history.restore").into(),
+        _ => d.into(),
+    }
+}
+
+fn history_screen(s: &App, k: &Kit) -> El {
+    let mut out = col().w_full();
     if let Some(x) = &s.scan {
-        let mut hc = card(k, "history").child(heading(k, t!("history.title"))).child(muted(
-            k,
-            t!("history.about"),
-        ));
-        for tx in x.history.iter().rev().take(20) {
+        let mut hc = card(k, "history").child(heading(k, t!("history.title"))).child(muted(k, t!("history.about")).w_full().wrap());
+        if x.history.is_empty() {
+            hc = hc.child(muted(k, t!("history.empty")));
+        }
+        for tx in x.history.iter().rev() {
             let id = tx.id.clone();
-            let mut r = row().key(format!("tx-{}", tx.id)).w_full().gap(10.0).center_y().child(muted(k, tx.created.replace('T', " ").trim_end_matches('Z').to_string())).child(label(k, tx.description.clone()));
-            r = r.child(spacer());
+            let description = history_description(tx);
+            let mut r = row().key(format!("tx-{}", tx.id)).w_full().gap(10.0).center_y().child(muted(k, tx.created.replace('T', " ").trim_end_matches('Z').to_string())).child(label(k, description.clone()).wrap().grow(1.0).min_w(0.0));
             if tx.status == TxStatus::Committed {
-                r = r.child(Button::new(t!("history.revert")).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini).disabled(s.running).on_press(move |s: &mut App| {
-                    let id = id.clone();
-                    s.change(t!("job.reverting"), move |g| {
-                        if g.running() {
-                            anyhow::bail!("close the game first");
-                        }
-                        let v = journal::revert(&g.root, &id)?;
-                        let c: usize = v.iter().map(|t| t.conflicts.len()).sum();
-                        Ok(if c > 0 { t!("history.reverted_conflicts", count = v.len(), kept = c) } else { t!("history.reverted_n", count = v.len()) })
-                    });
-                }).build(k));
+                r = r.child(rune_kit::IconButton::new(&icons::UNDO).label(t!("history.revert")).disabled(s.running)
+                    .on_press(move |s: &mut App| s.confirm = Some(Confirm::Revert(id.clone(), description.clone())))
+                    .build(k).key(format!("undo-{}", tx.id)));
             } else {
-                // The Mini button's 8 point padding: its text and this one end on one line.
-                r = r.child(muted(k, t!("history.reverted")).pr(8.0));
+                r = r.child(muted(k, match tx.status {
+                    TxStatus::Pruned => t!("history.pruned"),
+                    TxStatus::Open => t!("history.open"),
+                    _ => t!("history.reverted"),
+                }));
             }
             hc = hc.child(r);
         }
         out = out.child(hc);
-        // Logs
-        let mut lc = card(k, "logs").child(heading(k, t!("tab.logs")));
-        for p in module_of(&x.game).log_paths(&x.game) {
-            let path = p.clone();
-            lc = lc.child(row().w_full().gap(10.0).center_y().child(muted(k, p.display().to_string())).child(spacer()).child(Button::new(t!("open")).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini).disabled(!p.exists()).on_press(move |_: &mut App| open_path(&path)).build(k)));
-        }
-        out = out.child(lc);
+    }
+    out
+}
+
+fn settings_options(s: &App, k: &Kit, mut out: El) -> El {
+    if let Some(x) = &s.scan {
+        let logs = module_of(&x.game).log_paths(&x.game).into_iter().map(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let folder = path.parent().unwrap_or(&path).display().to_string();
+            row().w_full().center_y().gap(10.0).py(6.0)
+                .child(text(name).font(k.ty.ui_medium).color(theme::text_strong()).w(110.0))
+                .child(muted(k, folder).grow(1.0).min_w(0.0).truncate_middle())
+                .child(Button::new(t!("open")).control_size(ControlSize::Small).disabled(!path.is_file())
+                    .on_press(move |s: &mut App| {
+                        let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                        if let Err(e) = std::process::Command::new(opener).arg(&path).spawn() {
+                            s.notice = Some((e.to_string(), true));
+                        }
+                    }).build(k))
+        }).collect();
+        out = out.child(card(k, "logs").child(heading(k, t!("tab.logs"))).child(rows("log-files", logs)));
     }
     // Language: Auto (the system's, an empty locale), then each language.
     let languages = i18n::languages();
     let labels: Vec<&str> = std::iter::once(t!("language.auto")).chain(languages.iter().map(|l| l.1)).collect();
     let current = if s.settings.locale.is_empty() { Some(0) } else { languages.iter().position(|l| l.0 == i18n::language()).map(|i| i + 1) };
-    out.child(card(k, "lang").child(heading(k, t!("language"))).child(SegmentedControl::new(&labels, current).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
+    out = out.child(card(k, "lang").child(heading(k, t!("language"))).child(SegmentedControl::new(&labels, current).fit().on_pick(|s: &mut App, i: usize, _: &mut Tx| {
         let id = if i == 0 { "" } else { i18n::languages()[i - 1].0 };
         i18n::set_language(id);
         s.settings.locale = id.into();
+        s.remote_seq += 1;
+        s.remote.clear();
         s.save_settings();
-    }).build(k)))
-}
-
-fn open_path(p: &std::path::Path) {
-    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = std::process::Command::new(opener).arg(p).spawn();
+    }).build(k)));
+    out = out.child(Button::new(format!("{}  {}", if s.advanced { "▾" } else { "▸" }, t!("settings.advanced")))
+        .on_press(|s: &mut App| {
+            s.advanced = !s.advanced;
+            if s.advanced && s.installed_modules.is_empty() {
+                s.load_modules(false);
+            }
+        }).build(k).key("advanced-toggle"));
+    if s.advanced { out.child(advanced_settings(s, k)) } else { out }
 }
 
 fn wizard(s: &App, k: &Kit, w: Wizard) -> El {
     // Picking a game isn't setup: only moving one over to NeoUMM has steps.
     let steps = [t!("wizard.step_preview"), t!("outcome.done")];
-    let at = [Wizard::Preview, Wizard::Done].iter().position(|x| *x == w);
+    let at = match w {
+        Wizard::Detect => return wizard_detect(s, k),
+        Wizard::Preview => 0,
+        Wizard::Done => 1,
+    };
     let mut progress = row().gap(8.0).center_y();
-    for (i, st) in steps.iter().enumerate().filter(|_| at.is_some()) {
-        let on = at == Some(i);
+    for (i, st) in steps.iter().enumerate() {
+        let on = at == i;
         progress = progress.child(text(format!("{}. {st}", i + 1)).font(if on { k.ty.ui_medium } else { k.ty.ui }).color(if on { k.c.text_strong } else { k.c.text_faint }));
     }
-    let body = match w {
-        Wizard::Detect => wizard_detect(s, k),
-        Wizard::Preview => wizard_preview(s, k),
-        Wizard::Done => wizard_done(s, k),
-    };
+    let body = if w == Wizard::Preview { wizard_preview(s, k) } else { wizard_done(s, k) };
     col().key("wizard").w_full().h_full().px(12.0).pt(4.0).pb(14.0).gap(12.0)
-        .child(row().px(6.0).h(40.0).center_y().child(title(k)).child(muted(k, if at.is_some() { t!("wizard.setup") } else { t!("wizard.step_game") }).pl(8.0)))
+        .child(row().px(6.0).h(40.0).center_y().child(title(k)).child(muted(k, t!("wizard.setup")).pl(8.0)))
         .child(el().w_full().px(6.0).mt(-12.0).child(el().w_full().h(1.0).fill(theme::line())))
         .child(progress.px(6.0))
         .child(status_bar(s, k).px(6.0))
@@ -1562,32 +1748,60 @@ fn runtime_label(r: neoumm_core::game::Runtime) -> &'static str {
     }
 }
 
+fn choose_game(s: &mut App) {
+    s.game_search = TextEdit::new("");
+    if s.notice.as_ref().is_some_and(|(_, error)| !error) {
+        s.notice = None;
+    }
+    s.wizard = Some(Wizard::Detect);
+}
+
 fn wizard_detect(s: &App, k: &Kit) -> El {
-    let mut out = col().w_full().gap(10.0).child(label(k, t!("wizard.pick")));
-    for g in &s.games {
+    let mut header = row().w_full().center_y().gap(12.0).child(title(k)).child(heading(k, t!("wizard.step_game"))).child(spacer());
+    if s.scan.is_some() {
+        header = header.child(Button::new(t!("back")).on_press(|s: &mut App| s.wizard = None).build(k).key("back-game"));
+    }
+    let mut out = col().key("game-picker").w_full().h_full().px(18.0).py(14.0).gap(12.0)
+        .child(header)
+        .child(TextInput::new(&s.game_search).placeholder(t!("wizard.search")).on_edit(|s: &mut App| &mut s.game_search).build(k).w_full());
+    if !s.busy.is_empty() || s.notice.is_some() {
+        out = out.child(status_bar(s, k));
+    }
+    let q = s.game_search.text.trim().to_lowercase();
+    let mut games = Vec::new();
+    for g in s.games.iter().filter(|g| g.name.to_lowercase().contains(&q)) {
         let g2 = g.clone();
-        out = out.child(
-            card(k, format!("game-{}", g.root.display()))
-                .child(row().w_full().gap(10.0).center_y().child(heading(k, format!("{} {}", g.name, g.version))).child(if g.official { Badge::new(t!("wizard.official")).build(k) } else { el() }).child(muted(k, format!("{:?} · {} · {}{}", g.platform, runtime_label(g.runtime), g.store, g.branch.as_deref().map(|b| format!(" · {b}")).unwrap_or_default()))).child(spacer()).child(Button::new(t!("wizard.use_this")).variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(move |s: &mut App| pick_game(s, g2.clone())).build(k)))
-                .child(muted(k, g.root.display().to_string())),
-        );
+        let current = s.scan.as_ref().is_some_and(|x| x.game.root == g.root);
+        let mut name = row().w_full().gap(8.0).center_y()
+            .child(heading(k, g.name.clone()).truncate().shrink().min_w(0.0)).child(muted(k, g.version.clone()));
+        if g.official {
+            name = name.child(tag(k, t!("wizard.official"), "success"));
+        }
+        let info = format!("{:?} · {} · {}{}", g.platform, runtime_label(g.runtime), g.store, g.branch.as_deref().map(|b| format!(" · {b}")).unwrap_or_default());
+        games.push(row().key(format!("game-{}", g.root.display())).w_full().py(12.0).gap(16.0).center_y()
+            .child(col().grow(1.0).min_w(0.0).gap(5.0).child(name).child(muted(k, g.root.display().to_string()).w_full().truncate_middle()))
+            .child(muted(k, info))
+            .child(Button::new(if current { t!("wizard.current") } else { t!("wizard.use_this") })
+                .variant(if current { ButtonVariant::Ghost } else { ButtonVariant::Contrast })
+                .on_press(move |s: &mut App| pick_game(s, g2.clone())).build(k)));
     }
-    if s.games.is_empty() && s.busy.is_empty() {
-        out = out.child(muted(k, t!("wizard.none_found")));
+    if games.is_empty() && s.busy.is_empty() {
+        games.push(muted(k, if q.is_empty() { t!("wizard.none_found") } else { t!("wizard.no_match") }));
     }
+    out = out.child(rows("game-list", games).pr(12.0).scroll(ScrollSpec { stick_bottom: false })
+        .grow(1.0).shrink().min_h(0.0).scroll_bar_styled(scroll_bar(k)));
     // Typing the path also works where no file dialog (XDG portal) is available.
     out.child(
         row()
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(TextInput::new(&s.path).placeholder(t!("wizard.folder_path")).on_edit(|s: &mut App| &mut s.path).width(Some(420.0)).build(k))
+            .child(TextInput::new(&s.path).placeholder(t!("wizard.folder_path")).on_edit(|s: &mut App| &mut s.path).build(k).grow(1.0).min_w(0.0))
             .child(Button::new(t!("open")).on_press(|s: &mut App| match neoumm_cli::open(s.path.text.trim().into()) {
                 Ok(g) => pick_game(s, g),
                 Err(e) => s.notice = Some((format!("{e:#}"), true)),
             }).build(k)),
     )
-    .child(if s.scan.is_some() { Button::new(t!("back")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = None).build(k) } else { el() })
 }
 
 fn pick_game(s: &mut App, g: GameInstall) {
@@ -1597,7 +1811,7 @@ fn pick_game(s: &mut App, g: GameInstall) {
     s.game_seq += 1;
     s.remote_seq += 1;
     s.provider_tab = 0;
-    (s.remote, s.updates, s.branches) = Default::default();
+    (s.remote, s.updates, s.confirm, s.expanded) = Default::default();
     s.save_settings();
     s.wizard = Some(Wizard::Preview);
     s.scan = None;
@@ -1646,7 +1860,7 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
     out.child(switch(k, s.consent, t!("wizard.consent"), true, |s: &mut App| s.consent = !s.consent)).child(
         row()
             .gap(8.0)
-            .child(Button::new(t!("back")).variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.wizard = Some(Wizard::Detect)).build(k))
+            .child(Button::new(t!("back")).variant(ButtonVariant::Ghost).on_press(choose_game).build(k))
             .child(Button::new(t!("wizard.migrate")).variant(ButtonVariant::Contrast).disabled(!s.consent || p.blocked.is_some() || s.running || !s.busy.is_empty()).on_press(|s: &mut App| {
                 let Some(x) = &s.scan else { return };
                 let (seq, g, plan) = (s.game_seq, x.game.clone(), x.plan.clone());
@@ -1718,7 +1932,7 @@ fn demo_scan() -> Scan {
         ..Default::default()
     };
     st.profiles.insert("casual".into(), state::Profile { mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into(), "Mods/JALib".into()]), ..Default::default() });
-    st.profiles.insert("tournament".into(), state::Profile { mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into()]), off: vec!["Mods/Overlayer".into()], vanilla_umm: true, ..Default::default() });
+    st.profiles.insert("tournament".into(), state::Profile { snapshot: Some("demo".into()), mods: Some(vec!["Mods/Overlayer".into(), "Mods/TUFReplay".into()]), off: vec!["Mods/Overlayer".into()], vanilla_umm: true, ..Default::default() });
     st.active_profile = Some("casual".into());
     let plan = MigrationPlan {
         steps: vec![
@@ -1799,7 +2013,6 @@ fn scene(s: &mut App, screen: Screen) {
     s.remote = (0..4).flat_map(|i| demo_remote().into_iter().map(move |mut m| { m.slug = format!("{}-{i}", m.slug); m })).collect();
     (s.remote_page, s.remote_more, s.remote_pages) = (6, true, Some(12));
     s.updates = vec![("quartz".into(), "2.1.1".into(), "2.2.0".into())];
-    s.branches = demo_remote().into_iter().filter(|m| !m.branches.is_empty()).map(|m| (m.slug, "main".into(), m.branches)).collect();
     s.installed_modules = modules::installed();
 }
 
@@ -1825,8 +2038,19 @@ const SCENES: &[SceneEntry] = &[
         s.wizard = Some(Wizard::Done);
     }),
     ("mods", |s| scene(s, Screen::Mods)),
+    ("library", |s| {
+        scene(s, Screen::Mods);
+        let x = s.scan.as_mut().unwrap();
+        x.mods.retain(|m| m.name != "Example Mod");
+        x.report = None;
+    }),
     ("explore", |s| scene(s, Screen::Explore)),
     ("profiles", |s| scene(s, Screen::Profiles)),
+    ("apply", |s| {
+        scene(s, Screen::Profiles);
+        s.confirm = Some(Confirm::Apply("tournament".into()));
+    }),
+    ("history", |s| scene(s, Screen::History)),
     ("settings", |s| scene(s, Screen::Settings)),
     ("english", |s| {
         scene(s, Screen::Mods);
@@ -1891,6 +2115,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn profile_preview_matches_snapshot_and_legacy_switches() {
+        let x = demo_scan();
+        let p = &x.st.profiles["tournament"];
+        assert_eq!(profile_mods(&x, p, false), [("Mods/Overlayer", false), ("Mods/TUFReplay", true)]);
+        let old = state::Profile { off: vec![x.mods[0].key.clone()], ..Default::default() };
+        let preview = profile_mods(&x, &old, false);
+        assert_eq!(preview.len(), x.mods.len());
+        assert!(!preview[0].1 && preview[1].1);
+        assert_eq!(profile_mods(&x, p, true).len(), x.mods.len());
+    }
+
+    #[test]
+    fn actions_wait_for_confirmation() {
+        for (screen, key) in [(Screen::Profiles, "apply-tournament"), (Screen::History, "undo-2-install"), (Screen::Mods, "remove-Mods/Quartz")] {
+            let mut s = init();
+            s.demo = true;
+            scene(&mut s, screen);
+            let mut rt = rune::Runtime::new(s, view, (980.0, 680.0), rune::Env::new(false, 1.0));
+            rt.frame(0.0);
+            if screen == Screen::Profiles {
+                let [x, _, width, height] = rt.presented("expand-tournament").unwrap().0;
+                let [apply_x, ..] = rt.presented("apply-tournament").unwrap().0;
+                assert!(width > 600.0 && height >= 36.0 && x + width <= apply_x);
+                rt.click("expand-tournament");
+                rt.frame(0.0);
+                assert!(rt.presented("profile-list").is_some());
+            }
+            rt.click(key);
+            rt.frame(0.0);
+            assert!(rt.state.confirm.is_some(), "{key}");
+            rt.click("cancel");
+            assert!(rt.state.confirm.is_none());
+            assert!(rt.state.busy.is_empty());
+        }
+    }
+
+    #[test]
+    fn compact_tabs_and_launch_actions_stay_in_place() {
+        let mut s = init();
+        s.demo = true;
+        scene(&mut s, Screen::Mods);
+        let mut rt = rune::Runtime::new(s, view, (960.0, 720.0), rune::Env::new(false, 1.0));
+        rt.frame(0.0);
+        let [x, y, w, h] = rt.presented("tab-4").unwrap().0;
+        let [rx, ry, _, _] = rt.presented("refresh").unwrap().0;
+        assert!(h <= 36.0 && x + w <= rx && (ry - y).abs() < 10.0);
+        let [lx, ly, w, _] = rt.presented("launch").unwrap().0;
+        assert!(lx + w > 920.0 && ly > 640.0);
+    }
+
+    #[test]
+    fn notices_expire_without_dismissing_errors() {
+        let mut s = init();
+        let mut tx = Tx::default();
+        for error in [false, true] {
+            s.notice = Some(("message".into(), error));
+            s.notice_until = Some(std::time::Instant::now());
+            poll(&mut s, 0.0, &mut tx);
+            assert_eq!(s.notice.is_some(), error);
+        }
+    }
+
+    #[test]
     fn explore_badges_stay_clear_of_branch_picker() {
         let mut s = init();
         s.demo = true;
@@ -1950,7 +2237,7 @@ mod tests {
             id: "offline".into(), name: "Offline".into(), format: provider::MODLIST.into(),
             url: "http://invalid.test".into(), enabled: true, api: None, module: String::new(),
         }];
-        s.tx.send(Msg::Scanned(s.scan_seq, Box::new(scan))).unwrap();
+        s.tx.send(Msg::Scanned(s.scan_seq, false, Box::new(scan))).unwrap();
         poll(&mut s, 0.0, &mut Tx::default());
         // The first poll can also consume the worker's reply.
         if !s.busy.is_empty() {

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 600" preserveAspectRatio="none">
+  <defs>
+    <path id="trace" d="M-10 60H90Q110 60 130 80L325 275Q345 295 365 295H740"/>
+    <g id="bundle" fill="none" stroke="#188760" stroke-width="1.4">
+      <use href="#trace"/>
+      <use href="#trace" y="22"/>
+      <use href="#trace" y="44"/>
+      <use href="#trace" y="66"/>
+      <use href="#trace" y="88"/>
+      <use href="#trace" y="110"/>
+      <use href="#trace" y="132"/>
+      <use href="#trace" y="154"/>
+    </g>
+    <g id="left">
+      <use href="#bundle" opacity=".25"/>
+      <use href="#bundle" y="176" opacity=".12"/>
+      <g fill="#007452"><circle cx="67" cy="126" r="5"/><circle cx="170" cy="120" r="5"/><circle cx="90" cy="280" r="5"/></g>
+    </g>
+  </defs>
+  <use href="#left"/>
+  <use href="#left" transform="translate(1600 0) scale(-1 1)"/>
+</svg>

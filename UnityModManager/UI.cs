@@ -122,6 +122,7 @@ namespace UnityModManagerNet
             private GUIContent mTooltip = null;
 
             private float mUIScale = 1f;
+            private const float MinScale = 0.75f, MaxScale = 1.5f;
             private float mExpectedUIScale = 1f;
             private bool mUIScaleChanged;
 
@@ -138,7 +139,7 @@ namespace UnityModManagerNet
                 DontDestroyOnLoad(this);
                 mWindowSize = ClampWindowSize(new Vector2(Params.WindowWidth, Params.WindowHeight));
                 mExpectedWindowSize = mWindowSize;
-                mUIScale = Mathf.Clamp(Params.UIScale, 0.5f, 5f);
+                mUIScale = Params.UIScale = Mathf.Clamp(Params.UIScale, MinScale, MaxScale);
                 mExpectedUIScale = mUIScale;
 
                 try
@@ -219,13 +220,14 @@ namespace UnityModManagerNet
                     if (mod.Active && mod.Hotkey.Up())
                     {
                         var filter = string.IsNullOrEmpty(mod.Info.DisplayName) ? mod.Info.Id : mod.Info.DisplayName;
-                        if (tabId == 0 && mOpened == true && mModFilter == filter)
+                        if (tabId == 0 && mOpened && !mFailedOnly && mModFilter == filter)
                         {
                             ToggleWindow(false);
                         }
                         else
                         {
                             tabId = 0;
+                            mFailedOnly = false;
                             mModFilter = filter;
                             ToggleWindow(true);
                             var index = modEntries.FindIndex(x => x.Info.Id == mod.Info.Id);
@@ -336,6 +338,8 @@ namespace UnityModManagerNet
                     }
                 }
 
+                // Keep the event that closes the popup from reaching a row underneath.
+                var detailsOpen = mDetailsWindow?.Opened == true;
                 if (Window_GUI.mList.Count > 0)
                 {
                     foreach (var item in Window_GUI.mList)
@@ -354,6 +358,7 @@ namespace UnityModManagerNet
                         mScreenWidth = Screen.width;
                         mScreenHeight = Screen.height;
                         CalculateWindowPos();
+                        mExpectedWindowSize = mWindowSize;
                     }
                     if (mUIScaleChanged)
                     {
@@ -365,9 +370,16 @@ namespace UnityModManagerNet
                     GUI.backgroundColor = Color.white;
                     GUI.color = Color.white;
                     mWindowDelegate ??= WrapWindow(WindowFunction);
-                    mWindowRect = GUILayout.Window(0, mWindowRect, mWindowDelegate, "", window, GUILayout.Width(mWindowSize.x), GUILayout.Height(mWindowSize.y));
-                    mWindowRect.x = (int)mWindowRect.x;
-                    mWindowRect.y = (int)mWindowRect.y;
+                    var enabled = GUI.enabled;
+                    try
+                    {
+                        GUI.enabled = enabled && !detailsOpen;
+                        mWindowRect = GUILayout.Window(0, mWindowRect, mWindowDelegate, "", window, GUILayout.Width(mWindowSize.x), GUILayout.Height(mWindowSize.y));
+                    }
+                    finally { GUI.enabled = enabled; }
+                    mWindowRect.x = Mathf.Clamp((int)mWindowRect.x, 0, Mathf.Max(0, Screen.width - (int)mWindowRect.width));
+                    mWindowRect.y = Mathf.Clamp((int)mWindowRect.y, 0, Mathf.Max(0, Screen.height - (int)mWindowRect.height));
+                    DrawResizePreview(Vector2.zero);
                     if (mLanguageListOpen)
                         DrawLanguageList();
                     if (mLogModListOpen)
@@ -498,7 +510,25 @@ namespace UnityModManagerNet
             private void CalculateWindowPos()
             {
                 mWindowSize = ClampWindowSize(mWindowSize);
-                mWindowRect = new Rect((Screen.width - (int)mWindowSize.x) / 2, (Screen.height - (int)mWindowSize.y) / 2f, 0, 0);
+                mWindowRect = CenteredWindow(mWindowSize);
+            }
+
+            private static Rect CenteredWindow(Vector2 size) => new Rect((Screen.width - (int)size.x) / 2,
+                (Screen.height - (int)size.y) / 2, (int)size.x, (int)size.y);
+
+            private bool SizeChanged() => (int)mExpectedWindowSize.x != (int)mWindowSize.x || (int)mExpectedWindowSize.y != (int)mWindowSize.y;
+
+            // Unity draws windows above screen GUI and clips their contents, so paint in both coordinate spaces.
+            private void DrawResizePreview(Vector2 origin)
+            {
+                if (Event.current.type != EventType.Repaint || tabs[tabId] != "Settings" || mSettingsPage != 1 || !SizeChanged())
+                    return;
+                var preview = CenteredWindow(mExpectedWindowSize);
+                preview.x -= origin.x;
+                preview.y -= origin.y;
+                resizeOutline.Draw(preview, GUIContent.none, false, false, false, false);
+                GUI.Label(new Rect(preview.x + Scale(10), preview.y + Scale(8), Scale(180), Scale(32)),
+                    $"{(int)preview.width} × {(int)preview.height} px", tooltipBox);
             }
 
             private Vector2 ClampWindowSize(Vector2 orig)
@@ -508,6 +538,8 @@ namespace UnityModManagerNet
 
             private void WindowFunction(int windowId)
             {
+                if (mDetailsWindow?.Opened == true && Event.current.type != EventType.Layout && Event.current.type != EventType.Repaint && Event.current.type != EventType.Used)
+                    Event.current.Use();
                 if (Event.current.type == EventType.Repaint)
                     mTooltip = null;
                 // Unity's scroll views move 20px a notch, whatever the UI scale: every one in the window takes three times that.
@@ -522,7 +554,7 @@ namespace UnityModManagerNet
                 Action buttons = () => { };
 
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("NeoUMM", title);
+                GUILayout.Label($"<color={Html(cAccent)}>Neo</color>UMM", title, GUILayout.ExpandWidth(false));
                 GUILayout.Label(version.ToString(3), versionLabel);
                 GUILayout.FlexibleSpace();
                 for (var i = 0; i < tabs.Length; i++)
@@ -532,6 +564,7 @@ namespace UnityModManagerNet
                 }
                 GUILayout.EndHorizontal();
                 GUI.DragWindow(new Rect(0, 0, 10000, Scale(52)));
+                GUILayout.Space(Scale(8));
                 GUILayout.Box(GUIContent.none, divider);
 
                 if (mScrollPosition.Length != tabs.Length)
@@ -543,7 +576,7 @@ namespace UnityModManagerNet
                 GUILayout.Box(GUIContent.none, divider);
                 GUILayout.Space(Scale(10));
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(T("window.drag_hint"), hint);
+                GUILayout.Label(T("window.drag_hint"), hint, GUILayout.MinWidth(1));
                 GUILayout.FlexibleSpace();
                 buttons();
                 if (IconButton(Icon.Save, T("save"), primary, GUILayout.ExpandWidth(false)))
@@ -577,6 +610,7 @@ namespace UnityModManagerNet
                 {
                     GUI.Box(new Rect(-9999, 0, 0, 0), "");
                 }
+                DrawResizePreview(mWindowRect.position);
             }
 
             static List<string> mJoinList = new List<string>();
@@ -608,19 +642,29 @@ namespace UnityModManagerNet
             }
 
             int mFailedCount, mTotalCount;
+            bool mFailedOnly, mLogErrorsOnly;
+            string mLogFilter = "";
+            int mSettingsPage;
+
+            private string SearchField(string name, string query, string prompt, float fraction)
+            {
+                GUI.SetNextControlName(name);
+                var field = WithIcon(search);
+                query = GUILayout.TextField(query, field, GUILayout.Width(Mathf.Min(Scale(320), mWindowSize.x * fraction)));
+                var rect = GUILayoutUtility.GetLastRect();
+                DrawIcon(Icon.Search, rect.x + field.padding.left, rect.center.y, search, cText3);
+                if (query.Length == 0 && Event.current.type == EventType.Repaint && GUI.GetNameOfFocusedControl() != name)
+                    GUI.Label(rect, prompt, WithIcon(placeholder));
+                return query;
+            }
 
             private void DrawMods(int tabId)
             {
                 var mods = modEntries;
                 GUILayout.Space(Scale(14));
                 GUILayout.BeginHorizontal();
-                GUI.SetNextControlName("umm filter");
-                var field = WithIcon(search);
-                mModFilter = GUILayout.TextField(mModFilter, field, GUILayout.Width(Scale(280)));
-                var fieldRect = GUILayoutUtility.GetLastRect();
-                DrawIcon(Icon.Search, fieldRect.x + field.padding.left, fieldRect.center.y, search, cText3);
-                if (mModFilter.Length == 0 && Event.current.type == EventType.Repaint && GUI.GetNameOfFocusedControl() != "umm filter")
-                    GUI.Label(fieldRect, T("mods.search"), WithIcon(placeholder));
+                var previous = mModFilter;
+                mModFilter = SearchField("umm filter", mModFilter, T("mods.search"), 0.35f);
                 if (mModFilter.Length > 0 && IconButton(Icon.Close, T("clear"), link, GUILayout.ExpandWidth(false)))
                     mModFilter = "";
                 GUILayout.FlexibleSpace();
@@ -629,15 +673,26 @@ namespace UnityModManagerNet
                 {
                     mFailedCount = mods.Count(x => x.ErrorOnLoading) + externalMods.Count(x => x.Problem != null);
                     mTotalCount = mods.Count + externalMods.Count;
+                    if (mFailedCount == 0)
+                        mFailedOnly = false;
                 }
                 var failed = mFailedCount;
                 var total = mTotalCount;
-                GUILayout.Label(Tn("mods.count", total), inlineMuted, GUILayout.ExpandWidth(false));
-                if (failed > 0)
+                var failedOnly = mFailedOnly;
+                if (failed == 0)
+                    GUILayout.Label(Tn("mods.count", total), inlineMuted, GUILayout.ExpandWidth(false));
+                else
                 {
-                    GUILayout.Space(Scale(8));
-                    IconLabel(Icon.Error, T("mods.failed_count", "count", failed), inlineDanger, GUILayout.ExpandWidth(false));
+                    GUILayout.BeginHorizontal(segments, GUILayout.ExpandWidth(false));
+                    if (GUILayout.Toggle(!mFailedOnly, Tn("mods.count", total), segment, GUILayout.ExpandWidth(false)))
+                        failedOnly = false;
+                    if (IconToggle(mFailedOnly, Icon.Error, T("mods.failed_count", "count", failed), segment, GUILayout.ExpandWidth(false)))
+                        failedOnly = true;
+                    GUILayout.EndHorizontal();
                 }
+                if (failedOnly != mFailedOnly || previous != mModFilter)
+                    mScrollPosition[tabId] = Vector2.zero;
+                mFailedOnly = failedOnly;
                 GUILayout.EndHorizontal();
                 GUILayout.Space(Scale(6));
                 DrawUpdates();
@@ -649,6 +704,8 @@ namespace UnityModManagerNet
                 var shown = 0;
                 for (int i = 0, c = mods.Count; i < c; i++)
                 {
+                    if (mFailedOnly && !mods[i].ErrorOnLoading)
+                        continue;
                     var name = string.IsNullOrEmpty(mods[i].Info.DisplayName) ? mods[i].Info.Id : mods[i].Info.DisplayName;
                     if (mModFilter.Length > 0 && name.IndexOf(mModFilter, StringComparison.OrdinalIgnoreCase) < 0)
                         continue;
@@ -662,6 +719,8 @@ namespace UnityModManagerNet
                 string loader = null;
                 foreach (var mod in externalMods)
                 {
+                    if (mFailedOnly && mod.Problem == null)
+                        continue;
                     if (mModFilter.Length > 0 && (mod.Name ?? "").IndexOf(mModFilter, StringComparison.OrdinalIgnoreCase) < 0 && !MelonPrefs.HasFor(mod))
                         continue;
                     shown++;
@@ -671,7 +730,8 @@ namespace UnityModManagerNet
                         GUILayout.Box(GUIContent.none, divider);
                     DrawExternalMod(mod);
                 }
-                MelonPrefs.DrawUnmatched(ref shown);
+                if (!mFailedOnly)
+                    MelonPrefs.DrawUnmatched(ref shown);
                 MelonPrefs.EndFrame();
                 if (total == 0 && shown == 0)
                     GUILayout.Label(T("mods.none", "path", modsPath), muted);
@@ -850,8 +910,8 @@ namespace UnityModManagerNet
             private void DrawLogs(int tabId, ref Action buttons)
             {
                 GUILayout.Space(Scale(8));
-                GUILayout.Label(T("logs.mod_export"), h2);
                 GUILayout.BeginHorizontal();
+                GUILayout.Label(T("logs.mod_export"), inlineMuted, GUILayout.ExpandWidth(false));
                 var count = LogModCount;
                 if (count == 0)
                 {
@@ -886,7 +946,17 @@ namespace UnityModManagerNet
                 GUILayout.EndHorizontal();
 
                 GUILayout.Space(Scale(8));
-                GUILayout.Label(T("logs.global"), h2);
+                GUILayout.BeginHorizontal();
+                var previous = mLogFilter;
+                mLogFilter = SearchField("umm logs", mLogFilter, T("logs.search"), 0.4f);
+                if (mLogFilter.Length > 0 && IconButton(Icon.Close, T("clear"), link, GUILayout.ExpandWidth(false)))
+                    mLogFilter = "";
+                GUILayout.FlexibleSpace();
+                var errors = IconToggle(mLogErrorsOnly, Icon.Error, T("logs.errors"), segment, GUILayout.ExpandWidth(false));
+                GUILayout.EndHorizontal();
+                if (previous != mLogFilter || errors != mLogErrorsOnly)
+                    mScrollPosition[tabId] = Vector2.zero;
+                mLogErrorsOnly = errors;
 
                 var scrollToBottom = false;
                 if (Event.current.type == EventType.Repaint)
@@ -901,10 +971,17 @@ namespace UnityModManagerNet
                 // Other threads log meanwhile, so Layout takes a copy and the passes after it draw that same copy.
                 if (Event.current.type == EventType.Layout || mLogLines == null)
                     mLogLines = Logger.HistoryTail();
+                var any = false;
                 foreach (var line in mLogLines)
                 {
-                    GUILayout.Label(line, line.Contains("[Error]") || line.Contains("[Exception]") ? logError : logLine);
+                    var error = line.Contains("[Error]") || line.Contains("[Exception]");
+                    if ((mLogErrorsOnly && !error) || (mLogFilter.Length > 0 && line.IndexOf(mLogFilter, StringComparison.OrdinalIgnoreCase) < 0))
+                        continue;
+                    any = true;
+                    GUILayout.Label(line, error ? logError : logLine);
                 }
+                if (!any)
+                    GUILayout.Label(T("logs.empty"), muted);
 
                 GUILayout.EndVertical();
 
@@ -920,7 +997,7 @@ namespace UnityModManagerNet
                 if (Event.current.type == EventType.Repaint)
                 {
                     Rect r = GUILayoutUtility.GetLastRect();
-                    mScrollPositionMax = new Vector2(0, verticalHeight - r.height);
+                    mScrollPositionMax = new Vector2(0, Mathf.Max(0, verticalHeight - r.height));
 
                     if (scrollToBottom)
                     {
@@ -1167,7 +1244,8 @@ namespace UnityModManagerNet
 
             private static string About(ExternalMod mod) => mod.Problem != null
                 ? $"<color={Html(cDanger)}>{T(mod.Problem, "name", mod.ProblemArg)}</color>"
-                : mod.Author == null ? T(mod.Detail) : T("mods.by", "what", T(mod.Detail), "author", mod.Author);
+                : mod.Author == null ? T(mod.Detail)
+                : mod.Detail == "kind.mod" ? $"by {mod.Author}" : $"{T(mod.Detail)} by {mod.Author}";
 
             // Requirement problems in red; null when there is nothing to say.
             private static string Details(ModEntry mod)
@@ -1193,9 +1271,28 @@ namespace UnityModManagerNet
 
             private void DrawSettings(int tabId)
             {
+                GUILayout.Space(Scale(10));
+                GUILayout.BeginHorizontal(segments, GUILayout.ExpandWidth(false));
+                if (ToggleGroup(ref mSettingsPage, new[] { T("settings.general"), T("settings.appearance"), T("settings.mod_hotkeys") }, segment, GUILayout.ExpandWidth(false)))
+                {
+                    mScrollPosition[tabId] = Vector2.zero;
+                    mLanguageListOpen = false;
+                }
+                GUILayout.EndHorizontal();
                 mScrollPosition[tabId] = GUILayout.BeginScrollView(mScrollPosition[tabId]);
+                switch (mSettingsPage)
+                {
+                    case 0: DrawGeneralSettings(); break;
+                    case 1: DrawAppearanceSettings(); break;
+                    case 2: DrawModHotkeys(); break;
+                }
+                GUILayout.EndScrollView();
+            }
 
-                GUILayout.Label(T("settings.general"), section);
+            private void DrawGeneralSettings()
+            {
+                GUILayout.Space(Scale(12));
+                GUILayout.BeginVertical(panel);
                 Setting(T("language"));
                 if (DropdownButton(LanguageName(Array.IndexOf(languageCodes, Params.Language)), button, GUILayout.ExpandWidth(false)))
                     mLanguageListOpen = !mLanguageListOpen;
@@ -1226,41 +1323,53 @@ namespace UnityModManagerNet
                     GUILayout.EndHorizontal();
                 }
 
+                Setting(T("settings.open_on_startup"));
+                Params.ShowOnStart = GUILayout.Toggle(Params.ShowOnStart != 0, "", toggleSwitch) ? 1 : 0;
+                GUILayout.EndHorizontal();
+                GUILayout.EndVertical();
+
+                GUILayout.Label(T("settings.updates"), section);
+                GUILayout.BeginVertical(panel);
                 Setting(T("settings.check_updates"));
-                ToggleGroup(Params.CheckUpdates, Array.ConvertAll(mCheckUpdateStrings, s => T(s)), i => { Params.CheckUpdates = i; }, GUI.skin.button, GUILayout.ExpandWidth(false));
+                GUILayout.BeginHorizontal(segments, GUILayout.ExpandWidth(false));
+                ToggleGroup(Params.CheckUpdates, Array.ConvertAll(mCheckUpdateStrings, s => T(s)), i => { Params.CheckUpdates = i; }, segment, GUILayout.ExpandWidth(false));
+                GUILayout.EndHorizontal();
                 GUILayout.EndHorizontal();
 
                 if (Installer.Available)
                 {
                     Setting(T("settings.auto_update"));
                     Params.AutoUpdate = GUILayout.Toggle(Params.AutoUpdate, "", toggleSwitch);
-                    GUILayout.Label(T("settings.auto_update_hint"), valueLabel);
+                    GUILayout.Label(T("settings.auto_update_hint"), settingHint, GUILayout.MinWidth(1));
                     GUILayout.EndHorizontal();
                 }
 
                 Setting(T("settings.hot_reload"));
                 Params.HotReload = GUILayout.Toggle(Params.HotReload, "", toggleSwitch);
-                GUILayout.Label(T("settings.hot_reload_hint"), valueLabel);
+                GUILayout.Label(T("settings.hot_reload_hint"), settingHint, GUILayout.MinWidth(1));
                 GUILayout.EndHorizontal();
+                GUILayout.EndVertical();
 
-                Setting(T("settings.open_on_startup"));
-                ToggleGroup(Params.ShowOnStart, Array.ConvertAll(mShowOnStartStrings, s => T(s)), i => { Params.ShowOnStart = i; }, GUI.skin.button, GUILayout.ExpandWidth(false));
-                GUILayout.EndHorizontal();
+            }
 
+            private void DrawAppearanceSettings()
+            {
                 GUILayout.Label(T("settings.window"), section);
+                GUILayout.BeginVertical(panel);
                 Setting(T("settings.width"));
                 mExpectedWindowSize.x = Slider(mExpectedWindowSize.x, Mathf.Min(Screen.width, 960), Screen.width);
-                GUILayout.Label(mExpectedWindowSize.x.ToString("f0") + " px", valueLabel);
+                GUILayout.Label((int)mExpectedWindowSize.x + " px", valueLabel, GUILayout.Width(Scale(80)));
                 GUILayout.EndHorizontal();
                 Setting(T("settings.height"));
                 mExpectedWindowSize.y = Slider(mExpectedWindowSize.y, Mathf.Min(Screen.height, 720), Screen.height);
-                GUILayout.Label(mExpectedWindowSize.y.ToString("f0") + " px", valueLabel);
+                GUILayout.Label((int)mExpectedWindowSize.y + " px", valueLabel, GUILayout.Width(Scale(80)));
                 GUILayout.EndHorizontal();
                 Setting("");
                 if (GUILayout.Button(T("settings.reset_size"), button, GUILayout.ExpandWidth(false)))
                     mExpectedWindowSize = ClampWindowSize(Vector2.zero);
                 GUILayout.EndHorizontal();
-                if (Released() && ((int)mExpectedWindowSize.x != (int)mWindowSize.x || (int)mExpectedWindowSize.y != (int)mWindowSize.y))
+                GUILayout.EndVertical();
+                if (Released() && SizeChanged())
                 {
                     mWindowSize.x = (int)mExpectedWindowSize.x;
                     mWindowSize.y = (int)mExpectedWindowSize.y;
@@ -1270,6 +1379,7 @@ namespace UnityModManagerNet
                 }
 
                 GUILayout.Label(T("settings.appearance"), section);
+                GUILayout.BeginVertical(panel);
                 Setting(T("settings.font"));
                 if (GUILayout.Button(string.IsNullOrEmpty(Params.UIFont) ? T(BuiltInFont) : Params.UIFont, button, GUILayout.ExpandWidth(false)))
                 {
@@ -1277,13 +1387,14 @@ namespace UnityModManagerNet
                 }
                 GUILayout.EndHorizontal();
                 Setting(T("settings.scale"));
-                mExpectedUIScale = Slider(mExpectedUIScale, 0.5f, 5f);
-                GUILayout.Label(mExpectedUIScale.ToString("f2"), valueLabel);
+                mExpectedUIScale = Mathf.Round(Slider(mExpectedUIScale, MinScale, MaxScale) * 20f) / 20f;
+                GUILayout.Label(Mathf.RoundToInt(mExpectedUIScale * 100) + "%", valueLabel, GUILayout.Width(Scale(80)));
                 GUILayout.EndHorizontal();
                 Setting("");
                 if (GUILayout.Button(T("settings.reset_scale"), button, GUILayout.ExpandWidth(false)))
                     mExpectedUIScale = 1f;
                 GUILayout.EndHorizontal();
+                GUILayout.EndVertical();
                 if (Released() && mUIScale != mExpectedUIScale)
                 {
                     mUIScaleChanged = true;
@@ -1291,8 +1402,18 @@ namespace UnityModManagerNet
                     Params.UIScale = mUIScale;
                 }
 
-                GUILayout.Label(T("settings.mod_hotkeys"), section);
+            }
+
+            private void DrawModHotkeys()
+            {
+                GUILayout.Space(Scale(12));
                 var mods = modEntries;
+                if (mods.Count == 0)
+                {
+                    GUILayout.Label(T("settings.no_hotkeys"), muted);
+                    return;
+                }
+                GUILayout.BeginVertical(panel);
                 for (int i = 0, c = mods.Count; i < c; i++)
                 {
                     Setting(string.IsNullOrEmpty(mods[i].Info.DisplayName) ? mods[i].Info.Id : mods[i].Info.DisplayName);
@@ -1300,7 +1421,7 @@ namespace UnityModManagerNet
                     GUILayout.EndHorizontal();
                 }
 
-                GUILayout.EndScrollView();
+                GUILayout.EndVertical();
             }
 
             // Settings > Language: the list opens below its button as a window of its own, so it lies over the settings after
@@ -1328,6 +1449,9 @@ namespace UnityModManagerNet
                         if (GUILayout.Toggle(i == current, LanguageName(i), option) && i != current)
                         {
                             Params.Language = languageCodes[i];
+                            ++mExploreRequest;
+                            mExploreBusy = false;
+                            ClearExplore();
                             mLanguageListOpen = false;
                             // Chinese has its own font: restyle with it.
                             mUIScaleChanged = true;
@@ -1352,7 +1476,9 @@ namespace UnityModManagerNet
             // A slider centred on a settings row.
             private static float Slider(float value, float min, float max)
             {
-                var r = GUILayoutUtility.GetRect(GUIContent.none, sliderRow);
+                var r = GUILayoutUtility.GetRect(GUIContent.none, sliderRow, GUILayout.ExpandWidth(true));
+                if (min >= max)
+                    return min;
                 var h = GUI.skin.horizontalSlider.fixedHeight;
                 return GUI.HorizontalSlider(new Rect(r.x, r.y + (r.height - h) / 2, r.width, h), value, min, max);
             }
@@ -1406,7 +1532,6 @@ namespace UnityModManagerNet
 
             private static string[] mCheckUpdateStrings = { "updates.never", "updates.daily", "updates.every_launch" };
             
-            private static string[] mShowOnStartStrings = { "no", "yes" };
 
             internal bool GameCursorVisible { get; set; }
             internal CursorLockMode GameCursorLockMode { get; set; }

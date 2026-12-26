@@ -1,0 +1,160 @@
+@font-face {
+  font-family: NeoPreview;
+  src: url("./assets/preview-regular.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: NeoPreview;
+  src: url("./assets/preview-semibold.woff2") format("woff2");
+  font-weight: 600 800;
+  font-display: swap;
+}
+#screens {
+  container-type: inline-size;
+  width: min(92%, 61.25rem);
+  margin-inline: auto;
+}
+.demo {
+  color-scheme: dark;
+  --green: #79e4b8;
+  --muted: #b0bbc4;
+  --line: #2b2b30;
+  --selected: #1d2e2c;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 42.5rem;
+  padding: 0 1.25rem .625rem;
+  background: #161618;
+  color: #f6f6f7;
+  border-radius: .9rem;
+  box-shadow: 0 1.5rem 4rem -1.5rem #0004, 0 0 0 1px #ffffff30, 0 0 0 6px #88888820;
+  text-align: left;
+  font: .875rem/1.25 NeoPreview, system-ui, sans-serif;
+}
+.demo :is(button, .game, .views, .tools, .search, .vanilla, .mod-row, .demo-bottom, .demo-card > div, .profile) {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+}
+.demo button {
+  padding: .25rem .625rem;
+  border-radius: .375rem;
+  min-height: 1.75rem;
+  flex-shrink: 0;
+  gap: .375rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.demo button:hover { background: #313136; color: white }
+.demo button:disabled { opacity: .5; cursor: default }
+.demo button[aria-pressed=true] { color: var(--green); background: var(--selected) }
+.demo .solid { color: #e4e4e7; background: #27272b; font-weight: 600 }
+.demo .mint { color: #0d1511; background: var(--green); font-weight: 600; padding-inline: .8rem }
+.demo .mint:hover { color: #0d1511; background: #98e3b6 }
+.demo svg { flex: none; width: 1rem; height: 1rem }
+.demo small, .demo p { font-size: .8125rem; color: var(--muted); font-weight: 400 }
+.demo b, .demo strong { font-weight: 600 }
+.game { min-height: 3.375rem; font-size: 1rem }
+.game strong { font-size: 1.3125rem; padding-right: .875rem; border-right: 1px solid #3d3d44; margin-right: .5rem }
+.game strong span, .game svg, .demo .update, .profile > span { color: var(--green) }
+.game b, .demo-bottom span, .profile b, .mod-info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.demo .views { gap: .25rem; overflow-x: auto; flex-shrink: 0 }
+.demo .views button:focus-visible { outline-offset: -2px }
+.views button { height: 2.125rem; padding-inline: .75rem; font-weight: 600 }
+.views [data-reset] { margin-left: auto; font-weight: 400 }
+.workspace { flex: 1; margin: .875rem 0; overflow: auto; scrollbar-width: thin; color: #e4e4e7 }
+.demo .tools { gap: .5rem; margin-bottom: 1rem; flex-wrap: wrap }
+.search, .tools > input { flex: 1; min-width: 7rem; border-radius: .375rem; background: #101012; padding-inline: .5rem }
+.demo .search { gap: .375rem; color: var(--muted) }
+.tools input:not([type=checkbox]) { border: 0; height: 1.75rem; color: inherit; font: inherit }
+.search input { width: 100%; min-width: 0; background: transparent }
+.search:focus-within { outline: 2px solid var(--green); outline-offset: -2px }
+.search input:focus { outline: none }
+.tools input::placeholder { color: #91a0aa }
+.demo .vanilla { gap: .4rem; font-size: .8125rem; padding: 3px .45rem; border: 1px solid var(--line); border-radius: .375rem; cursor: pointer }
+.demo [role=switch] {
+  appearance: none;
+  cursor: pointer;
+  margin: 0;
+  flex: none;
+  width: 2.125rem;
+  height: 1.25rem;
+  border-radius: 1rem;
+  background: #47474f;
+  padding: .1875rem;
+}
+.demo [role=switch]::before { content: ""; display: block; width: .875rem; height: .875rem; border-radius: 50%; background: #f6f6f7 }
+.demo [role=switch]:checked { background: #449f70 }
+.demo [role=switch]:checked::before { transform: translateX(.875rem) }
+.demo [role=switch]:hover { box-shadow: 0 0 0 2px #ffffff36 }
+@media (prefers-reduced-motion: no-preference) {
+  .demo [role=switch]::before { transition: transform 150ms ease-out }
+}
+.demo h3 { font-size: 1rem; font-weight: 600; margin: 0 0 .625rem; color: #f6f6f7 }
+.results h3 { padding-top: .6rem }
+.results h3 small, .mod-info b { margin-right: .25rem }
+.mod-list, .demo-card { background: #1d1d20; border-radius: .5625rem; overflow: hidden; margin: 0 .25rem .625rem 0 }
+.mod-row { padding: .625rem .75rem; min-height: 3.5rem }
+.mod-row + .mod-row { border-top: 1px solid var(--line) }
+.mod-row:hover { background: #27272b }
+.mod-info { flex: 1; color: #f6f6f7 }
+.mod-info small:last-child { display: block; margin-top: .1875rem; text-overflow: ellipsis; overflow: hidden }
+.mod-row input:not(:checked) + .mod-info { color: var(--muted) }
+.source { width: 5.625rem }
+.mod-row button { padding-inline: .375rem }
+.mod-row [data-remove]:hover { color: #ff8078 }
+.demo-bottom { border-top: 1px solid var(--line); padding-top: .5625rem }
+.demo-bottom [data-profile] { margin-right: auto; min-width: 0; flex-shrink: 1; color: #f6f6f7; font-weight: 600 }
+.demo-bottom [data-profile] span { max-width: 16rem }
+.demo-card { padding: .875rem; border: 1px solid var(--line); overflow-wrap: anywhere }
+.demo-card p, .workspace > p { margin-bottom: .75rem; line-height: 1.5 }
+.demo-card > div { margin-top: .5rem }
+.demo-card > div span { flex: 1 }
+.profile:has(> span) { border-color: #36574a }
+.profile details { flex: 1; min-width: 0; border: 0; padding: 0 }
+.profile summary { min-height: 2.25rem; padding: .375rem; font-size: inherit; justify-content: start; border-radius: .375rem }
+.profile summary:hover { background: #27272b; color: white }
+.demo .profile summary::after { content: none }
+.profile summary::before { content: "▸" }
+.profile details[open] summary::before { content: "▾" }
+.profile details div, .demo dialog div { display: flex; justify-content: space-between; margin: .5rem }
+.demo dialog { width: min(90%, 32.5rem); padding: 1rem; border: 1px solid #3d3d44; border-radius: .5rem; background: #27272b; color: inherit; overflow-wrap: anywhere; overscroll-behavior: contain }
+.demo dialog::backdrop { background: #0006; overflow: hidden; overscroll-behavior: contain }
+.demo dialog h1 { width: auto; font-size: 1rem; font-weight: 600; letter-spacing: normal; margin-bottom: .5rem }
+.demo dialog h3 { margin-top: 1.25rem }
+.demo dialog form { display: flex; justify-content: end; gap: .625rem; margin-top: 1rem; border-top: 1px solid #343439; padding-top: 1rem }
+.demo output { position: absolute; inset: auto 1rem 4rem; padding: .75rem; background: #313136; border-radius: .5rem; text-align: center; pointer-events: none }
+@container (max-width: 45rem) {
+  .demo { padding-inline: .75rem }
+  .demo [data-reset] span, .source { display: none }
+  .views button { padding-inline: .5rem }
+  .demo .search { flex-basis: 75% }
+  .tools .vanilla { margin-right: auto }
+  .tools input:not([type=checkbox]) { height: 2.125rem; font-size: 1rem }
+}
+@container (max-width: 34rem) {
+  .demo { height: 41rem; border-radius: .6rem; padding-inline: .625rem }
+  .demo .game { gap: .375rem; font-size: .875rem }
+  .game strong { font-size: 1.125rem; padding-right: .5rem; margin-right: 0 }
+  .demo .views { justify-content: space-between; gap: 0 }
+  .views button { flex-direction: column; justify-content: center; height: 3.25rem; gap: .25rem; padding-inline: .25rem; font-size: .8125rem }
+  .views [data-reset] { margin: 0 }
+  .demo .mod-row, .demo .demo-bottom { gap: .375rem }
+  .mod-row { padding-inline: .5rem }
+  .demo button { font-size: .8125rem }
+  .demo .update { font-size: 0; gap: 0 }
+  .demo .update svg { width: 1.15rem; height: 1.15rem }
+  .demo-bottom button, .demo .solid { padding-inline: .375rem }
+  .demo .profile summary { gap: .35rem; flex-wrap: wrap }
+  .demo-card { margin-right: 0; padding: .625rem }
+}
+@container (max-width: 22rem) {
+  .views [data-reset] { position: absolute; right: .5rem; top: 0 }
+  .game { padding-right: 1.5rem }
+  .game small, .demo-bottom [data-profile] span, .tools > small { display: none }
+  .demo .views { gap: 0 }
+  .views button { padding-inline: 0; letter-spacing: -.025em }
+  .views [data-reset] { width: 1.75rem; height: 3.375rem }
+  .demo .vanilla { padding-inline: .2rem }
+}

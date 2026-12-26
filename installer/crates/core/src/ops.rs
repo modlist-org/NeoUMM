@@ -337,8 +337,12 @@ pub fn set_enabled(g: &GameInstall, key: &str, on: bool) -> Result<Outcome> {
         pending::push(&g.root, Op::Toggle { key: key.into(), enabled: on })?;
         return Ok(Outcome::Pending);
     }
+    toggle_now(&g.root, key, on)
+}
+
+fn toggle_now(root: &Path, key: &str, on: bool) -> Result<Outcome> {
     let what = format!("{} {key}", if on { "Enable" } else { "Disable" });
-    transact(&g.root, "toggle", &what, |tx, _| toggle_in(tx, key, on))
+    transact(root, "toggle", &what, |tx, _| toggle_in(tx, key, on))
 }
 
 pub fn toggle_in(tx: &mut Tx, key: &str, on: bool) -> Result<()> {
@@ -589,7 +593,7 @@ pub fn apply_pending(g: &GameInstall, boot: &dyn Fn() -> crate::game::BootstrapP
             let r = match op {
                 Op::Install { staged, record } => apply_install(&g.root, staged, record.clone()),
                 Op::Uninstall { key } => uninstall_now(&g.root, key),
-                Op::Toggle { key, enabled } => transact(&g.root, "toggle", key, |tx, _| toggle_in(tx, key, *enabled)),
+                Op::Toggle { key, enabled } => toggle_now(&g.root, key, *enabled),
                 Op::Profile { name } => profile_apply_now(g, name, boot, false),
                 Op::VanillaUmm { enabled } => set_vanilla_umm_now(g, *enabled, boot, false, false),
                 Op::Runtime => {

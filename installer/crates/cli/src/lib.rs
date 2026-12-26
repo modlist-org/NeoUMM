@@ -59,6 +59,8 @@ enum Cmd {
     Search {
         query: Option<String>,
         #[arg(long)]
+        language: Option<String>,
+        #[arg(long)]
         provider: Option<String>,
         /// One page of every provider instead of everything; with `--json`, also what is installed or queued.
         #[arg(long)]
@@ -508,7 +510,8 @@ pub fn run() -> Result<()> {
                 println!("{} {:<11} {} {}{}  ({})", if x.enabled { "on " } else { "off" }, x.kind.label(), x.name, version, src, x.key);
             }
         }
-        Cmd::Search { query, provider: pid, page } => {
+        Cmd::Search { query, provider: pid, page, language } => {
+            neoumm_core::i18n::set_language(language.as_deref().unwrap_or(&s.locale));
             let gid = gid.as_str();
             let gv = cli
                 .game

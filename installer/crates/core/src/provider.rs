@@ -394,7 +394,15 @@ fn branch_version<'a>(m: &'a Value, branch: &'a Value) -> &'a Value {
         .unwrap_or(&Value::Null)
 }
 
+fn modlist_text(m: &Value, lang: &str, field: &str) -> String {
+    let locale = match lang { "ko" => "ko-KR", "en" => "en-US", other => other };
+    let translations = &m["translations"];
+    [locale, lang].iter().find_map(|&id| translations[id][field].as_str().filter(|v| !v.trim().is_empty()))
+        .map(str::to_owned).unwrap_or_else(|| s(m, field))
+}
+
 fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value) -> RemoteMod {
+    let lang = crate::i18n::language();
     let mut branches: Vec<&Value> = m["branches"].as_array().into_iter().flatten().collect();
     branches.sort_by_key(|b| b["position"].as_u64().unwrap_or(u64::MAX));
     let files = latest["files"].as_array().cloned().unwrap_or_default();
@@ -422,8 +430,8 @@ fn modlist_mod(cfg: &ProviderConfig, m: &Value, latest: &Value) -> RemoteMod {
         slug: s(m, "slug"),
         name: s(m, "name"),
         version: s(latest, "version"),
-        summary: s(m, "summary"),
-        description: s(m, "description"),
+        summary: modlist_text(m, lang, "summary"),
+        description: modlist_text(m, lang, "description"),
         logo: logo_url(cfg, &s(m, "logo")),
         author,
         downloads: m["downloads"].as_u64().unwrap_or(0),
@@ -717,6 +725,18 @@ mod tests {
         assert_eq!(logo.get_pixel(95, 95)[3], 0);
         assert_eq!(logo.get_pixel(48, 0)[3], 120);
         assert_eq!(logo.get_pixel(48, 48)[3], 120);
+    }
+
+    #[test]
+    fn localized_modlist_text_falls_back_per_field() {
+        let m = serde_json::json!({"summary":"short","description":"full","translations":{
+            "ko-KR":{"description":"설명","summary":" "},"zh-CN":{"summary":"简介"},"en-US":{"description":"English"}
+        }});
+        assert_eq!(modlist_text(&m, "ko", "description"), "설명");
+        assert_eq!(modlist_text(&m, "ko", "summary"), "short");
+        assert_eq!(modlist_text(&m, "zh-CN", "summary"), "简介");
+        assert_eq!(modlist_text(&m, "zh-CN", "description"), "full");
+        assert_eq!(modlist_text(&m, "en", "description"), "English");
     }
 
     #[test]
