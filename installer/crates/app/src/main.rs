@@ -733,7 +733,7 @@ fn tag(k: &Kit, s: impl Into<String>, role: &str) -> El {
 }
 
 /// NeoUMM's panel: padding 14/12, radius 8, a 1px line.
-fn card(k: &Kit, key: impl Into<String>) -> El {
+fn card(k: &Kit, key: impl rune::IntoMemoKey) -> El {
     col().key(key).w_full().px(14.0).py(12.0).gap(8.0).radius(8.0).fill(k.c.surface_raised).border(1.0, k.c.border_weak)
 }
 
@@ -770,7 +770,7 @@ fn section(k: &Kit, name: impl Into<String>, count: usize) -> El {
 }
 
 /// NeoUMM's list: rows with no box, a 1px line between them.
-fn rows(key: impl Into<String>, items: Vec<El>) -> El {
+fn rows(key: impl rune::IntoMemoKey, items: Vec<El>) -> El {
     let mut c = col().key(key).w_full();
     for (i, r) in items.into_iter().enumerate() {
         if i > 0 {
@@ -797,7 +797,7 @@ fn copyable(k: &Kit, s: String) -> El {
         .radius(6.0)
         .hover(theme::control_hover())
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+        .on_press(move |a: &mut App, tx: &mut Tx| {
             tx.copy(copy.clone());
             notify(a, tx, t!("copied").into());
         })
@@ -1052,7 +1052,7 @@ fn mods_toolbar(s: &App, x: &Scan, k: &Kit) -> El {
         .child(
             Button::new(t!("mods.install_file"))
                 .icon(&icons::MANUAL)
-                .on_press_tx(|_: &mut App, tx: &mut Tx| {
+                .on_press(|_: &mut App, tx: &mut Tx| {
                     let options = rune::FileDialogOptions { title: t!("mods.install_file_title").into(), ..Default::default() }.filter(t!("kind.mod"), &["zip", "dll"]);
                     tx.open_file(options, |s: &mut App, r, _| {
                         if let Ok(Some(p)) = r {
@@ -1330,10 +1330,10 @@ fn pager(s: &App, k: &Kit) -> El {
     };
     let num = |n: u64| {
         let b = Button::new(n.to_string()).control_size(ControlSize::Small);
-        if n == cur { b.variant(ButtonVariant::Contrast) } else { b.variant(ButtonVariant::GhostMuted).disabled(!idle).on_press_tx(go(n)) }.build(k)
+        if n == cur { b.variant(ButtonVariant::Contrast) } else { b.variant(ButtonVariant::GhostMuted).disabled(!idle).on_press(go(n)) }.build(k)
     };
     let mut r = row().key("pager").w_full().py(6.0).gap(4.0).center_y().child(spacer());
-    r = r.child(Button::new("‹").control_size(ControlSize::Small).variant(ButtonVariant::GhostMuted).disabled(!idle || cur <= 1).on_press_tx(go(cur.saturating_sub(1).max(1))).build(k));
+    r = r.child(Button::new("‹").control_size(ControlSize::Small).variant(ButtonVariant::GhostMuted).disabled(!idle || cur <= 1).on_press(go(cur.saturating_sub(1).max(1))).build(k));
     if s.remote_pages.is_some() {
         let mut shown: Vec<u64> = [1, last].into_iter().chain(cur.saturating_sub(2).max(1)..=(cur + 2).min(last)).collect();
         shown.sort();
@@ -1350,7 +1350,7 @@ fn pager(s: &App, k: &Kit) -> El {
         r = r.child(num(cur));
     }
     let next = cur < last || s.remote_more;
-    r.child(Button::new("›").control_size(ControlSize::Small).variant(ButtonVariant::GhostMuted).disabled(!idle || !next).on_press_tx(go(cur + 1)).build(k)).child(spacer())
+    r.child(Button::new("›").control_size(ControlSize::Small).variant(ButtonVariant::GhostMuted).disabled(!idle || !next).on_press(go(cur + 1)).build(k)).child(spacer())
 }
 
 fn confirmation(s: &App, k: &Kit, action: &Confirm) -> rune_kit::Dialog {
@@ -1611,7 +1611,7 @@ fn advanced_settings(s: &App, k: &Kit) -> El {
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(Button::new(t!("modules.add_file")).icon(&icons::MANUAL).control_size(ControlSize::Small).on_press_tx(|_: &mut App, tx: &mut Tx| {
+            .child(Button::new(t!("modules.add_file")).icon(&icons::MANUAL).control_size(ControlSize::Small).on_press(|_: &mut App, tx: &mut Tx| {
                 let options = rune::FileDialogOptions { title: t!("modules.add_file_title").into(), ..Default::default() }.filter(t!("kind.module"), &["json"]);
                 tx.open_file(options, |s: &mut App, r, _| {
                     if let Ok(Some(p)) = r {
