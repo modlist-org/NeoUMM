@@ -44,6 +44,7 @@
   "settings.no_hotkeys": "No UMM mods available for hotkeys.",
   "logs.no_mods": "No mods installed",
   "mods.search": "Search mods",
+  "mods.open_folder": "Open Mods folder",
   "mods.count.one": "1 mod",
   "mods.count.other": "{{count}} mods",
   "mods.failed_count": "{{count}} failed to load",

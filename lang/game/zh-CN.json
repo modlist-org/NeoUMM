@@ -43,6 +43,7 @@
   "settings.no_hotkeys": "没有可设置快捷键的 UMM 模组。",
   "logs.no_mods": "未安装模组",
   "mods.search": "搜索模组",
+  "mods.open_folder": "打开模组文件夹",
   "mods.count.other": "{{count}} 个模组",
   "mods.failed_count": "{{count}} 个加载失败",
   "mods.none": "还没有模组。请将模组放入：{{path}}",

@@ -294,7 +294,7 @@ fn remove_files(tx: &mut Tx, st: &State, files: &[String], slug: &str) -> Result
         let mut p = Path::new(f).parent();
         // A loader's own top-level folders stay; one a mod brought (Qt's `platforms/`) goes once empty.
         let kept = |d: &Path| d.components().count() == 1 && { let n = d.to_string_lossy(); ["Mods", "UMMMods", "Plugins", "UserLibs", "UserData", "BepInEx"].contains(&n.as_ref()) || n.ends_with("_Data") };
-        while let Some(d) = p.filter(|d| !d.as_os_str().is_empty() && !kept(d)) {
+        while let Some(d) = p.filter(|d| !d.as_os_str().is_empty() && !kept(d) && *d != Path::new("BepInEx/plugins")) {
             dirs.push(d.to_string_lossy().replace('\\', "/"));
             p = d.parent();
         }
@@ -327,7 +327,7 @@ fn uninstall_now(root: &Path, target: &str) -> Result<Outcome> {
             remove_files(tx, st, &m.files, &m.slug)?;
             // What the mod put in its folder beside its own files (a library it unpacked) goes with it,
             // unless another managed mod still owns files inside that folder.
-            for k in m.keys().iter().filter(|k| k.starts_with("Mods/") && join(root, k).is_dir()) {
+            for k in m.keys().iter().filter(|k| (k.starts_with("Mods/") || k.starts_with("UMMMods/")) && join(root, k).is_dir()) {
                 let prefix = format!("{k}/");
                 if !st.mods.iter().any(|o| o.slug != m.slug && o.files.iter().any(|f| f.starts_with(&prefix))) {
                     tx.remove(k)?;
@@ -341,9 +341,8 @@ fn uninstall_now(root: &Path, target: &str) -> Result<Outcome> {
     if layout::scan(root).iter().all(|m| m.key != key) {
         bail!("no mod {target}");
     }
-    transact(root, "uninstall", &format!("Remove {key}"), |tx, _| {
-        tx.remove(&key)?;
-        tx.remove(&format!("{key}{DISABLED}"))
+    transact(root, "uninstall", &format!("Remove {key}"), |tx, st| {
+        remove_files(tx, st, std::slice::from_ref(&key), target)
     })
 }
 
@@ -829,6 +828,7 @@ mod tests {
         assert!(root.join("UserLibs/L.dll").is_file());
 
         uninstall(&g, "a").unwrap();
+        assert!(!root.join("Mods/A").exists());
         assert!(root.join("UserLibs/L.dll").is_file());
         assert_eq!(state::load(root).unwrap().mods.len(), 1);
         uninstall(&g, "b").unwrap();
@@ -949,6 +949,39 @@ mod tests {
             let ex = crate::archive::Extracted { loader: "melonloader".into(), files: vec![(bad.into(), b"x".to_vec())] };
             assert!(unpack(&g, ex, "Evil", "evil").is_err(), "expected {bad} to be rejected");
         }
+    }
+
+    #[test]
+    fn uninstall_removes_legacy_folders_and_revert_restores_settings() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let g = game(root);
+        let a = stage_files(root, "a", &[("UMMMods/A/Info.json", "{}"), ("UserData/A/settings", "keep")]);
+        apply_install(root, "a", a).unwrap();
+        fs::write(root.join("UMMMods/A/Settings.xml"), "saved").unwrap();
+        let Outcome::Done(id) = uninstall(&g, "UMMMods/A").unwrap() else { panic!() };
+        assert!(!root.join("UMMMods/A").exists());
+        assert!(root.join("UserData/A/settings").is_file());
+        crate::journal::revert(root, &id).unwrap();
+        assert_eq!(fs::read_to_string(root.join("UMMMods/A/Settings.xml")).unwrap(), "saved");
+        assert!(root.join("UMMMods/A/Info.json").is_file());
+    }
+
+    #[test]
+    fn uninstall_manual_plugin_prunes_only_empty_subfolders() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let g = game(root);
+        let plugins = root.join("BepInEx/plugins");
+        fs::create_dir_all(plugins.join("Pack/A")).unwrap();
+        fs::write(plugins.join("Pack/A/A.dll.disabled"), "a").unwrap();
+        fs::write(plugins.join("Pack/B.dll"), "b").unwrap();
+        uninstall(&g, "BepInEx/plugins/Pack/A/A.dll").unwrap();
+        assert!(!plugins.join("Pack/A").exists());
+        assert!(plugins.join("Pack/B.dll").is_file());
+        uninstall(&g, "BepInEx/plugins/Pack/B.dll").unwrap();
+        assert!(!plugins.join("Pack").exists());
+        assert!(plugins.is_dir());
     }
 
     #[test]

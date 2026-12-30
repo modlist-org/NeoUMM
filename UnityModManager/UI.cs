@@ -708,6 +708,8 @@ namespace UnityModManagerNet
                 if (failedOnly != mFailedOnly || previous != mModFilter)
                     mScrollPosition[tabId] = Vector2.zero;
                 mFailedOnly = failedOnly;
+                if (GUILayout.Button(T("mods.open_folder"), button, GUILayout.ExpandWidth(false)))
+                    OpenFolder(modsPath);
                 GUILayout.EndHorizontal();
                 GUILayout.Space(Scale(6));
                 DrawUpdates();
@@ -1090,7 +1092,7 @@ namespace UnityModManagerNet
                     mExportNotice = T("mods.log_exported", "path", shown);
                     mExportError = false;
                     mExportNoticeUntil = Time.realtimeSinceStartup + 6f;
-                    OpenExportFolder(path);
+                    OpenFolder(Path.GetDirectoryName(path), path);
                 }
                 else if (error != null)
                 {
@@ -1100,21 +1102,21 @@ namespace UnityModManagerNet
                 }
             }
 
-            private static void OpenExportFolder(string filePath)
+            private static void OpenFolder(string dir, string selectFile = null)
             {
-                var dir = Path.GetDirectoryName(filePath);
                 if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
                     return;
                 try
                 {
+                    var target = "\"" + (selectFile ?? dir).Replace("\"", "\\\"") + "\"";
                     if (Path.DirectorySeparatorChar == '\\')
                     {
-                        using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + filePath + "\"") { UseShellExecute = false })) { }
+                        using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", (selectFile == null ? "" : "/select,") + target) { UseShellExecute = false })) { }
                         return;
                     }
                     if (IsMacPlatform())
                     {
-                        using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("open", "-R \"" + filePath.Replace("\"", "\\\"") + "\"") { UseShellExecute = false })) { }
+                        using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("open", (selectFile == null ? "" : "-R ") + target) { UseShellExecute = false })) { }
                         return;
                     }
                     using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("xdg-open", "\"" + dir.Replace("\"", "\\\"") + "\"") { UseShellExecute = false })) { }

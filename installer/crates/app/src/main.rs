@@ -1203,6 +1203,11 @@ fn shell(s: &App, k: &Kit, layers: &mut Vec<El>) -> El {
     out.child(footer(s, k).px(6.0))
 }
 
+fn open_path(path: &std::path::Path) -> std::io::Result<()> {
+    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(path).spawn().map(|_| ())
+}
+
 fn mods_toolbar(s: &App, x: &Scan, k: &Kit) -> El {
     let mut toolbar = row()
         .key("toolbar")
@@ -1238,7 +1243,13 @@ fn mods_toolbar(s: &App, x: &Scan, k: &Kit) -> El {
             .child(text(label_text).font(k.ty.small_medium).color(if on { k.c.warning.fg } else { k.c.text_muted }));
         toolbar = toolbar.child(pill);
     }
+    let mods = x.game.root.join("Mods");
     toolbar
+        .child(Button::new(t!("mods.open_folder")).on_press(move |s: &mut App| {
+            if let Err(e) = std::fs::create_dir_all(&mods).and_then(|_| open_path(&mods)) {
+                s.notice = Some((e.to_string(), true));
+            }
+        }).build(k))
         .child(
             Button::new(t!("mods.install_file"))
                 .icon(&icons::MANUAL)
@@ -1906,8 +1917,7 @@ fn settings_options(s: &App, k: &Kit, mut out: El) -> El {
                 .child(muted(k, folder).grow(1.0).min_w(0.0).truncate_middle())
                 .child(Button::new(t!("open")).control_size(ControlSize::Small).disabled(!path.is_file())
                     .on_press(move |s: &mut App| {
-                        let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-                        if let Err(e) = std::process::Command::new(opener).arg(&path).spawn() {
+                        if let Err(e) = open_path(&path) {
                             s.notice = Some((e.to_string(), true));
                         }
                     }).build(k))

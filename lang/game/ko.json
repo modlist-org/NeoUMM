@@ -43,6 +43,7 @@
   "settings.no_hotkeys": "단축키를 지정할 UMM 모드가 없어요.",
   "logs.no_mods": "설치된 모드가 없어요",
   "mods.search": "모드 검색",
+  "mods.open_folder": "모드 폴더 열기",
   "mods.count.other": "모드 {{count}}개",
   "mods.failed_count": "{{count}}개 로드 실패",
   "mods.none": "아직 모드가 없어요. 모드는 여기에 넣으세요: {{path}}",
