@@ -36,7 +36,7 @@ fn the_migration_explains_itself_in_korean() {
         .steps
         .iter()
         .map(|s| match s {
-            Step::Remove { why, .. } | Step::Move { why, .. } | Step::Restore { why, .. } | Step::Disable { why, .. } => why.as_str(),
+            Step::Remove { why, .. } | Step::Move { why, .. } | Step::Copy { why, .. } | Step::Restore { why, .. } | Step::Disable { why, .. } => why.as_str(),
         })
         .collect();
     for w in &whys {

@@ -103,12 +103,15 @@ pub fn scan(root: &Path) -> Vec<FoundMod> {
 }
 
 /// A DLL that names BepInEx's plugin attribute (the in-game loader's test too).
-/// Streams in 64 KB chunks with overlap so multi-MB DLLs are not read into RAM at once.
 fn is_bepinex_plugin(dll: &Path) -> bool {
-    const NEEDLE: &[u8] = b"BepInPlugin\0";
-    const OVERLAP: usize = NEEDLE.len() - 1;
+    dll_contains(dll, b"BepInPlugin\0")
+}
+
+/// Streams in 64 KB chunks with overlap so multi-MB DLLs are not read into RAM at once.
+pub fn dll_contains(dll: &Path, needle: &[u8]) -> bool {
+    let overlap = needle.len().saturating_sub(1);
     let Ok(mut f) = fs::File::open(dll) else { return false };
-    let mut buf = vec![0u8; 64 * 1024 + OVERLAP];
+    let mut buf = vec![0u8; 64 * 1024 + overlap];
     let mut carry = 0usize;
     loop {
         let Ok(n) = std::io::Read::read(&mut f, &mut buf[carry..]) else { return false };
@@ -116,10 +119,10 @@ fn is_bepinex_plugin(dll: &Path) -> bool {
             return false;
         }
         let end = carry + n;
-        if find_bytes(&buf[..end], NEEDLE) {
+        if find_bytes(&buf[..end], needle) {
             return true;
         }
-        carry = end.min(OVERLAP);
+        carry = end.min(overlap);
         buf.copy_within(end - carry..end, 0);
     }
 }

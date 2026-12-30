@@ -147,6 +147,7 @@ pub struct ExistingSetup {
 pub enum Step {
     Remove { path: String, why: String },
     Move { from: String, to: String, why: String },
+    Copy { from: String, to: String, why: String },
     /// Put a clean copy of a game file back from the backup a loader left.
     Restore { from: String, to: String, why: String },
     /// Turn a mod off (rename to `.disabled`), for duplicates.
@@ -202,6 +203,12 @@ pub fn apply_migration(g: &GameInstall, plan: &MigrationPlan, boot: &BootstrapPl
             match step {
                 Step::Remove { path, .. } => tx.remove(path)?,
                 Step::Move { from, to, .. } => tx.rename(from, to)?,
+                Step::Copy { from, to, .. } => {
+                    if std::fs::symlink_metadata(crate::fsx::join(&g.root, to)).is_ok() {
+                        anyhow::bail!("can't copy {from} to {to}: it exists");
+                    }
+                    tx.write(to, &std::fs::read(crate::fsx::join(&g.root, from))?)?;
+                }
                 Step::Restore { from, to, .. } => {
                     let bytes = std::fs::read(crate::fsx::join(&g.root, from))?;
                     tx.write(to, &bytes)?

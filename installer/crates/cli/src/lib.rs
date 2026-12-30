@@ -395,6 +395,7 @@ pub fn run() -> Result<()> {
                 match st {
                     Step::Remove { path, why } => println!("  remove   {path}  — {why}"),
                     Step::Move { from, to, why } => println!("  move     {from} → {to}  — {why}"),
+                    Step::Copy { from, to, why } => println!("  copy     {from} → {to}  — {why}"),
                     Step::Restore { from, to, why } => println!("  restore  {to} from {from}  — {why}"),
                     Step::Disable { key, why } => println!("  turn off {key}  — {why}"),
                 }

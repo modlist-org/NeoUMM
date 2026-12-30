@@ -2071,6 +2071,7 @@ fn wizard_preview(s: &App, k: &Kit) -> El {
         let (what, why) = match st {
             Step::Remove { path, why } => (t!("step.remove", path = path), why),
             Step::Move { from, to, why } => (t!("step.move", from = from, to = to), why),
+            Step::Copy { from, to, why } => (t!("step.copy", from = from, to = to), why),
             Step::Restore { from, to, why } => (t!("step.restore", from = from, to = to), why),
             Step::Disable { key, why } => (t!("step.disable", key = key), why),
         };

@@ -237,7 +237,7 @@
     if (view === 'profiles') profileList();
     if (view === 'history') historyList();
     if (view === 'settings') {
-      workspace.innerHTML = `<div class="demo-card"><h3>${t.game}</h3>A Dance of Fire and Ice 3.4.0 · Linux · Mono · Steam<div>NeoUMM 26.1.21 · ${t.installed}</div></div>
+      workspace.innerHTML = `<div class="demo-card"><h3>${t.game}</h3>A Dance of Fire and Ice 3.4.0 · Linux · Mono · Steam<div>NeoUMM 26.1.22 · ${t.installed}</div></div>
         <div class="demo-card"><h3>${t.language}</h3><div class="languages"></div></div>
         <details class="advanced"><summary>${t.advanced}</summary>
           <div class="demo-card"><div><b>${t.reloadMods}</b><small>F5</small>

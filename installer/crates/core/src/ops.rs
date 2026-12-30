@@ -718,19 +718,45 @@ pub fn adopt_flutter(tx: &mut Tx) -> Result<()> {
             || m.files.iter().any(|f| join(&root, f).is_file() || join(&root, &format!("{f}{DISABLED}")).is_file())
     });
     let list = fsx::read_json::<Vec<serde_json::Value>>(&root.join("modlist_installed.json")).unwrap_or_default();
+    let listed = |m: &serde_json::Value| m["installedFiles"].as_array().into_iter().flatten()
+        .filter_map(|f| fsx::safe_rel(f.as_str()?).ok()).collect::<Vec<_>>();
+    let mut owners = std::collections::HashMap::new();
+    for f in list.iter().flat_map(listed).filter(|f| f.starts_with("UserLibs/")) {
+        *owners.entry(f).or_insert(0) += 1;
+    }
     for m in list {
         let slug = m["slug"].as_str().unwrap_or_default().to_lowercase();
         if slug.is_empty() || st.find(&slug).is_some() {
             continue;
         }
-        let files: Vec<String> = m["installedFiles"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|f| fsx::safe_rel(f.as_str()?).ok())
-            .map(|f| follow(tx, &f))
-            .filter(|f| join(&root, f).is_file() || join(&root, &format!("{f}{DISABLED}")).is_file())
-            .collect();
+        let paths = listed(&m);
+        let shared = |f: &str| owners.get(f).is_some_and(|&count| count > 1);
+        let mut folders: Vec<_> = paths.iter().filter(|f| !shared(f))
+            .filter_map(|f| layout::key_of(&follow(tx, f)))
+            .filter(|k| k.starts_with("Mods/") && join(&root, k).is_dir()).collect();
+        folders.sort();
+        folders.dedup();
+        let mut files = Vec::new();
+        for original in paths {
+            let mut f = follow(tx, &original);
+            let suffix = if join(&root, &f).is_file() { "" } else { DISABLED };
+            let source = join(&root, &format!("{f}{suffix}"));
+            if !source.is_file() {
+                continue;
+            }
+            // Give each mod its own copy, as a fresh install does. A shared DLL must not claim another mod's folder.
+            if shared(&original) && f.starts_with("Mods/") {
+                let [folder] = folders.as_slice() else { continue };
+                let dest = format!("{folder}/{}", &original["UserLibs/".len()..]);
+                if dest != f {
+                    if !join(&root, &dest).exists() && !join(&root, &format!("{dest}{DISABLED}")).exists() {
+                        tx.write(&format!("{dest}{suffix}"), &fs::read(source)?)?;
+                    }
+                    f = dest;
+                }
+            }
+            files.push(f);
+        }
         if files.is_empty() {
             continue;
         }

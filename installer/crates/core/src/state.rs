@@ -160,6 +160,9 @@ impl State {
     }
 
     pub fn slug_of_key(&self, key: &str) -> Option<&Installed> {
-        self.mods.iter().find(|m| m.keys().iter().any(|k| k == key))
+        // Older migrations can list a shared DLL under both the mod and its add-on.
+        let folder = key.strip_prefix("Mods/");
+        self.mods.iter().filter(|m| m.keys().iter().any(|k| k == key))
+            .min_by_key(|m| !folder.is_some_and(|f| f.eq_ignore_ascii_case(&m.name)))
     }
 }

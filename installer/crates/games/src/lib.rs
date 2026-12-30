@@ -460,6 +460,9 @@ impl GameModule for UnityGames {
             };
             steps.push(Step::Move { from: from.clone(), to: to.clone(), why: why.into() });
         }
+        for (from, to) in melons.copies {
+            steps.push(Step::Copy { from, to, why: t!("migrate.shared_lib").into() });
+        }
         // What a mod uses moved into its folder above; no installed mod uses the rest.
         for dir in ["UserLibs", "Plugins"] {
             remove(dir, t!("migrate.unused_folder"), &mut steps);
@@ -673,6 +676,8 @@ fn windows_launch_command(root: &Path, exe: &str, appid: &str, vanilla: bool, st
 struct MelonFolders {
     /// `(from, to)`: loose DLLs in `Mods/` and `Plugins/`, and files in `UserLibs/` and `Plugins/` a mod uses.
     moves: Vec<(String, String)>,
+    /// Copies from the first consumer's folder after the moves.
+    copies: Vec<(String, String)>,
 }
 
 fn is_dll(f: &str) -> bool {
@@ -731,27 +736,44 @@ fn melon_folders(r: &Path, mut taken: Vec<String>, removed: &[String]) -> MelonF
     };
 
     let recorded = fsx::read_json::<Vec<serde_json::Value>>(&r.join("modlist_installed.json")).unwrap_or_default();
-    for m in &recorded {
-        let listed: Vec<String> = m["installedFiles"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(|f| f.replace('\\', "/"))).collect();
+    let mut records: Vec<_> = recorded.iter().map(|m| {
+        let listed: Vec<_> = m["installedFiles"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(|f| f.replace('\\', "/"))).collect();
+        (m, listed)
+    }).collect();
+    let main_dll = |f: &str| (f.starts_with("Mods/") || f.starts_with("Plugins/")) && is_dll(f);
+    let dll_name = |f: &str| f.rsplit('/').next().unwrap_or(f).to_ascii_lowercase().trim_end_matches(layout::DISABLED).to_string();
+    let user_dll = |f: &str| f.starts_with("UserLibs/") && f.matches('/').count() == 1 && is_dll(f);
+    let mut owners = std::collections::HashMap::new();
+    for f in records.iter().flat_map(|(_, files)| files).filter(|f| user_dll(f)) {
+        *owners.entry(dll_name(f)).or_insert(0) += 1;
+    }
+    // Give shared libraries to the main mod before UserLibs-only add-ons claim them.
+    records.sort_by_key(|(_, listed)| !listed.iter().any(|f| main_dll(f)));
+    for (m, listed) in records {
         let mine = |f: &String| listed.iter().any(|l| *f == *l || f.strip_suffix(layout::DISABLED) == Some(l.as_str()));
         let files: Vec<String> = loose.iter().chain(&libs).filter(|f| mine(f)).cloned().collect();
         if files.is_empty() {
             continue;
         }
-        // Its folder: the one already holding one of its DLLs (moved there before), else a new one named after it.
-        let dll_names: Vec<String> = listed.iter().filter(|l| is_dll(l)).filter_map(|l| l.rsplit('/').next().map(str::to_ascii_lowercase)).collect();
-        let existing = folders.iter().find(|(_, dlls)| dlls.iter().any(|d| dll_names.contains(&d.to_ascii_lowercase().strip_suffix(layout::DISABLED).unwrap_or(&d.to_ascii_lowercase()).to_string())));
+        // A shared dependency is not evidence that this mod already lives in that folder.
+        let name = m["name"].as_str().or(m["slug"].as_str()).unwrap_or("Mod");
+        let addon = format!("UserLibs/{name}.dll");
+        let entry = |f: &str| main_dll(f) || f.strip_suffix(layout::DISABLED).unwrap_or(f).eq_ignore_ascii_case(&addon);
+        let dll_names: Vec<_> = listed.iter().filter(|l| entry(l)).map(|l| dll_name(l)).collect();
+        let existing = folders.iter().find(|(_, dlls)| dlls.iter().any(|d| dll_names.contains(&dll_name(d))));
+        // A UserLibs-only package can have a translated display name. Group its files without guessing an entry DLL.
+        let standalone = listed.iter().all(|f| f.starts_with("UserLibs/") || f.starts_with("UserData/"))
+            && files.iter().any(|f| user_dll(f) && owners.get(&dll_name(f)) == Some(&1));
         let folder = match existing {
             Some((n, _)) => n.clone(),
-            None if files.iter().any(|f| is_dll(f) && loose.contains(f)) => {
-                name_of(m["name"].as_str().or(m["slug"].as_str()).unwrap_or("Mod"), &mut taken)
-            }
+            None if standalone || files.iter().any(|f| entry(f)) => name_of(name, &mut taken),
             None => continue,
         };
         give(&folder, &files, &mut moves);
         loose.retain(|f| !files.contains(f));
         libs.retain(|f| !files.contains(f));
     }
+    let recorded_moves = moves.len();
     let dlls: Vec<String> = loose.iter().filter(|f| is_dll(f)).cloned().collect();
     for dll in dlls {
         let (dir, file) = dll.split_once('/').unwrap_or(("Mods", &dll));
@@ -762,26 +784,74 @@ fn melon_folders(r: &Path, mut taken: Vec<String>, removed: &[String]) -> MelonF
         give(&folder, &files, &mut moves);
     }
 
-    // Libraries: to the mod whose DLL names them. DLLs are read from where they are now, once, as `text`.
-    let mut readers: Vec<(String, String)> = Vec::new();
+    // Overlayer discovers modules in loaded assemblies; the host DLL never references each add-on by name.
+    libs.retain(|lib| {
+        if !user_dll(lib) {
+            return true;
+        }
+        let path = join(r, lib);
+        if !layout::dll_contains(&path, b"Overlayer.ModuleAPI\0")
+            || !layout::dll_contains(&path, b"OverlayerModule\0")
+            || layout::dll_contains(&path, b"MelonInfoAttribute\0") {
+            return true;
+        }
+        let file = lib.strip_suffix(layout::DISABLED).unwrap_or(lib);
+        let stem = Path::new(file).file_stem().unwrap_or_default().to_string_lossy();
+        give(&name_of(&stem, &mut taken), std::slice::from_ref(lib), &mut moves);
+        false
+    });
+
+    // Libraries: to every mod whose DLL names them.
+    let mut readers = Vec::new();
     for (n, dlls) in &folders {
         for d in dlls {
-            readers.push((n.clone(), text(&std::fs::read(r.join("Mods").join(n).join(d)).unwrap_or_default())));
+            readers.push((n.clone(), format!("Mods/{n}/{d}")));
         }
     }
-    for (from, to) in &moves {
-        if is_dll(from) && from.matches('/').count() == 1 && !from.starts_with("UserLibs/") {
+    for (i, (from, to)) in moves.iter().enumerate() {
+        if is_dll(from) && from.matches('/').count() == 1 && (i >= recorded_moves || !from.starts_with("UserLibs/")) {
             let folder = to.split('/').nth(1).unwrap_or_default().to_string();
-            readers.push((folder, text(&std::fs::read(join(r, from)).unwrap_or_default())));
+            readers.push((folder, from.clone()));
         }
     }
-    for lib in libs {
-        if let Some((folder, _)) = readers.iter().find(|(_, bytes)| names(bytes, &lib)) {
-            let inner = lib.split_once('/').map(|(_, rest)| rest).unwrap_or(&lib);
-            moves.push((lib.clone(), format!("Mods/{folder}/{inner}")));
+    let mut copies = Vec::new();
+    let mut claimed: std::collections::BTreeSet<_> = moves.iter().map(|(_, to)| to.clone()).collect();
+    // Manual mods can also depend on a library claimed by a modlist.org install.
+    let recorded_libs = moves[..recorded_moves].iter()
+        .filter(|(from, _)| from.starts_with("UserLibs/") && is_dll(from))
+        .map(|(from, to)| (from.clone(), Some(to.clone())));
+    let mut libraries: Vec<_> = libs.into_iter().map(|f| (f, None)).chain(recorded_libs).collect();
+    // Follow indirect references, scanning each DLL once even if several mods use it.
+    let mut dependencies = std::collections::HashMap::new();
+    while let Some((folder, reader)) = readers.pop() {
+        if libraries.is_empty() {
+            break;
+        }
+        let deps = dependencies.entry(reader.clone()).or_insert_with(|| {
+            let bytes = text(&read(r, &reader));
+            libraries.iter().enumerate().filter_map(|(i, (lib, _))| (*lib != reader && names(&bytes, lib)).then_some(i)).collect::<Vec<_>>()
+        });
+        for &i in deps.iter() {
+            let (lib, source) = &mut libraries[i];
+            let inner = lib.split_once('/').map(|(_, rest)| rest).unwrap_or(lib);
+            let to = format!("Mods/{folder}/{inner}");
+            let alternate = to.strip_suffix(layout::DISABLED).map(str::to_owned).unwrap_or_else(|| format!("{to}{}", layout::DISABLED));
+            if exists(r, &to) || exists(r, &alternate) || claimed.contains(&alternate) || !claimed.insert(to.clone()) {
+                continue;
+            }
+            // Native DLLs such as V8 have no CLR assembly references and can be tens of MB each.
+            if is_dll(lib) && layout::dll_contains(&join(r, lib), b"BSJB") {
+                readers.push((folder.clone(), lib.clone()));
+            }
+            if let Some(from) = source {
+                copies.push((from.clone(), to));
+            } else {
+                moves.push((lib.clone(), to.clone()));
+                *source = Some(to);
+            }
         }
     }
-    MelonFolders { moves }
+    MelonFolders { moves, copies }
 }
 
 /// A DLL as `names` searches it: lowercased, and lossy UTF-8 so `str::contains` (a linear-time search) applies. The
@@ -802,7 +872,9 @@ fn names(dll: &str, lib: &str) -> bool {
     let bare = stem.strip_prefix("lib").filter(|b| !b.is_empty()).unwrap_or(stem);
     let utf16 = |s: &str| s.chars().flat_map(|c| [c, '\0']).collect::<String>();
     let has = |needle: &str| needle.len() > 3 && dll.contains(needle);
+    // .NET metadata can store a name as a suffix of a namespace (Microsoft.ClearScript.V8).
     has(&lower) || has(&utf16(&lower)) || [stem, bare].iter().any(|n| has(&format!("\0{n}\0")))
+        || (stem.contains('.') && has(&format!(".{stem}\0")))
 }
 
 /// `CFBundleExecutable` of an XML `Info.plist` (Unity writes XML ones).

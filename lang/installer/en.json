@@ -155,6 +155,8 @@
   "step.remove": "Remove {{path}}",
   "step.move": "Move {{from}} → {{to}}",
   "step.restore": "Restore {{to}} ← {{from}}",
+  "step.copy": "Copy {{from}} → {{to}}",
+  "migrate.shared_lib": "Each mod that uses this library gets its own copy.",
   "step.disable": "Turn off {{key}}",
   "wizard.install_runtime": "Install NeoUMM {{version}} ({{count}} files)",
   "wizard.kept": "Left as they are (settings included)",

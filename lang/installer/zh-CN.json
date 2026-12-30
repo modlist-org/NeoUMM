@@ -154,6 +154,8 @@
   "step.remove": "删除 {{path}}",
   "step.move": "移动 {{from}} → {{to}}",
   "step.restore": "恢复 {{to}} ← {{from}}",
+  "step.copy": "复制 {{from}} → {{to}}",
+  "migrate.shared_lib": "为使用此库的每个模组单独复制一份。",
   "step.disable": "关闭 {{key}}",
   "wizard.install_runtime": "安装 NeoUMM {{version}}（{{count}} 个文件）",
   "wizard.kept": "保持不变的内容（包括设置）",

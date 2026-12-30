@@ -249,6 +249,118 @@ fn melonloader_alone() {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 #[test]
+fn overlayer_modules_keep_their_own_folders_and_versions() {
+    let t = tempfile::tempdir().unwrap();
+    let r = t.path();
+    melonloader(r);
+    put(r, "Mods/Overlayer.dll", "main\0O5Kit\0");
+    put(r, "UserLibs/O5Kit.dll", "shared");
+    put(r, "UserLibs/Overlayer.Module.KeyViewer.dll", "keyviewer");
+    put(r, "UserLibs/Overlayer.Module.ADOFAI.dll.disabled", "adofai");
+    put(r, "modlist_installed.json", r#"[
+        {"slug":"overlayer-module-keyviewer","name":"Overlayer.Module.KeyViewer","version":"1.0.0","installedFiles":["UserLibs/O5Kit.dll","UserLibs/Overlayer.Module.KeyViewer.dll"]},
+        {"slug":"overlayer","name":"Overlayer","version":"5.9.1","installedFiles":["Mods/Overlayer.dll","UserLibs/O5Kit.dll"]},
+        {"slug":"overlayer-module-adofai","name":"Overlayer.Module.ADOFAI","version":"1.5.1","installedFiles":["UserLibs/Overlayer.Module.ADOFAI.dll"]}
+    ]"#);
+    let (g, _) = migrate(r);
+    let st = neoumm_core::state::load(r).unwrap();
+    for (name, version) in [("Overlayer", "5.9.1"), ("Overlayer.Module.KeyViewer", "1.0.0"), ("Overlayer.Module.ADOFAI", "1.5.1")] {
+        let key = format!("Mods/{name}");
+        assert_eq!(st.slug_of_key(&key).unwrap().version, version, "{key}");
+    }
+    assert!(r.join("Mods/Overlayer.Module.ADOFAI/Overlayer.Module.ADOFAI.dll.disabled").is_file());
+    neoumm_core::ops::uninstall(&g, "Mods/Overlayer.Module.KeyViewer").unwrap();
+    assert!(!r.join("Mods/Overlayer.Module.KeyViewer").exists());
+    assert!(r.join("Mods/Overlayer/Overlayer.dll").is_file());
+    assert!(r.join("Mods/Overlayer/O5Kit.dll").is_file());
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[test]
+fn manual_modules_and_shared_libraries_survive_migration_and_revert() {
+    let t = tempfile::tempdir().unwrap();
+    let r = t.path();
+    melonloader(r);
+    put(r, "Mods/Overlayer.dll", "host\0O5Kit.1.1\0Microsoft.ClearScript.V8\0");
+    put(r, "UserLibs/ClearScript.V8.dll", "BSJB\0Microsoft.ClearScript.V8.ICUData\0");
+    put(r, "UserLibs/ClearScript.V8.ICUData.dll", "BSJB\0ClearScript.V8\0");
+    put(r, "Mods/ADOFAIRenderer.dll", "renderer\0O5Kit.1.1\0");
+    put(r, "Mods/Existing/Existing.dll", "existing\0O5Kit.1.1\0");
+    put(r, "Mods/Existing/O5Kit.1.1.dll", "private");
+    put(r, "UserLibs/O5Kit.1.1.dll", "shared");
+    put(r, "UserLibs/Tags.dll.disabled", "\0Overlayer.ModuleAPI\0OverlayerModule\0O5Kit.1.1\0");
+    put(r, "UserLibs/Unrelated.dll", "\0Overlayer.ModuleAPI\0");
+    let before = snapshot(r);
+    let (g, id) = migrate(r);
+    assert!(r.join("Mods/Tags/Tags.dll.disabled").is_file());
+    assert!(r.join("Mods/Overlayer/ClearScript.V8.ICUData.dll").is_file());
+    assert!(!r.join("Mods/ADOFAIRenderer/ClearScript.V8.dll").exists());
+    assert!(!r.join("Mods/Unrelated").exists());
+    assert_eq!(fs::read_to_string(r.join("Mods/Existing/O5Kit.1.1.dll")).unwrap(), "private");
+    for folder in ["Overlayer", "ADOFAIRenderer", "Tags"] {
+        assert_eq!(fs::read_to_string(r.join("Mods").join(folder).join("O5Kit.1.1.dll")).unwrap(), "shared");
+    }
+    neoumm_core::ops::uninstall(&g, "Mods/Overlayer").unwrap();
+    assert!(r.join("Mods/ADOFAIRenderer/O5Kit.1.1.dll").is_file());
+    journal::revert(r, &id).unwrap();
+    assert_eq!(snapshot(r), before);
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[test]
+fn renderer_and_overlayer_can_each_be_removed_without_losing_o5kit() {
+    for (first, second) in [("ADOFAI Renderer", "Overlayer"), ("Overlayer", "ADOFAI Renderer")] {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        melonloader(r);
+        put(r, "Mods/ADOFAIRenderer.dll", "renderer");
+        put(r, "Mods/Overlayer.dll", "overlayer");
+        put(r, "UserLibs/O5Kit.1.1.dll", "shared");
+        let mut records = serde_json::json!([
+            {"slug":"adofai-renderer","name":"ADOFAI Renderer","version":"0.4.5-INDEV","installedFiles":["Mods/ADOFAIRenderer.dll","UserLibs/O5Kit.1.1.dll"]},
+            {"slug":"overlayer","name":"Overlayer","version":"5.10.1","installedFiles":["Mods/Overlayer.dll","UserLibs/O5Kit.1.1.dll"]}
+        ]);
+        if first == "Overlayer" {
+            records.as_array_mut().unwrap().reverse();
+        }
+        put(r, "modlist_installed.json", &records.to_string());
+        let before = snapshot(r);
+        let (g, id) = migrate(r);
+        let st = neoumm_core::state::load(r).unwrap();
+        for (name, version) in [("ADOFAI Renderer", "0.4.5-INDEV"), ("Overlayer", "5.10.1")] {
+            let key = format!("Mods/{name}");
+            let m = st.slug_of_key(&key).unwrap();
+            assert_eq!(m.version, version);
+            assert_eq!(m.keys(), [key]);
+        }
+        neoumm_core::ops::uninstall(&g, &format!("Mods/{first}")).unwrap();
+        assert!(!r.join("Mods").join(first).exists());
+        assert_eq!(fs::read_to_string(r.join("Mods").join(second).join("O5Kit.1.1.dll")).unwrap(), "shared");
+        journal::revert(r, &id).unwrap();
+        assert_eq!(snapshot(r), before);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[test]
+fn userlibs_addon_with_a_translated_name_keeps_its_own_dll() {
+    let t = tempfile::tempdir().unwrap();
+    let r = t.path();
+    melonloader(r);
+    put(r, "UserLibs/Tags.dll.disabled", "tags");
+    put(r, "UserLibs/Shared.dll", "shared");
+    put(r, "modlist_installed.json", r#"[
+        {"slug":"tags","name":"태그 모듈","installedFiles":["UserLibs\\Tags.dll","UserLibs/Shared.dll","UserData/Tags/lang.json"]},
+        {"slug":"missing","name":"Missing","installedFiles":["UserLibs/Missing.dll","UserLibs/Shared.dll"]}
+    ]"#);
+    migrate(r);
+    assert!(r.join("Mods/태그 모듈/Tags.dll.disabled").is_file());
+    assert!(r.join("Mods/태그 모듈/Shared.dll").is_file());
+    assert!(!r.join("Mods/Missing").exists());
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[test]
 fn melonloader_with_ummbridge() {
     roundtrip(ml_ummbridge);
     let t = tempfile::tempdir().unwrap();

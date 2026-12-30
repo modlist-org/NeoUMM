@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/payload", "crates/games", "crates/cli", "crates/app"]
 
 [workspace.package]
-version = "26.1.21"
+version = "26.1.22"
 edition = "2024"
 license = "AGPL-3.0-only"
 

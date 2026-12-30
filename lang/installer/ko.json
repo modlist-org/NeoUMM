@@ -154,6 +154,8 @@
   "step.remove": "삭제 {{path}}",
   "step.move": "이동 {{from}} → {{to}}",
   "step.restore": "복원 {{to}} ← {{from}}",
+  "step.copy": "복사 {{from}} → {{to}}",
+  "migrate.shared_lib": "이 라이브러리를 쓰는 모드마다 따로 복사해요.",
   "step.disable": "끄기 {{key}}",
   "wizard.install_runtime": "NeoUMM {{version}} 설치 (파일 {{count}}개)",
   "wizard.kept": "그대로 두는 것 (설정 포함)",
