@@ -815,9 +815,8 @@ namespace UnityModManagerNet
 
                 if (!open)
                     return;
-                GUILayout.BeginHorizontal();
-                if (!forbidDisableMods)
-                    GUILayout.Space(toggleSwitch.fixedWidth + toggleSwitch.margin.right);
+                // Let third-party OnGUI draw across the full row: insetting the panel under the mod name
+                // takes enough width that normal option rows (e.g. a language selector) get clipped.
                 GUILayout.BeginVertical(panel);
                 if (mod.CanReload)
                 {
@@ -860,7 +859,6 @@ namespace UnityModManagerNet
                     GUILayout.Label(T("mods.turn_on_for_options"), muted);
                 }
                 GUILayout.EndVertical();
-                GUILayout.EndHorizontal();
             }
 
             // Same row as a UMM mod, without the switch: MelonLoader and BepInEx have no way to turn one off.

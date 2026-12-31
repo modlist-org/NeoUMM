@@ -585,9 +585,6 @@ namespace UnityModManagerNet
 
                 static void DrawPanel(Api api, List<CategoryView> cats)
                 {
-                    GUILayout.BeginHorizontal();
-                    if (!forbidDisableMods)
-                        GUILayout.Space(toggleSwitch.fixedWidth + toggleSwitch.margin.right);
                     GUILayout.BeginVertical(panel);
 
                     var hasStandard = false;
@@ -647,7 +644,6 @@ namespace UnityModManagerNet
                     GUILayout.EndHorizontal();
 
                     GUILayout.EndVertical();
-                    GUILayout.EndHorizontal();
                 }
 
                 static void InvokeCategory(MethodInfo method, object target, bool printMsg)
