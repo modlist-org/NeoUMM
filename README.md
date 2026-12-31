@@ -39,15 +39,19 @@ Save settings before replacing a folder. Restart the game if a library is still 
 or a mod cannot undo its changes. Assemblies stay in memory. IL2CPP cannot remove mod components.
 
 <details>
-<summary><strong>Screenshots</strong> — Migration preview, In-game overlay, Profiles, Settings</summary>
+<summary><strong>Screenshots</strong> — Setup, Explore, in-game overlay, profiles, history and settings</summary>
 
 <br />
 
-| Migration preview | In-game overlay |
+| Game selection | Migration preview |
 | :---: | :---: |
-| <img src="site/assets/screen-preview-en.webp" alt="Migration preview" width="430" /> | <img src="site/assets/screen-ingame-explore.webp" alt="In-game overlay" width="430" /> |
-| **Profiles** | **Settings** |
-| <img src="site/assets/screen-profiles-en.webp" alt="Profiles" width="430" /> | <img src="site/assets/screen-settings-en.webp" alt="Settings" width="430" /> |
+| <img src="site/assets/screen-wizard-en.webp" alt="Game selection" width="430" /> | <img src="site/assets/screen-preview-en.webp" alt="Migration preview" width="430" /> |
+| **Explore** | **In-game overlay** |
+| <img src="site/assets/screen-explore-en.webp" alt="Explore in the installer" width="430" /> | <img src="site/assets/screen-ingame-explore.webp" alt="Explore in the game" width="430" /> |
+| **Profiles** | **History** |
+| <img src="site/assets/screen-profiles-en.webp" alt="Profiles" width="430" /> | <img src="site/assets/screen-history-en.webp" alt="Change history" width="430" /> |
+
+<img src="site/assets/screen-settings-en.webp" alt="Settings" width="880" />
 
 </details>
 

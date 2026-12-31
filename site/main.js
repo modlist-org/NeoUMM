@@ -12,6 +12,7 @@
       light: '라이트 모드로 전환', dark: '다크 모드로 전환',
       ...Object.fromEntries(nodes.map(node => [node.dataset.t, node.textContent])),
       page: document.title, language: '언어', choose: '설치 파일 선택', direct: '$ 다운로드', other: '다른 운영체제',
+      wizard: '게임 선택', preview: '마이그레이션 미리보기', ingame: '게임 내 탐색',
       mods: ['모드', '미리보기에서 모드를 켜고 꺼 보세요. 실제 게임에는 영향을 주지 않습니다.'],
       explore: ['탐색', '모드를 검색하고 설치해 보세요.'],
       settings: ['설정', '게임 정보와 언어 설정을 확인하세요.'],
@@ -21,6 +22,7 @@
     en: {
       light: 'Switch to light mode', dark: 'Switch to dark mode',
       page: 'NeoUMM · Unity mod manager', language: 'Language', title: 'Unity mods,', accent: 'in one place',
+      screenshots: 'Installer and in-game screenshots', wizard: 'Game selection', preview: 'Migration preview', ingame: 'In-game Explore',
       intro: 'Run UMM, MelonLoader and BepInEx mods together in the same game.',
       choose: 'Choose an installer', direct: 'Download for $', other: 'Other platforms',
       mods: ['Mods', 'Try toggling mods in this preview. Your game stays unchanged.'],
@@ -43,6 +45,7 @@
     'zh-CN': {
       light: '切换到浅色模式', dark: '切换到深色模式',
       page: 'NeoUMM · Unity 模组管理器', language: '语言', title: 'Unity 模组，', accent: '集中管理',
+      screenshots: '查看安装器和游戏截图', wizard: '选择游戏', preview: '迁移预览', ingame: '游戏内浏览',
       intro: '在同一款游戏中同时使用 UMM、MelonLoader 和 BepInEx 模组。',
       choose: '选择安装包', direct: '下载 $ 版', other: '其他平台',
       mods: ['模组', '在预览中试着开关模组，不会影响实际游戏。'],
@@ -111,6 +114,22 @@
       button.setAttribute('aria-pressed', key === view);
     }
     document.querySelector('figcaption p').textContent = t[view][1];
+    const gallery = document.querySelector('.gallery');
+    if (gallery.lang !== lang) {
+      gallery.lang = lang;
+      gallery.replaceChildren(...['mods', 'explore', 'profiles', 'history', 'settings', 'wizard', 'preview', 'ingame'].map(key => {
+        const game = key === 'ingame';
+        const suffix = lang === (game ? 'en' : 'ko') ? '' : `-${lang}`;
+        const link = document.createElement('a');
+        link.href = `./assets/screen-${game ? 'ingame-explore' : key}${suffix}.webp`;
+        const image = new Image(game ? 1920 : 1960, game ? 1080 : 1360);
+        image.loading = 'lazy';
+        image.alt = '';
+        image.src = link.href;
+        link.append(image, Array.isArray(t[key]) ? t[key][0] : t[key]);
+        return link;
+      }));
+    }
   }
 
   if (file) {

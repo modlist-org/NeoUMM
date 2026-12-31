@@ -15,7 +15,7 @@
       save: '지금 상태로 저장', name: '프로필 이름', game: '게임', language: '언어', undo: '되돌리기',
       about: '전환하면 현재 프로필에 모드와 설정을 저장한 뒤 선택한 구성을 불러와요.',
       revert: '되돌리면 해당 변경과 그 뒤의 모든 변경이 취소돼요.', reset: '미리보기를 초기화했어요.',
-      local: '파일 설치와 게임 실행은 NeoUMM 앱에서 할 수 있어요.',
+      folder: '모드 폴더 열기', local: '폴더 열기, 파일 설치, 게임 실행은 NeoUMM 앱에서 할 수 있어요.',
     },
     en: {
       confirm: 'Apply $?', cancel: 'Cancel',
@@ -28,7 +28,7 @@
       save: 'Save current mods', name: 'Profile name', game: 'Game', language: 'Language', undo: 'Revert',
       about: 'Switching saves your mods and settings to the active profile before loading the selected setup.',
       revert: 'Reverting undoes that change and every later one.', reset: 'Preview reset.',
-      local: 'Install files and launch games in the NeoUMM app.',
+      folder: 'Open Mods folder', local: 'Open folders, install files and launch games in the NeoUMM app.',
     },
     'zh-CN': {
       confirm: '应用配置 $？', cancel: '取消',
@@ -41,7 +41,7 @@
       save: '保存当前状态', name: '配置名称', game: '游戏', language: '语言', undo: '还原',
       about: '切换前会先将模组和设置保存到当前配置，再加载所选配置。',
       revert: '还原会撤销该更改及之后的所有更改。', reset: '已重置预览。',
-      local: '请在 NeoUMM 应用中安装文件和启动游戏。',
+      folder: '打开模组文件夹', local: '请在 NeoUMM 应用中打开文件夹、安装文件和启动游戏。',
     },
   };
   const catalog = [
@@ -93,6 +93,7 @@
       ${explore ? `<button data-refresh class="solid" aria-label="${t.refresh}" title="${t.refresh}">${icon('reload')}</button>
       <div class="providers"><button data-provider="" aria-pressed="true">${t.all}</button><button data-provider="modlist.org" aria-pressed="false">modlist.org</button><button data-provider="tuf" aria-pressed="false">TUF</button></div>` : `<small>${count(Object.keys(state.mods).length)}</small>
       <label class="vanilla"><input type="checkbox" role="switch" ${state.vanilla ? 'checked' : ''}>Vanilla UMM</label>
+      <button class="solid" data-file>${t.folder}</button>
       <button class="solid" data-file>${icon('manual')}${t.file}</button>`}
     </div><div class="results"></div>`;
     const search = workspace.querySelector('input[type=search]');

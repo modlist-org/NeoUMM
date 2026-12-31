@@ -83,6 +83,11 @@ p { text-wrap: pretty; color: var(--muted) }
 .other, .sub { font-weight: 600; text-decoration: underline; text-underline-offset: .3rem; text-decoration-color: #869e94 }
 figure { margin-top: clamp(2.5rem, 4vw, 4rem) }
 figcaption p { margin: 1rem auto 0; width: min(90%, 38rem); min-height: 3.1em }
+#screenshots { border: 0 }
+#screenshots summary { justify-content: center; min-height: 2.75rem; font-size: 1rem; color: var(--green) }
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.5rem; margin-top: 1rem }
+.gallery a { font-weight: 600 }
+.gallery img { display: block; width: 100%; height: auto; aspect-ratio: 98/68; object-fit: contain; background: #161618; border-radius: .6rem; margin-bottom: .6rem }
 .block { display: grid; grid-template-columns: 2fr 3fr; gap: 2rem; padding-block: clamp(3.5rem, 7vw, 7rem); border-top: 1px solid var(--line) }
 h2 { font-size: clamp(2rem, 1.2rem + 2vw, 3.2rem) }
 .sub { display: inline-block; margin-top: 1.2rem; color: var(--green) }
