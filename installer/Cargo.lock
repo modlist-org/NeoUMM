@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "neoumm-app"
-version = "26.1.22"
+version = "26.1.23"
 dependencies = [
  "anyhow",
  "neoumm-cli",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "neoumm-cli"
-version = "26.1.22"
+version = "26.1.23"
 dependencies = [
  "anyhow",
  "clap",
@@ -671,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "neoumm-core"
-version = "26.1.22"
+version = "26.1.23"
 dependencies = [
  "anyhow",
  "dirs",
@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "neoumm-games"
-version = "26.1.22"
+version = "26.1.23"
 dependencies = [
  "anyhow",
  "dirs",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "neoumm-payload"
-version = "26.1.22"
+version = "26.1.23"
 
 [[package]]
 name = "ntapi"
